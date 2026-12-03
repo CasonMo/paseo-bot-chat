@@ -126,20 +126,6 @@ describe("server library", () => {
     await rm(home, { recursive: true, force: true });
   });
 
-  it("moves the old paseo-bot data folder to the new name and links it", async () => {
-    const { migrateRenamedPluginData, pluginDataPath } = await import("../server/bot-home");
-    const { mkdir, readlink, readFile } = await import("node:fs/promises");
-    const legacy = join(home, "plugin-data", "paseo-bot");
-    await mkdir(legacy, { recursive: true });
-    await writeFile(join(legacy, "composio.json"), "{}");
-    migrateRenamedPluginData();
-    expect(await readFile(join(pluginDataPath(), "composio.json"), "utf8")).toBe("{}");
-    expect(await readlink(legacy)).toBe(pluginDataPath());
-    // Running it again leaves everything as it is.
-    migrateRenamedPluginData();
-    expect(await readlink(legacy)).toBe(pluginDataPath());
-  });
-
   it("only gives bots skills whose SKILL.md is what the user reviewed", async () => {
     const { writeSkill, sha256 } = await import("../server/library");
     const { promptContext } = await import("../server/prompt");

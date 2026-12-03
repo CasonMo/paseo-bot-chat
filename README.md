@@ -63,8 +63,9 @@ Bot Chat is local-only: do not publish it to npm or the Paseo plugin registry.
 - Settings: `~/.paseo/plugin-settings/paseo-bot-chat`
 - Plugin id: `paseo-bot-chat`
 
-Upgrading from `paseo-bot-team` or `paseo-bot` moves the data folder and copies
-the settings on first start; the old data path stays as a link for running chats.
+Upgrading from `paseo-bot-team` moves the data folder and copies the settings on
+first start; the old data path stays as a link for running chats. `paseo-bot`
+belongs to another plugin and is never touched.
 
 Bot and group exports use the plugin's own format; importing older `paseo-bots`
 files is not supported yet.

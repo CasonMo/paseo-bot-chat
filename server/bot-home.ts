@@ -19,14 +19,17 @@ export function pluginDataPath(): string {
 }
 
 /**
- * The plugin was called paseo-bot-team (and paseo-bot before that). Move its
- * data (bots' folders, the skill library, the Composio key) to the new name
- * and leave a link behind, so chats started in the old folders keep their
- * working directory. Runs once, synchronously, before anything reads it.
+ * The plugin was called paseo-bot-team before this name. Move its data (bots'
+ * folders, the skill library, the Composio key) to the new name and leave a
+ * link behind, so chats started in the old folders keep their working
+ * directory. Runs once, synchronously, before anything reads it.
+ *
+ * Never migrate `paseo-bot`: that id belongs to another registry plugin with
+ * its own data folder.
  */
 export function migrateRenamedPluginData(): void {
   const target = pluginDataPath();
-  for (const id of ["paseo-bot-team", "paseo-bot"]) {
+  for (const id of ["paseo-bot-team"]) {
     const legacy = join(pluginDataRoot(), id);
     try {
       if (!lstatSync(legacy).isDirectory()) continue;
@@ -52,7 +55,7 @@ export function migrateRenamedPluginSettings(): void {
   const root = join(paseoHome(), "plugin-settings");
   const targetDir = join(root, PLUGIN_ID);
   const target = join(targetDir, "bots.json");
-  for (const id of ["paseo-bot-team", "paseo-bot"]) {
+  for (const id of ["paseo-bot-team"]) {
     const legacy = join(root, id, "bots.json");
     if (!existsSync(legacy)) continue;
     if (existsSync(target)) {

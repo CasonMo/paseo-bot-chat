@@ -44,6 +44,25 @@ describe("renaming paseo-bot-team to paseo-bot-chat", () => {
     expect(JSON.parse(await readFile(join(root, "plugin-settings", "paseo-bot-chat", "bots.json"), "utf8"))).toEqual(state);
   });
 
+  it("never touches another plugin's paseo-bot data or settings", async () => {
+    const root = await home();
+    const data = join(root, "plugin-data", "paseo-bot");
+    const settings = join(root, "plugin-settings", "paseo-bot");
+    await mkdir(data, { recursive: true });
+    await mkdir(settings, { recursive: true });
+    await writeFile(join(data, "state.json"), '{"state":true}');
+    const saved = { version: 1, values: { bots: [{ id: "other-plugin" }] } };
+    await writeFile(join(settings, "bots.json"), JSON.stringify(saved));
+
+    migrateRenamedPluginData();
+    migrateRenamedPluginSettings();
+
+    expect(await readFile(join(data, "state.json"), "utf8")).toBe('{"state":true}');
+    await expect(readlink(data)).rejects.toThrow();
+    await expect(readFile(join(root, "plugin-settings", "paseo-bot-chat", "bots.json"), "utf8")).rejects.toThrow();
+    expect(JSON.parse(await readFile(join(settings, "bots.json"), "utf8"))).toEqual(saved);
+  });
+
   it("never overwrites bots already saved under the new id", async () => {
     const root = await home();
     const current = { version: 3, values: { bots: [{ id: "new-bot" }] } };
