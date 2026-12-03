@@ -24,8 +24,8 @@ export function pluginDataPath(): string {
  * link behind, so chats started in the old folders keep their working
  * directory. Runs once, synchronously, before anything reads it.
  *
- * Never migrate `paseo-bot`: that id belongs to another registry plugin with
- * its own data folder.
+ * Only ids this plugin actually used are migrated; a folder owned by another
+ * plugin is never moved.
  */
 export function migrateRenamedPluginData(): void {
   const target = pluginDataPath();

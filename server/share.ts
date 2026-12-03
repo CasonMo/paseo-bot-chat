@@ -10,7 +10,7 @@ import { FORMER_PLUGIN_ID } from "../shared/version";
 
 const FORMAT = "paseo-bot-chat";
 /** Files exported before the plugin was renamed. */
-const FORMATS = z.enum([FORMAT, FORMER_PLUGIN_ID, "paseo-bot"]);
+const FORMATS = z.enum([FORMAT, FORMER_PLUGIN_ID]);
 const MAX_FILES = 400;
 const MAX_FILE_BYTES = 512 * 1024;
 const MAX_EXPORT_BYTES = 5_000_000;

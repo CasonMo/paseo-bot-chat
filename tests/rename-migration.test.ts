@@ -44,10 +44,10 @@ describe("renaming paseo-bot-team to paseo-bot-chat", () => {
     expect(JSON.parse(await readFile(join(root, "plugin-settings", "paseo-bot-chat", "bots.json"), "utf8"))).toEqual(state);
   });
 
-  it("never touches another plugin's paseo-bot data or settings", async () => {
+  it("never touches another plugin's data or settings", async () => {
     const root = await home();
-    const data = join(root, "plugin-data", "paseo-bot");
-    const settings = join(root, "plugin-settings", "paseo-bot");
+    const data = join(root, "plugin-data", "unrelated-plugin");
+    const settings = join(root, "plugin-settings", "unrelated-plugin");
     await mkdir(data, { recursive: true });
     await mkdir(settings, { recursive: true });
     await writeFile(join(data, "state.json"), '{"state":true}');

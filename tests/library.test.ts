@@ -196,7 +196,7 @@ describe("server library", () => {
     const { importBot } = await import("../server/share");
     const v1 = {
       // Exported before the rename.
-      format: "paseo-bot",
+      format: "paseo-bot-team",
       version: 1,
       bot: { name: "Old", avatar: { seed: "s" }, provider: "claude", mcpServers: [fetchDraft], skills: [{ name: "Old Skill", description: "d", enabled: true }], routines: [] },
       files: { "skills/Old Skill/SKILL.md": "---\nname: old-skill\n---\n" },
