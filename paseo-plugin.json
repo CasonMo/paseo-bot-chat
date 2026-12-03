@@ -14,6 +14,9 @@
       "description": "Paseo 上的 bot 与群聊：全局管理员、私聊、本地记忆、定时任务、群任务和工具。"
     }
   },
+  "build": [
+    ["npm", "ci", "--omit=dev", "--ignore-scripts"]
+  ],
   "requirements": {
     "paseo": ">=0.18.2"
   }
