@@ -288,7 +288,14 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
       return null;
     }
     const now = new Date().toISOString();
-    const thread = newTaskThread(room, newUuid(), t("Task · {{title}}", { title: task.title }).slice(0, 200), task.assigneeBotId, now);
+    const title = t("Task · {{title}}", { title: task.title }).slice(0, 200);
+    // Reuse a topic left by an earlier partial save instead of creating a duplicate.
+    const existing = room.threads.find((entry) => entry.title === title);
+    if (existing) {
+      await updateTask({ id: task.id, threadId: existing.id }).catch(() => null);
+      return existing.id;
+    }
+    const thread = newTaskThread(room, newUuid(), title, task.assigneeBotId, now);
     const saved = await commit((values) => ({
       ...values,
       groupChats: (values.groupChats ?? []).map((chat) => (chat.id === room.id ? { ...chat, threads: [...chat.threads, thread], updatedAt: now } : chat)),
