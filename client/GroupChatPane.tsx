@@ -408,7 +408,7 @@ export function GroupChatPane({
       await Promise.all(
         audience.map(async (entry) => {
           try {
-            const prompt = groupPrompt({ chat: groupChat, self: entry.bot, bots, history, text: outgoing, recipients, router: !mentioned.length && entry.bot.id === roomLeadId });
+            const prompt = groupPrompt({ chat: groupChat, self: entry.bot, bots, history, text: outgoing, recipients, router: !mentioned.length && entry.bot.id === roomLeadId, task: currentTask ? { title: currentTask.title, brief: currentTask.brief } : null });
             const agentId = threads.current[entry.bot.id] ?? entry.member.agentId;
             if (agentId) {
               await api.agents.ref(agentId).send(prompt, {
@@ -581,9 +581,12 @@ export function GroupChatPane({
       </View>
 
       {currentTask ? (
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: layout.compact ? 12 : 16, paddingVertical: 7, borderBottomWidth: 1, borderBottomColor: colors.border, backgroundColor: colors.surface1 }}>
+        <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 8, paddingHorizontal: layout.compact ? 12 : 16, paddingVertical: 7, borderBottomWidth: 1, borderBottomColor: colors.border, backgroundColor: colors.surface1 }}>
           <Icon name="ListChecks" size={14} color={colors.foregroundMuted} />
-          <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, fontSize: ui(12.5), color: colors.foreground }}>{currentTask.title}</Text>
+          <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
+            <Text numberOfLines={1} style={{ fontSize: ui(12.5), color: colors.foreground }}>{currentTask.title}</Text>
+            {currentTask.brief ? <Text numberOfLines={2} style={{ fontSize: ui(11.5), color: colors.foregroundMuted }}>{currentTask.brief}</Text> : null}
+          </View>
           <TaskStatusPill colors={colors} status={currentTask.status} />
           <Pressable accessibilityRole="button" accessibilityLabel={t("Tasks")} onPress={() => setTasksOpen(true)} style={({ pressed }) => ({ padding: 4, borderRadius: 6, backgroundColor: pressed ? colors.surface2 : "transparent" })}>
             <Icon name="ChevronRight" size={14} color={colors.foregroundMuted} />

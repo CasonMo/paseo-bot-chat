@@ -209,7 +209,7 @@ export function TasksPanel({ colors, room, bots, tasks, loading, onClose, onOpen
             {group.tasks.map((task) => {
               const owner = task.assigneeBotId ? bots.find((bot) => bot.id === task.assigneeBotId) : null;
               const note = task.notes.at(-1);
-              return <TaskRow key={task.id} colors={colors} task={task} owner={owner ?? null} members={members} note={note?.text ?? null} onOpen={() => void openTask(task)} onStatus={(status) => void changeStatus(task, status)} onAssign={(botId) => void assignTask(task, botId)} onDelete={() => void deleteTask(task)} />;
+              return <TaskRow key={task.id} colors={colors} task={task} owner={owner ?? null} members={members} note={note?.text ?? task.brief ?? null} onOpen={() => void openTask(task)} onStatus={(status) => void changeStatus(task, status)} onAssign={(botId) => void assignTask(task, botId)} onDelete={() => void deleteTask(task)} />;
             })}
           </View>
         ))}

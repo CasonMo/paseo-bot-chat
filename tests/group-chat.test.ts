@@ -75,6 +75,12 @@ describe("group chat prompts", () => {
     expect(prompt).not.toContain("只发给了");
   });
 
+  it("gives a task topic its title and brief", () => {
+    const prompt = groupPrompt({ chat, self: me, bots: [me, tester], history: [], text: "开始", task: { title: "Draft notes", brief: "Keep it short" } });
+    expect(prompt).toContain("当前任务：「Draft notes」");
+    expect(prompt).toContain("说明：Keep it short");
+  });
+
   it("marks a member's reply relayed by an @mention as a peer message", () => {
     const prompt = groupPrompt({ chat, self: tester, bots: [me, tester], history: [], text: "看下这个 diff @Tester", peer: me.name });
     expect(prompt).toContain("群成员「Alice」@ 了你");

@@ -30,6 +30,8 @@ export function groupPrompt(input: {
   peer?: string;
   /** The room's lead, receiving a message that named no one; it decides who handles it. */
   router?: boolean;
+  /** The task this topic belongs to, so its assignee gets the title and brief with the first message. */
+  task?: { title: string; brief: string } | null;
 }): string {
   const names = input.chat.members.flatMap((member) => {
     const bot = input.bots.find((entry) => entry.id === member.botId);
@@ -44,6 +46,7 @@ export function groupPrompt(input: {
   return [
     `【群聊「${input.chat.name}」】`,
     `你是「${input.self.name}」。群成员：${names.join("、") || input.self.name}。用户的消息会发给群里的成员，可以用 @ 指定谁回复。`,
+    input.task ? `当前任务：「${input.task.title}」${input.task.brief.trim() ? `\n说明：${input.task.brief.trim()}` : ""}` : "",
     lines.length ? `最近的群聊记录：\n${lines.join("\n")}` : "",
     addressed,
     router ? "这条消息没有点名；你是主智能体，判断该由谁处理：自己能处理就直接回答，需要别的成员时在回复里 @ 它。" : "",
