@@ -6,7 +6,7 @@ import { buildRows } from "../client/chat/stream/model";
 import type { Bot, GroupChat, GroupChatThread } from "../shared/bot";
 import { makeBot } from "./helpers";
 
-const uiState = vi.hoisted(() => ({ api: null as unknown, running: false, hasOlder: false, loadOlder: vi.fn() }));
+const uiState = vi.hoisted(() => ({ api: null as unknown, running: false, hasOlder: false, loadOlder: vi.fn(), scrollToEnd: vi.fn() }));
 
 vi.mock("@getpaseo/plugin/client", () => ({
   useRpc: () => vi.fn(),
@@ -20,12 +20,12 @@ vi.mock("@getpaseo/plugin/client/ui", async () => {
     TextInput: "TextInput",
     useToast: () => ({ error: vi.fn() }),
     ScrollView: React.forwardRef((props: object, ref) => {
-      React.useImperativeHandle(ref, () => ({ scrollToEnd: vi.fn() }));
+      React.useImperativeHandle(ref, () => ({ scrollToEnd: uiState.scrollToEnd }));
       return React.createElement("ScrollView", props);
     }),
   };
 });
-vi.mock("react-native", () => ({ Pressable: "Pressable", Text: "Text", View: "View" }));
+vi.mock("react-native", () => ({ Platform: { OS: "web", select: (options: Record<string, unknown>) => options.web ?? options.default }, Pressable: "Pressable", Text: "Text", View: "View" }));
 vi.mock("../client/data", () => ({ useBotHost: () => ({ api: uiState.api as never, key: "local", label: "Mac", isLocal: true, online: true }) }));
 vi.mock("../client/useChat", () => ({ useChat: () => ({ entries: [], agent: uiState.running ? { status: "running", pendingPermissions: [] } : null, loading: false, error: null, hasOlder: uiState.hasOlder, loadingOlder: false, retrying: false, loadOlder: uiState.loadOlder, retry: vi.fn() }) }));
 vi.mock("../client/useBotSettings", () => ({ useBotSettings: () => ({ settings: { status: "loading" }, commit: vi.fn() }) }));
@@ -33,13 +33,14 @@ vi.mock("../client/chat/stream/model", () => ({ buildRows: vi.fn(() => []) }));
 vi.mock("../client/chat/stream/rows", () => ({ RowContent: "RowContent", RowFrame: "RowFrame", RowActions: "RowActions" }));
 vi.mock("../client/chat/stream/ui", () => ({ ScrollToBottomButton: "ScrollToBottomButton" }));
 vi.mock("../client/chat/Permission", () => ({ PermissionCard: "PermissionCard" }));
+vi.mock("../client/GroupTasks", () => ({ useGroupTasks: () => ({ data: undefined, isLoading: false }), TasksButton: "TasksButton", TaskStatusPill: "TaskStatusPill", TasksPanel: "TasksPanel" }));
 vi.mock("../client/Avatar", () => ({ Avatar: "Avatar" }));
 vi.mock("../client/AttachmentPill", () => ({ AttachmentPill: "AttachmentPill", PendingAttachmentPill: "PendingAttachmentPill" }));
 vi.mock("../client/native", () => ({ CONTENT_MAX_WIDTH: 800, errorText: (error: unknown) => String(error), nativeTokens: () => ({ borderAccent: "#000", dark: false }), useHover: () => ({ hovered: false, hoverProps: {} }) }));
 vi.mock("../client/typography", () => ({ ui: (size: number) => size, content: () => 14 }));
 vi.mock("../client/sent-attachments", () => ({ newMessageId: () => "m-1", rememberSent: vi.fn(), sentAttachments: () => [] }));
 vi.mock("../client/web", () => ({ pickFileHandles: vi.fn(async () => []), decodeUtf8: () => "", domNode: () => null, listenForImagePaste: () => () => {} }));
-vi.mock("../shared/rpc", () => ({ ensureBotHomeRpc: {}, mountRpc: {}, systemPromptRpc: {}, setAgentModeRpc: {}, uploadRpc: {} }));
+vi.mock("../shared/rpc", () => ({ ensureBotHomeRpc: {}, mountRpc: {}, systemPromptRpc: {}, setAgentModeRpc: {}, uploadRpc: {}, groupTasksRpc: {} }));
 vi.mock("../shared/chat", () => ({ startBotChat: vi.fn() }));
 vi.mock("../shared/uuid", () => ({ newUuid: () => "agent-1" }));
 
@@ -54,6 +55,7 @@ afterEach(async () => {
   uiState.running = false;
   uiState.hasOlder = false;
   uiState.loadOlder.mockReset();
+  uiState.scrollToEnd.mockReset();
 });
 
 const me = makeBot({ id: "bot-1", name: "Alice" });
@@ -233,9 +235,38 @@ describe("group chat pane", () => {
     });
     const scroll = root!.root.findByType("ScrollView" as never);
     await act(async () => {
+      scroll.props.onScrollBeginDrag();
       scroll.props.onScroll({ nativeEvent: { contentOffset: { y: 0 }, contentSize: { height: 1000 }, layoutMeasurement: { height: 500 } } });
     });
     expect(root!.root.findByType("ScrollToBottomButton" as never).props.visible).toBe(true);
+  });
+
+  it("follows the latest message while the first page lays out", async () => {
+    vi.mocked(buildRows).mockReturnValue([
+      { key: "answer-1", kind: "assistant", text: "done", phase: "complete", timestamp: 1 },
+    ] as never);
+    const active = { ...thread, members: [{ botId: me.id, agentId: "agent-1" }] };
+    const props = {
+      colors: {} as never,
+      layout: { compact: false, platform: "web" as const },
+      groupChat: chat,
+      thread: active,
+      bots: [me, tester] as readonly Bot[],
+      library: { skills: [], mcpServers: [] },
+      localHost: { id: "local", label: "Mac" },
+      bottomInset: 0,
+      onThreads: vi.fn(),
+    };
+    await act(async () => {
+      root = create(<AppI18n><GroupChatPane {...props} /></AppI18n>);
+    });
+    const scroll = root!.root.findByType("ScrollView" as never);
+    await act(async () => {
+      scroll.props.onLayout({ nativeEvent: { layout: { height: 500 } } });
+      scroll.props.onScroll({ nativeEvent: { contentOffset: { y: 0 }, contentSize: { height: 1200 }, layoutMeasurement: { height: 500 } } });
+      scroll.props.onContentSizeChange(800, 1200);
+    });
+    expect(uiState.scrollToEnd).toHaveBeenCalled();
   });
 
   it("sends on Enter, keeps Shift+Enter and IME Enter from sending, and routes a message with no @ to the lead", async () => {

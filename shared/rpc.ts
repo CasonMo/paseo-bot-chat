@@ -1,6 +1,7 @@
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
 import { BotGroupSchema, BotMcpServerSchema, BotSchema, botSettings, McpServerConfigSchema, McpToolSchema, TeamFileTeamSchema } from "./bot";
+import { GroupTaskSchema, GroupTaskStatusSchema } from "./group-tasks";
 import { ProposalSchema, ProposalSkillSchema } from "./proposals";
 
 const BotId = z.string().regex(/^[a-z0-9-]+$/);
@@ -403,5 +404,47 @@ export const commandAllowRpc = defineRpc({
 export const commandRemoveRpc = defineRpc({
   name: "bots.commands.remove",
   input: z.object({ botId: BotId, id: z.string() }),
+  output: z.object({ ok: z.boolean() }),
+});
+
+// ---------------------------------------------------------------- room tasks
+
+const RoomId = z.string().min(1).max(100);
+const TaskId = z.string().regex(/^task-[a-z0-9]+$/);
+
+/** The task ledger of one room, or every room when roomId is omitted. */
+export const groupTasksRpc = defineRpc({
+  name: "bots.group-tasks.list",
+  input: z.object({ roomId: RoomId.optional() }),
+  output: z.object({ tasks: z.array(GroupTaskSchema) }),
+});
+
+export const groupTaskCreateRpc = defineRpc({
+  name: "bots.group-tasks.create",
+  input: z.object({ roomId: RoomId, title: z.string().trim().min(1).max(200), brief: z.string().max(4000).optional(), assigneeBotId: z.string().min(1).max(100).nullable() }),
+  output: z.object({ task: GroupTaskSchema }),
+});
+
+export const groupTaskUpdateRpc = defineRpc({
+  name: "bots.group-tasks.update",
+  input: z.object({
+    id: TaskId,
+    status: GroupTaskStatusSchema.optional(),
+    threadId: z.string().min(1).max(200).nullable().optional(),
+    assigneeBotId: z.string().min(1).max(100).nullable().optional(),
+    note: z.string().max(1000).optional(),
+  }),
+  output: z.object({ task: GroupTaskSchema }),
+});
+
+export const groupTaskDeleteRpc = defineRpc({
+  name: "bots.group-tasks.delete",
+  input: z.object({ id: TaskId }),
+  output: z.object({ ok: z.boolean() }),
+});
+
+export const groupTaskClearRoomRpc = defineRpc({
+  name: "bots.group-tasks.clear-room",
+  input: z.object({ roomId: RoomId }),
   output: z.object({ ok: z.boolean() }),
 });

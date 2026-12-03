@@ -1,0 +1,246 @@
+import type { PluginTheme } from "@getpaseo/plugin";
+import { useRpc } from "@getpaseo/plugin/client";
+import { Icon, Modal, useToast } from "@getpaseo/plugin/client/ui";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useRef, useState } from "react";
+import { Pressable, Text, View } from "react-native";
+import type { Bot, GroupChat } from "../shared/bot";
+import { GROUP_TASK_STATUSES, openTaskCount, type GroupTask, type GroupTaskStatus } from "../shared/group-tasks";
+import { groupTaskCreateRpc, groupTaskDeleteRpc, groupTaskUpdateRpc, groupTasksRpc } from "../shared/rpc";
+import { Avatar } from "./Avatar";
+import { Button, InputField, TextAreaField } from "./panel/controls";
+import { confirmDialog, errorText } from "./native";
+import { ui } from "./typography";
+import { measureAnchor, useMenu } from "./ui/Menu";
+import { t } from "./i18n";
+
+type Colors = PluginTheme["colors"];
+
+const STATUS_LABEL: Record<GroupTaskStatus, string> = {
+  todo: "Todo",
+  doing: "Doing",
+  review: "Review",
+  done: "Done",
+  blocked: "Blocked",
+};
+
+function statusColor(colors: Colors, status: GroupTaskStatus): string {
+  switch (status) {
+    case "doing": return colors.statusWarning;
+    case "review": return colors.accent;
+    case "done": return colors.statusSuccess;
+    case "blocked": return colors.statusDanger;
+    case "todo": return colors.foregroundMuted;
+  }
+}
+
+/** The room's task ledger, polled while the room is open so bot updates appear. */
+export function useGroupTasks(roomId: string) {
+  const list = useRpc(groupTasksRpc);
+  return useQuery({
+    queryKey: ["paseo-bot-chat", "group-tasks", roomId],
+    queryFn: () => list({ roomId }),
+    refetchInterval: 4000,
+  });
+}
+
+export function TasksButton({ colors, count, onPress }: { colors: Colors; count: number; onPress(): void }) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={t("Tasks")}
+      onPress={onPress}
+      style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 4, height: 24, paddingHorizontal: 8, borderRadius: 999, borderWidth: 1, borderColor: colors.border, backgroundColor: pressed ? colors.surface2 : colors.surface1 })}
+    >
+      <Icon name="ListChecks" size={13} color={colors.foregroundMuted} />
+      <Text style={{ fontSize: ui(11), color: colors.foregroundMuted }}>{count > 0 ? String(count) : ""}</Text>
+    </Pressable>
+  );
+}
+
+export function TaskStatusPill({ colors, status }: { colors: Colors; status: GroupTaskStatus }) {
+  return (
+    <View style={{ paddingVertical: 2, paddingHorizontal: 7, borderRadius: 999, backgroundColor: colors.surface2, borderWidth: 1, borderColor: colors.border }}>
+      <Text style={{ fontSize: ui(10.5), fontWeight: "600", color: statusColor(colors, status) }}>{t(STATUS_LABEL[status])}</Text>
+    </View>
+  );
+}
+
+interface PanelProps {
+  colors: Colors;
+  room: GroupChat;
+  bots: readonly Bot[];
+  tasks: readonly GroupTask[];
+  loading: boolean;
+  onClose(): void;
+  onOpenThread(threadId: string): void;
+  /** Creates the task's topic (and points the task at it); returns its id. */
+  ensureTaskThread(task: GroupTask): Promise<string | null>;
+  onChanged(): void;
+}
+
+export function TasksPanel({ colors, room, bots, tasks, loading, onClose, onOpenThread, ensureTaskThread, onChanged }: PanelProps) {
+  const toast = useToast();
+  const queryClient = useQueryClient();
+  const create = useRpc(groupTaskCreateRpc);
+  const update = useRpc(groupTaskUpdateRpc);
+  const remove = useRpc(groupTaskDeleteRpc);
+  const [creating, setCreating] = useState(false);
+  const [title, setTitle] = useState("");
+  const [brief, setBrief] = useState("");
+  const members = room.members.flatMap((member) => {
+    const bot = bots.find((entry) => entry.id === member.botId);
+    return bot && !bot.archived ? [bot] : [];
+  });
+  const [assignee, setAssignee] = useState<string>(members[0]?.id ?? "");
+  const [busy, setBusy] = useState(false);
+  const refresh = () => {
+    onChanged();
+    void queryClient.invalidateQueries({ queryKey: ["paseo-bot-chat", "group-tasks", room.id] });
+  };
+
+  const openTask = async (task: GroupTask) => {
+    let threadId = task.threadId && room.threads.some((thread) => thread.id === task.threadId) ? task.threadId : null;
+    if (!threadId) threadId = await ensureTaskThread(task);
+    if (!threadId) return;
+    onOpenThread(threadId);
+    onClose();
+  };
+
+  const submit = async () => {
+    if (!title.trim() || !assignee) {
+      toast.error(t("Enter a title and pick a member."));
+      return;
+    }
+    setBusy(true);
+    try {
+      const { task } = await create({ roomId: room.id, title: title.trim(), brief: brief.trim() || undefined, assigneeBotId: assignee });
+      const threadId = await ensureTaskThread(task);
+      refresh();
+      onClose();
+      if (threadId) onOpenThread(threadId);
+    } catch (error) {
+      toast.error(errorText(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const changeStatus = async (task: GroupTask, status: GroupTaskStatus) => {
+    try {
+      await update({ id: task.id, status });
+      refresh();
+    } catch (error) {
+      toast.error(errorText(error));
+    }
+  };
+
+  const deleteTask = async (task: GroupTask) => {
+    const confirmed = await confirmDialog({ title: t("Delete task?"), message: t("Delete \"{{title}}\" from the ledger? Its task topic stays in the room.", { title: task.title }), confirmLabel: t("Delete"), cancelLabel: t("Cancel"), destructive: true });
+    if (!confirmed) return;
+    try {
+      await remove({ id: task.id });
+      refresh();
+    } catch (error) {
+      toast.error(errorText(error));
+    }
+  };
+
+  const grouped = GROUP_TASK_STATUSES.map((status) => ({ status, tasks: tasks.filter((task) => task.status === status) })).filter((group) => group.tasks.length > 0);
+
+  return (
+    <Modal title={t("Tasks")} open onOpenChange={(open) => !open && onClose()}>
+      <Modal.Content>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+          <Text style={{ flex: 1, minWidth: 0, fontSize: ui(13), color: colors.foregroundMuted }}>{t("{{count}} open tasks", { count: openTaskCount(tasks) })}</Text>
+          <Button colors={colors} label={t("New task")} icon="Plus" variant={creating ? "ghost" : "secondary"} onPress={() => setCreating((value) => !value)} />
+        </View>
+        {creating ? (
+          <View style={{ borderWidth: 1, borderColor: colors.border, borderRadius: 12, backgroundColor: colors.surface1, overflow: "hidden" }}>
+            <InputField colors={colors} label={t("Task title")} initialValue={title} onChangeText={setTitle} autoFocus />
+            <View style={{ height: 1, backgroundColor: colors.border }} />
+            <TextAreaField colors={colors} label={t("Brief")} value={brief} onChangeText={setBrief} minHeight={72} />
+            <View style={{ height: 1, backgroundColor: colors.border }} />
+            <View style={{ padding: 16, gap: 10 }}>
+              <Text style={{ fontSize: ui(12), color: colors.foregroundMuted }}>{t("Assignee")}</Text>
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                {members.map((bot) => {
+                  const selected = bot.id === assignee;
+                  return (
+                    <Pressable key={bot.id} accessibilityRole="button" accessibilityState={{ selected }} onPress={() => setAssignee(bot.id)} style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingVertical: 4, paddingHorizontal: 8, borderRadius: 999, borderWidth: 1, borderColor: selected ? colors.accent : colors.border, backgroundColor: colors.surface2 }}>
+                      <Avatar avatar={bot.avatar} size={20} />
+                      <Text style={{ fontSize: ui(12), color: colors.foreground }}>{bot.name}</Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+              {members.length === 0 ? <Text style={{ fontSize: ui(12), color: colors.statusDanger }}>{t("This room has no available bots to assign.")}</Text> : null}
+              <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
+                <Button colors={colors} label={t("Cancel")} variant="ghost" onPress={() => setCreating(false)} />
+                <Button colors={colors} label={t("Create task")} variant="default" onPress={() => void submit()} loading={busy} disabled={members.length === 0} />
+              </View>
+            </View>
+          </View>
+        ) : null}
+        {loading ? <Text style={{ fontSize: ui(12), color: colors.foregroundMuted }}>{t("Loading…")}</Text> : null}
+        {!loading && tasks.length === 0 ? (
+          <Text style={{ fontSize: ui(13), color: colors.foregroundMuted, lineHeight: 20 }}>{t("Create a task to give one bot its own topic and a status in this room.")}</Text>
+        ) : null}
+        {grouped.map((group) => (
+          <View key={group.status} style={{ gap: 6 }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+              <Text style={{ fontSize: ui(10.5), letterSpacing: 0.8, fontWeight: "600", color: statusColor(colors, group.status) }}>{t(STATUS_LABEL[group.status]).toLocaleUpperCase()}</Text>
+              <Text style={{ fontSize: ui(11), color: colors.foregroundMuted }}>{group.tasks.length}</Text>
+            </View>
+            {group.tasks.map((task) => {
+              const owner = task.assigneeBotId ? bots.find((bot) => bot.id === task.assigneeBotId) : null;
+              const note = task.notes.at(-1);
+              return <TaskRow key={task.id} colors={colors} task={task} owner={owner ?? null} note={note?.text ?? null} onOpen={() => void openTask(task)} onStatus={(status) => void changeStatus(task, status)} onDelete={() => void deleteTask(task)} />;
+            })}
+          </View>
+        ))}
+      </Modal.Content>
+    </Modal>
+  );
+}
+
+function TaskRow({ colors, task, owner, note, onOpen, onStatus, onDelete }: { colors: Colors; task: GroupTask; owner: Bot | null; note: string | null; onOpen(): void; onStatus(status: GroupTaskStatus): void; onDelete(): void }) {
+  const menu = useMenu();
+  const statusRef = useRef<View>(null);
+  const openStatus = () =>
+    void measureAnchor(statusRef).then((anchor) =>
+      anchor &&
+      menu.open({
+        anchor,
+        align: "start",
+        width: 180,
+        title: t("Task status"),
+        entries: GROUP_TASK_STATUSES.map((status) => ({ label: t(STATUS_LABEL[status]), onSelect: () => onStatus(status) })),
+      }),
+    );
+  return (
+    <View style={{ borderWidth: 1, borderColor: colors.border, borderRadius: 12, backgroundColor: colors.surface1, overflow: "hidden" }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 12, paddingTop: 12 }}>
+        <View ref={statusRef} collapsable={false}>
+          <Pressable accessibilityRole="button" accessibilityLabel={t("Task status")} onPress={() => void openStatus()} style={{ paddingVertical: 2, paddingHorizontal: 7, borderRadius: 999, backgroundColor: colors.surface2, borderWidth: 1, borderColor: colors.border }}>
+            <Text style={{ fontSize: ui(10.5), fontWeight: "600", color: statusColor(colors, task.status) }}>{t(STATUS_LABEL[task.status])}</Text>
+          </Pressable>
+        </View>
+        <Pressable accessibilityRole="button" accessibilityLabel={task.title} onPress={onOpen} style={{ flex: 1, minWidth: 0 }}>
+          <Text numberOfLines={2} style={{ flex: 1, minWidth: 0, fontSize: ui(13.5), fontWeight: "600", color: colors.foreground }}>{task.title}</Text>
+        </Pressable>
+        <Pressable accessibilityRole="button" accessibilityLabel={t("Delete task")} onPress={onDelete} hitSlop={8} style={({ pressed }) => ({ padding: 4, borderRadius: 6, backgroundColor: pressed ? colors.surface2 : "transparent" })}>
+          <Icon name="Trash2" size={14} color={colors.foregroundMuted} />
+        </Pressable>
+      </View>
+      <Pressable accessibilityRole="button" accessibilityLabel={task.title} onPress={onOpen} style={({ pressed }) => ({ paddingHorizontal: 12, paddingTop: 8, paddingBottom: 12, gap: 8, backgroundColor: pressed ? colors.surface2 : "transparent" })}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+          {owner ? <Avatar avatar={owner.avatar} size={18} /> : null}
+          <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, fontSize: ui(11.5), color: colors.foregroundMuted }}>{owner?.name ?? t("Unassigned")}{task.threadId ? "" : ` · ${t("No topic yet")}`}</Text>
+          <Icon name="ChevronRight" size={14} color={colors.foregroundMuted} />
+        </View>
+        {note ? <Text numberOfLines={2} style={{ fontSize: ui(11.5), color: colors.foregroundMuted }}>{note}</Text> : null}
+      </Pressable>
+    </View>
+  );
+}

@@ -7,10 +7,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, type LayoutRectangle, Pressable, Text, View } from "react-native";
 import { applyDefaults, DEFAULT_BOT_DEFAULTS, DEFAULT_BOT_LIST_UI, EMPTY_LIBRARY, modeAppliesToAgent, newGroupId, type Bot, type BotGroup, type BotListUi, type GroupChat, type GroupChatThread, type Library } from "../shared/bot";
 import { saveTeam, teamTabs } from "../shared/groups";
-import { latestThread, roomLead, threadOf, withRoomMembers } from "../shared/group-chat";
+import { latestThread, newTaskThread, roomLead, threadOf, withRoomMembers } from "../shared/group-chat";
+import type { GroupTask } from "../shared/group-tasks";
 import { addImportedBots } from "../shared/library";
 import { startBotChat, syncBotWorkspaceTitle } from "../shared/chat";
-import { ensureBotHomeRpc, mountRpc, exportBotRpc, importBotRpc, importTeamRpc, legacyImportRpc, setAgentModeRpc, systemPromptRpc } from "../shared/rpc";
+import { ensureBotHomeRpc, groupTaskUpdateRpc, mountRpc, exportBotRpc, importBotRpc, importTeamRpc, legacyImportRpc, setAgentModeRpc, systemPromptRpc } from "../shared/rpc";
 import { botFromPreset, newAdminBot, newBot } from "../shared/templates";
 import { AvatarTheme } from "./Avatar";
 import { ExportDialog, NewBotDialog, RenameDialog } from "./BotDialogs";
@@ -98,6 +99,7 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
   const importBot = useRpc(importBotRpc);
   const importTeam = useRpc(importTeamRpc);
   const importLegacy = useRpc(legacyImportRpc);
+  const updateTask = useRpc(groupTaskUpdateRpc);
   const importFromLegacy = useLegacyImport({ importLegacy: () => importLegacy({}), commit, toast });
 
   const [creating, setCreating] = useState(false);
@@ -277,6 +279,25 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
   const library = settings.values.library ?? EMPTY_LIBRARY;
   const openGroupChat = openGroupChatId ? groupChats.find((chat) => chat.id === openGroupChatId) ?? null : null;
   const openThread = openGroupChat ? threadOf(openGroupChat, openThreadId) ?? latestThread(openGroupChat) : null;
+  const ensureTaskThread = async (task: GroupTask): Promise<string | null> => {
+    const room = openGroupChat;
+    if (!room) return null;
+    if (task.threadId && room.threads.some((thread) => thread.id === task.threadId)) return task.threadId;
+    if (!task.assigneeBotId || !room.members.some((member) => member.botId === task.assigneeBotId)) {
+      toast.error(t("Assign the task to a member of this room first."));
+      return null;
+    }
+    const now = new Date().toISOString();
+    const thread = newTaskThread(room, newUuid(), t("Task · {{title}}", { title: task.title }).slice(0, 200), task.assigneeBotId, now);
+    const saved = await commit((values) => ({
+      ...values,
+      groupChats: (values.groupChats ?? []).map((chat) => (chat.id === room.id ? { ...chat, threads: [...chat.threads, thread], updatedAt: now } : chat)),
+    }));
+    if (!saved) return null;
+    // The ledger is host-local; a failed link is retried from the room's task list.
+    await updateTask({ id: task.id, threadId: thread.id }).catch(() => null);
+    return thread.id;
+  };
   const selectedBot = selection ? allBots.find((bot) => bot.id === selection.botId) : undefined;
   const archivedCount = allBots.filter((bot) => bot.archived).length;
 
@@ -452,6 +473,8 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
       bottomInset={bottomInset}
       onBack={layout.compact && !routed ? () => { setOpenGroupChatId(null); setOpenThreadId(null); } : undefined}
       onOpenBotChat={(botId, chatId) => select({ botId, chatId })}
+      onOpenThread={(threadId) => setOpenThreadId(threadId)}
+      onEnsureTaskThread={ensureTaskThread}
       onThreads={async (agentIds) =>
         commit((values) => ({
           ...values,

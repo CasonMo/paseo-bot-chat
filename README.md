@@ -26,6 +26,7 @@ Synthetic UI renders with example data:
 - Sidebar: clicking a bot opens its latest chat and clicking a room opens its latest topic; the chevron expands the full chat or topic list.
 - English and Chinese UI that follows Paseo's app language.
 - Group rooms above the bot list, with collapsible sections.
+- Room tasks: a shared ledger per room. Each task has a title, brief, assignee, status and its own task topic; bots can create tasks and report progress.
 - A default global **AdminBot**, pinned at the top: it knows the whole roster and
   manages bots, teams and rooms by proposal. It cannot be deleted.
   Its card always resumes the latest chat; the gear icon opens its settings.

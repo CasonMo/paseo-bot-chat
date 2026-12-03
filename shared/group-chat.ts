@@ -120,6 +120,18 @@ export function newGroupThread(group: Pick<GroupChat, "members">, id: string, ti
   };
 }
 
+/** A task's own topic: only the assignee gets an agent there. */
+export function newTaskThread(group: Pick<GroupChat, "members">, id: string, title: string, assigneeBotId: string, now: string): GroupChatThread {
+  const member = group.members.find((entry) => entry.botId === assigneeBotId);
+  return {
+    id,
+    title,
+    members: member ? [{ botId: member.botId, agentId: null }] : [],
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
 /** Rewrites a room's members; threads keep the agents of bots that stay and get null for new ones. */
 export function withRoomMembers(room: GroupChat, memberIds: readonly string[], now: string): GroupChat {
   return {

@@ -34,14 +34,14 @@ const ASK_WAIT_MS = 50_000;
 const REPLY_MAX = 8_000;
 const continuing = new Set<string>();
 
-interface RoomAsk {
+export interface RoomAsk {
   room: GroupChat;
   thread: GroupChatThread;
   values: BotSettingsValues;
 }
 
 /** The room topic the calling chat belongs to, if it is a member of one. */
-async function roomOf(host: ToolCaller["host"], agentId: string): Promise<RoomAsk | null> {
+export async function roomOf(host: ToolCaller["host"], agentId: string): Promise<RoomAsk | null> {
   const values = await host.values();
   if (!values) return null;
   for (const room of values.groupChats ?? []) {

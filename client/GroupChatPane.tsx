@@ -6,6 +6,7 @@ import { Pressable, Text, View, type ScrollView as NativeScrollView, type TextIn
 import type { ComposerAttachment } from "../shared/attachments";
 import { newAttachmentId, toWire } from "../shared/attachments";
 import { BOT_LABEL, GROUP_CHAT_LABEL, GROUP_THREAD_LABEL, modeAppliesToAgent, type Bot, type GroupChat, type GroupChatThread, type GroupChatThreadMember, type Library } from "../shared/bot";
+import { openTaskCount, type GroupTask } from "../shared/group-tasks";
 import { startBotChat } from "../shared/chat";
 import { addressedBotIds, GROUP_PEER_MARKER, groupDisplayText, groupPrompt, groupSystemPrompt, mentionQuery, mentionedBotIds, type GroupHistoryMessage } from "../shared/group-chat";
 import { setMessageBookmark } from "../shared/bookmarks";
@@ -18,6 +19,7 @@ import { AttachmentPill, PendingAttachmentPill } from "./AttachmentPill";
 import { PermissionCard } from "./chat/Permission";
 import { enqueueGroupMessage, removeGroupQueuedMessage, requeueGroupMessage, takeGroupQueuedMessage, updateGroupQueuedMessage, useGroupQueue } from "./chat/group-queue";
 import { QuotePreview } from "./chat/QuotePreview";
+import { TaskStatusPill, TasksButton, TasksPanel, useGroupTasks } from "./GroupTasks";
 import { useAttachmentUpload } from "./chat/useAttachmentUpload";
 import { useQueueDrain } from "./chat/useQueueDrain";
 import { quotePrefix, type QuotedMessage } from "./chat/quote";
@@ -74,6 +76,8 @@ export function GroupChatPane({
   bottomInset,
   onBack,
   onOpenBotChat,
+  onOpenThread,
+  onEnsureTaskThread,
   onThreads,
 }: {
   colors: Colors;
@@ -88,6 +92,9 @@ export function GroupChatPane({
   bottomInset: number;
   onBack?(): void;
   onOpenBotChat?(botId: string, chatId: string): void;
+  onOpenThread?(threadId: string): void;
+  /** Creates and links a task's topic without changing the open topic. */
+  onEnsureTaskThread?(task: GroupTask): Promise<string | null>;
   /** Saves the agent ids of threads created by the first message. */
   onThreads(agentIds: Record<string, string>): Promise<boolean>;
 }) {
@@ -122,10 +129,27 @@ export function GroupChatPane({
   const visibleQueued = queued.filter((item) => item.id !== editingId);
   const [approvalBotId, setApprovalBotId] = useState<string | null>(null);
   const [expandedProcess, setExpandedProcess] = useState<Set<string>>(new Set());
+  const [tasksOpen, setTasksOpen] = useState(false);
+  const tasksQuery = useGroupTasks(groupChat.id);
+  const currentTask = tasksQuery.data?.tasks.find((task) => task.threadId === thread.id) ?? null;
+  const ensuringTasks = useRef(new Set<string>());
+  const ensureTask = onEnsureTaskThread ?? (async () => null);
+  const ensureTaskRef = useRef(ensureTask);
+  ensureTaskRef.current = ensureTask;
+  // Tasks created by a bot have no topic yet; the open room creates up to three at a time.
+  useEffect(() => {
+    const orphans = (tasksQuery.data?.tasks ?? []).filter((task) =>
+      !task.threadId && task.assigneeBotId && groupChat.members.some((member) => member.botId === task.assigneeBotId) && !ensuringTasks.current.has(task.id));
+    for (const task of orphans.slice(0, 3)) {
+      ensuringTasks.current.add(task.id);
+      void ensureTaskRef.current(task).then((threadId) => { if (!threadId) ensuringTasks.current.delete(task.id); });
+    }
+  }, [tasksQuery.data, groupChat.id]);
   const syncedMode = useRef<Set<string>>(new Set());
   const threads = useRef<Record<string, string>>({});
   const inputRef = useRef<NativeTextInput>(null);
   const scrollRef = useRef<NativeScrollView>(null);
+  const initialFollow = useRef(true);
   const nearBottom = useRef(true);
   const olderAnchor = useRef(false);
   const olderOffset = useRef(0);
@@ -498,12 +522,15 @@ export function GroupChatPane({
     const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
     scrollMetrics.current = { height: contentSize.height, offset: contentOffset.y, viewport: layoutMeasurement.height };
     const bottom = contentSize.height - contentOffset.y - layoutMeasurement.height < 64;
-    nearBottom.current = bottom;
-    setAtBottom((current) => (current === bottom ? current : bottom));
-    if (contentOffset.y < 96 && contentSize.height > layoutMeasurement.height + 96) loadOlder();
+    if (!initialFollow.current || bottom) {
+      nearBottom.current = bottom;
+      setAtBottom((current) => (current === bottom ? current : bottom));
+    }
+    if (!initialFollow.current && contentOffset.y < 96 && contentSize.height > layoutMeasurement.height + 96) loadOlder();
   };
   const onLayout = (event: { nativeEvent: { layout: { height: number } } }) => {
     scrollMetrics.current.viewport = event.nativeEvent.layout.height;
+    if (initialFollow.current || nearBottom.current) scrollRef.current?.scrollToEnd({ animated: false });
     fillViewport();
   };
   const onContentSizeChange = (_width: number, height: number) => {
@@ -525,7 +552,7 @@ export function GroupChatPane({
       }
       return;
     }
-    if (nearBottom.current) scrollRef.current?.scrollToEnd({ animated: false });
+    if (initialFollow.current || nearBottom.current) scrollRef.current?.scrollToEnd({ animated: false });
     fillViewport();
   };
 
@@ -543,6 +570,7 @@ export function GroupChatPane({
           <Text numberOfLines={1} style={{ minWidth: 0, flexShrink: 1, fontSize: ui(13), color: colors.foregroundMuted }}>· {thread.title || t("Untitled topic")}</Text>
         )}
         <View style={{ flex: 1 }} />
+        <TasksButton colors={colors} count={openTaskCount(tasksQuery.data?.tasks ?? [])} onPress={() => setTasksOpen(true)} />
         <View style={{ flexDirection: "row", paddingRight: layout.compact ? 8 : 0, borderRadius: 999, padding: 2, backgroundColor: colors.surface1, borderWidth: 1, borderColor: colors.border }}>
           {entries.slice(0, 5).map((entry, index) => (
             <View key={entry.bot.id} style={{ marginLeft: index ? -6 : 0 }}>
@@ -552,14 +580,45 @@ export function GroupChatPane({
         </View>
       </View>
 
+      {currentTask ? (
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: layout.compact ? 12 : 16, paddingVertical: 7, borderBottomWidth: 1, borderBottomColor: colors.border, backgroundColor: colors.surface1 }}>
+          <Icon name="ListChecks" size={14} color={colors.foregroundMuted} />
+          <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, fontSize: ui(12.5), color: colors.foreground }}>{currentTask.title}</Text>
+          <TaskStatusPill colors={colors} status={currentTask.status} />
+          <Pressable accessibilityRole="button" accessibilityLabel={t("Tasks")} onPress={() => setTasksOpen(true)} style={({ pressed }) => ({ padding: 4, borderRadius: 6, backgroundColor: pressed ? colors.surface2 : "transparent" })}>
+            <Icon name="ChevronRight" size={14} color={colors.foregroundMuted} />
+          </Pressable>
+        </View>
+      ) : null}
+      {tasksOpen ? (
+        <TasksPanel
+          colors={colors}
+          room={groupChat}
+          bots={bots}
+          tasks={tasksQuery.data?.tasks ?? []}
+          loading={tasksQuery.isLoading}
+          onClose={() => setTasksOpen(false)}
+          onOpenThread={onOpenThread ?? (() => {})}
+          ensureTaskThread={ensureTask}
+          onChanged={() => void tasksQuery.refetch()}
+        />
+      ) : null}
+
       {entries.length === 0 ? (
         <View style={{ flex: 1, alignItems: "center", justifyContent: "center", gap: 12, padding: 24 }}>
           <Text style={{ color: colors.foreground, fontSize: ui(16) }}>{t("This room has no available bots")}</Text>
           <Text style={{ color: colors.foregroundMuted, fontSize: ui(14), textAlign: "center" }}>{t("Group rooms only use bots on this host. Deleted or archived bots don't appear here.")}</Text>
         </View>
       ) : (
-        <View style={{ flex: 1 }}>
-        <ScrollView ref={scrollRef} style={{ flex: 1 }} contentContainerStyle={{ paddingVertical: 10 }} onScroll={onScroll} scrollEventThrottle={16} onLayout={onLayout} onContentSizeChange={onContentSizeChange}>
+        <View
+          style={{ flex: 1 }}
+          {...(layout.platform === "web" ? {
+            onWheel: () => { initialFollow.current = false; },
+            onTouchStart: () => { initialFollow.current = false; },
+            onPointerDown: () => { initialFollow.current = false; },
+          } : {})}
+        >
+        <ScrollView ref={scrollRef} style={{ flex: 1 }} contentContainerStyle={{ paddingVertical: 10 }} onScroll={onScroll} scrollEventThrottle={16} onScrollBeginDrag={() => { initialFollow.current = false; }} onLayout={onLayout} onContentSizeChange={onContentSizeChange}>
           {rows.length === 0 && !loading ? (
             <View style={{ alignItems: "center", gap: 12, padding: 32 }}>
               <GroupChatAvatar colors={colors} groupChat={groupChat} bots={bots} size={72} />
@@ -695,6 +754,7 @@ export function GroupChatPane({
           colors={colors}
           visible={!atBottom && rows.length > 0}
           onPress={() => {
+            initialFollow.current = true;
             nearBottom.current = true;
             setAtBottom(true);
             scrollRef.current?.scrollToEnd({ animated: true });

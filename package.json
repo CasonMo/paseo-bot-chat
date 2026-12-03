@@ -1,6 +1,6 @@
 {
   "name": "paseo-bot-chat",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "private": true,
   "files": [
     "paseo-plugin.json",
@@ -33,7 +33,7 @@
     "vitest": "^4.1.11",
     "zod": "^4.4.3"
   },
-  "description": "Personal bots for Paseo: instructions, a model, memory, routines, teams, skills, MCP tools and connected apps.",
+  "description": "Personal bots and room tasks for Paseo: instructions, a model, memory, routines, teams, skills, MCP tools and connected apps.",
   "license": "MIT",
   "homepage": "https://github.com/CasonMo/paseo-bot-chat#readme",
   "repository": {

@@ -23,6 +23,7 @@ import { registerHandoffs } from "./server/handoffs";
 import { connectSchedulerHost } from "./server/connection";
 import { Relay } from "./server/relay";
 import { acceptProposal, dismissProposal, getProposal, prepareProposal, registerProposalNotifications } from "./server/proposals";
+import { clearRoomTasks, createGroupTask, deleteGroupTask, listGroupTasks, updateGroupTask } from "./server/group-tasks";
 import { BOT_TOOLS } from "./server/tools";
 import { saveUpload } from "./server/uploads";
 import { botSettings, EMPTY_LIBRARY } from "./shared/bot";
@@ -34,6 +35,11 @@ import {
   ensureBotHomeRpc,
   exportBotRpc,
   exportTeamRpc,
+  groupTaskClearRoomRpc,
+  groupTaskCreateRpc,
+  groupTaskDeleteRpc,
+  groupTaskUpdateRpc,
+  groupTasksRpc,
   helloRpc,
   importBotRpc,
   importTeamRpc,
@@ -199,6 +205,11 @@ export default function contribute(server: PluginServerContext) {
   server.handle(commandListRpc, async ({ botId }) => ({ rules: await commands.list(botId) }));
   server.handle(commandAllowRpc, async ({ botId, command, cwd }) => ({ rule: await commands.add(botId, command, cwd) }));
   server.handle(commandRemoveRpc, async ({ botId, id }) => ({ ok: await commands.remove(botId, id) }));
+  server.handle(groupTasksRpc, async ({ roomId }) => ({ tasks: await listGroupTasks(roomId) }));
+  server.handle(groupTaskCreateRpc, async ({ roomId, title, brief, assigneeBotId }) => ({ task: await createGroupTask({ roomId, title, brief, assigneeBotId, createdBy: "user" }) }));
+  server.handle(groupTaskUpdateRpc, async ({ id, status, threadId, assigneeBotId, note }) => ({ task: await updateGroupTask({ id, status, threadId, assigneeBotId, note, by: "user" }) }));
+  server.handle(groupTaskDeleteRpc, async ({ id }) => ({ ok: await deleteGroupTask(id) }));
+  server.handle(groupTaskClearRoomRpc, async ({ roomId }) => ({ ok: await clearRoomTasks(roomId) }));
   server.handle(exportBotRpc, async (input) => exportBot(input, await library()));
   server.handle(importBotRpc, importBot);
   server.handle(exportTeamRpc, async (input) => exportTeam(input, await library()));

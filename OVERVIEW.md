@@ -7,6 +7,7 @@ Bot Chat: personal bots and group rooms for Paseo. Each bot has its own standing
 - Routines: prompts that run on a schedule, such as every weekday at 9:00, at a fixed interval, or when their webhook is called from this computer. Results can be collected in one chat. Inspect run history, run a routine now or stop an active run from settings, or ask the bot to do it.
 - Teams: bots grouped under a Chief of Staff who takes your requests and hands parts of the work to the others.
 - Group rooms: several bots in one timeline, with topics, `@` mentions, per-bot approvals, per-turn process folding, attachments and per-bot stop.
+- Room tasks: a room-level ledger with todo, doing, review, done and blocked states. Each task names one bot and opens its own task topic with only that assignee; the room header shows the open count, and bots can create tasks or report status and notes with their task tools.
 - Global admin: the first run creates a pinned AdminBot. It receives the full bot,
   team and room roster in its prompt, can propose changes to anything, and cannot
   be deleted or archived. Its card always resumes the latest chat; the gear icon
@@ -49,6 +50,7 @@ Built-in avatars are generated locally.
 - Bot definitions and UI state: `~/.paseo/plugin-settings/paseo-bot-chat`.
 - Unread read markers are part of that host settings document.
 - Bot folders, memory, skills and uploads: `~/.paseo/plugin-data/paseo-bot-chat`.
+- Room task ledger: `~/.paseo/plugin-data/paseo-bot-chat/group-tasks.json`.
 - Legacy import reads `~/.paseo/plugin-settings/paseo-bots` and
   `~/.paseo/plugin-data/paseo-bots` once, on an explicit user action, and copies
   bot folders and skills into Bot Chat. The old installation is not modified.

@@ -1,7 +1,9 @@
 import type { LayoutRectangle } from "react-native";
+import { useRpc } from "@getpaseo/plugin/client";
 import type { useToast } from "@getpaseo/plugin/client/ui";
 import { newGroupThread } from "../../shared/group-chat";
 import type { BotSettingsValues, GroupChat, GroupChatThread } from "../../shared/bot";
+import { groupTaskClearRoomRpc } from "../../shared/rpc";
 import { newUuid } from "../../shared/uuid";
 import { confirmDialog } from "../native";
 import { t } from "../i18n";
@@ -28,6 +30,7 @@ interface RoomActionsInput {
 
 /** Create, rename and delete rooms and their topics. */
 export function useRoomActions({ groupChats, commit, toast, menu, openGroupChatId, openThreadId, setSelection, setTeamMap, setOpenGroupChatId, setOpenThreadId, setRenamingRoom, setEditingRoom, setRenamingTopic }: RoomActionsInput) {
+  const clearRoomTasks = useRpc(groupTaskClearRoomRpc);
   const addGroupThread = (chatId: string) => {
     const chat = groupChats.find((entry) => entry.id === chatId);
     if (!chat) return;
@@ -49,6 +52,7 @@ export function useRoomActions({ groupChats, commit, toast, menu, openGroupChatI
     const confirmed = await confirmDialog({ title: t("Delete room?"), message: t("Delete \"{{name}}\" and its {{count}} topics? The bots stay.", { name: chat.name, count: chat.threads.length }), confirmLabel: t("Delete"), cancelLabel: t("Cancel"), destructive: true });
     if (!confirmed) return;
     const saved = await commit((values) => ({ ...values, groupChats: (values.groupChats ?? []).filter((entry) => entry.id !== chat.id) }));
+    if (saved) void clearRoomTasks({ roomId: chat.id }).catch(() => {});
     if (saved && openGroupChatId === chat.id) {
       setOpenGroupChatId(null);
       setOpenThreadId(null);
