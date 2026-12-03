@@ -146,6 +146,20 @@ export function TasksPanel({ colors, room, bots, tasks, loading, onClose, onOpen
     }
   };
 
+  const assignTask = async (task: GroupTask, botId: string) => {
+    if (task.assigneeBotId === botId) return;
+    if (task.threadId) {
+      const confirmed = await confirmDialog({ title: t("Reassign task?"), message: t("This task already has a topic. Reassigning starts a new task topic; the old topic stays in the room."), confirmLabel: t("Reassign"), cancelLabel: t("Cancel") });
+      if (!confirmed) return;
+    }
+    try {
+      await update({ id: task.id, assigneeBotId: botId, ...(task.threadId ? { threadId: null } : {}) });
+      refresh();
+    } catch (error) {
+      toast.error(errorText(error));
+    }
+  };
+
   const grouped = GROUP_TASK_STATUSES.map((status) => ({ status, tasks: tasks.filter((task) => task.status === status) })).filter((group) => group.tasks.length > 0);
 
   return (
@@ -195,7 +209,7 @@ export function TasksPanel({ colors, room, bots, tasks, loading, onClose, onOpen
             {group.tasks.map((task) => {
               const owner = task.assigneeBotId ? bots.find((bot) => bot.id === task.assigneeBotId) : null;
               const note = task.notes.at(-1);
-              return <TaskRow key={task.id} colors={colors} task={task} owner={owner ?? null} note={note?.text ?? null} onOpen={() => void openTask(task)} onStatus={(status) => void changeStatus(task, status)} onDelete={() => void deleteTask(task)} />;
+              return <TaskRow key={task.id} colors={colors} task={task} owner={owner ?? null} members={members} note={note?.text ?? null} onOpen={() => void openTask(task)} onStatus={(status) => void changeStatus(task, status)} onAssign={(botId) => void assignTask(task, botId)} onDelete={() => void deleteTask(task)} />;
             })}
           </View>
         ))}
@@ -204,9 +218,10 @@ export function TasksPanel({ colors, room, bots, tasks, loading, onClose, onOpen
   );
 }
 
-function TaskRow({ colors, task, owner, note, onOpen, onStatus, onDelete }: { colors: Colors; task: GroupTask; owner: Bot | null; note: string | null; onOpen(): void; onStatus(status: GroupTaskStatus): void; onDelete(): void }) {
+function TaskRow({ colors, task, owner, members, note, onOpen, onStatus, onAssign, onDelete }: { colors: Colors; task: GroupTask; owner: Bot | null; members: readonly Bot[]; note: string | null; onOpen(): void; onStatus(status: GroupTaskStatus): void; onAssign(botId: string): void; onDelete(): void }) {
   const menu = useMenu();
   const statusRef = useRef<View>(null);
+  const ownerRef = useRef<View>(null);
   const openStatus = () =>
     void measureAnchor(statusRef).then((anchor) =>
       anchor &&
@@ -216,6 +231,17 @@ function TaskRow({ colors, task, owner, note, onOpen, onStatus, onDelete }: { co
         width: 180,
         title: t("Task status"),
         entries: GROUP_TASK_STATUSES.map((status) => ({ label: t(STATUS_LABEL[status]), onSelect: () => onStatus(status) })),
+      }),
+    );
+  const openAssign = () =>
+    void measureAnchor(ownerRef).then((anchor) =>
+      anchor &&
+      menu.open({
+        anchor,
+        align: "start",
+        width: 200,
+        title: t("Assignee"),
+        entries: members.map((bot) => ({ label: bot.name, onSelect: () => onAssign(bot.id) })),
       }),
     );
   return (
@@ -233,13 +259,20 @@ function TaskRow({ colors, task, owner, note, onOpen, onStatus, onDelete }: { co
           <Icon name="Trash2" size={14} color={colors.foregroundMuted} />
         </Pressable>
       </View>
-      <Pressable accessibilityRole="button" accessibilityLabel={task.title} onPress={onOpen} style={({ pressed }) => ({ paddingHorizontal: 12, paddingTop: 8, paddingBottom: 12, gap: 8, backgroundColor: pressed ? colors.surface2 : "transparent" })}>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 12, paddingTop: 8 }}>
+        <Pressable accessibilityRole="button" accessibilityLabel={task.title} onPress={onOpen} style={{ flexDirection: "row", alignItems: "center", gap: 6, flex: 1, minWidth: 0 }}>
           {owner ? <Avatar avatar={owner.avatar} size={18} /> : null}
-          <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, fontSize: ui(11.5), color: colors.foregroundMuted }}>{owner?.name ?? t("Unassigned")}{task.threadId ? "" : ` · ${t("No topic yet")}`}</Text>
-          <Icon name="ChevronRight" size={14} color={colors.foregroundMuted} />
+          <Text numberOfLines={1} style={{ minWidth: 0, fontSize: ui(11.5), color: colors.foregroundMuted }}>{owner?.name ?? t("Unassigned")}{task.threadId ? "" : ` · ${t("No topic yet")}`}</Text>
+        </Pressable>
+        <View ref={ownerRef} collapsable={false}>
+          <Pressable accessibilityRole="button" accessibilityLabel={t("Reassign")} onPress={() => void openAssign()} style={({ pressed }) => ({ padding: 3, borderRadius: 6, backgroundColor: pressed ? colors.surface2 : "transparent" })}>
+            <Icon name="ChevronDown" size={12} color={colors.foregroundMuted} />
+          </Pressable>
         </View>
+      </View>
+      <Pressable accessibilityRole="button" accessibilityLabel={task.title} onPress={onOpen} style={({ pressed }) => ({ paddingHorizontal: 12, paddingTop: note ? 6 : 0, paddingBottom: 12, backgroundColor: pressed ? colors.surface2 : "transparent" })}>
         {note ? <Text numberOfLines={2} style={{ fontSize: ui(11.5), color: colors.foregroundMuted }}>{note}</Text> : null}
+        <View style={{ flexDirection: "row", justifyContent: "flex-end" }}><Icon name="ChevronRight" size={14} color={colors.foregroundMuted} /></View>
       </Pressable>
     </View>
   );

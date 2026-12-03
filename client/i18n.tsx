@@ -1132,6 +1132,9 @@ const zh: Record<string, string> = {
   "No topic yet": "还没有话题",
   "Unassigned": "未分配",
   "Task · {{title}}": "任务 · {{title}}",
+  "Reassign": "重新分配",
+  "Reassign task?": "重新分配任务？",
+  "This task already has a topic. Reassigning starts a new task topic; the old topic stays in the room.": "这个任务已经有话题。重新分配会新建一个任务话题，旧话题会保留在群里。",
 };
 
 /** Keys that are not written as English text need an English value too. */
