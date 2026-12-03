@@ -1,0 +1,873 @@
+import type { PluginTheme } from "@getpaseo/plugin";
+import { useRpc } from "@getpaseo/plugin/client";
+import { Icon, ScrollView, TextInput, useToast } from "@getpaseo/plugin/client/ui";
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { Pressable, Text, View, type ScrollView as NativeScrollView, type TextInput as NativeTextInput } from "react-native";
+import type { ComposerAttachment } from "../shared/attachments";
+import { newAttachmentId, toWire } from "../shared/attachments";
+import { BOT_LABEL, GROUP_CHAT_LABEL, GROUP_THREAD_LABEL, modeAppliesToAgent, type Bot, type GroupChat, type GroupChatThread, type GroupChatThreadMember, type Library } from "../shared/bot";
+import { startBotChat } from "../shared/chat";
+import { addressedBotIds, GROUP_PEER_MARKER, groupDisplayText, groupPrompt, groupSystemPrompt, mentionQuery, mentionedBotIds, type GroupHistoryMessage } from "../shared/group-chat";
+import { setMessageBookmark } from "../shared/bookmarks";
+import { ensureBotHomeRpc, mountRpc, setAgentModeRpc, systemPromptRpc } from "../shared/rpc";
+import { newUuid } from "../shared/uuid";
+import { proposalIdOf } from "../shared/proposals";
+import { Avatar } from "./Avatar";
+import { GroupChatAvatar } from "./GroupChatAvatar";
+import { AttachmentPill, PendingAttachmentPill } from "./AttachmentPill";
+import { PermissionCard } from "./chat/Permission";
+import { enqueueGroupMessage, removeGroupQueuedMessage, requeueGroupMessage, takeGroupQueuedMessage, updateGroupQueuedMessage, useGroupQueue } from "./chat/group-queue";
+import { QuotePreview } from "./chat/QuotePreview";
+import { useAttachmentUpload } from "./chat/useAttachmentUpload";
+import { useQueueDrain } from "./chat/useQueueDrain";
+import { quotePrefix, type QuotedMessage } from "./chat/quote";
+import { buildRows, type StreamEntry, type StreamRow } from "./chat/stream/model";
+import { RowActions, RowContent, RowFrame, type RowContext } from "./chat/stream/rows";
+import { ScrollToBottomButton } from "./chat/stream/ui";
+import { useBotHost, type LocalHost } from "./data";
+import { listThreadAgents } from "./chat-directory";
+import { CONTENT_MAX_WIDTH, errorText, nativeTokens, useHover } from "./native";
+import { newMessageId, rememberSent, sentAttachments } from "./sent-attachments";
+import { stopAgent } from "./stop-agent";
+import { content, ui } from "./typography";
+import { measureAnchor, useMenu, type MenuEntry } from "./ui/Menu";
+import { t } from "./i18n";
+import { useChat, type ChatState } from "./useChat";
+import { useBotSettings } from "./useBotSettings";
+import { domNode, listenForImagePaste, pickFileHandles } from "./web";
+
+type Colors = PluginTheme["colors"];
+
+interface MemberEntry {
+  member: GroupChatThreadMember;
+  bot: Bot;
+}
+
+interface GroupRow {
+  key: string;
+  /** The original Paseo row key, for bookmarks; merged user rows display a synthetic key. */
+  bookmarkKey: string;
+  row: StreamRow;
+  member: MemberEntry | null;
+  /** The member whose chat produced the row, even when it renders as a full-width user message. */
+  owner: MemberEntry;
+  chat: ChatState;
+  /** Tool calls and tool groups: folded by default in the room. */
+  process: boolean;
+}
+
+const SHOWN: ReadonlySet<StreamRow["kind"]> = new Set(["assistant", "thought", "todo", "tool", "tool-group", "notification", "interaction", "handoff"]);
+
+/**
+ * One room: every member bot gets the user's message in its own thread, and
+ * their turns are merged into a single timeline.
+ */
+export function GroupChatPane({
+  colors,
+  layout,
+  groupChat,
+  thread,
+  leadId,
+  bots,
+  library,
+  localHost,
+  bottomInset,
+  onBack,
+  onOpenBotChat,
+  onThreads,
+}: {
+  colors: Colors;
+  layout: { compact: boolean; platform: "ios" | "android" | "web" };
+  groupChat: GroupChat;
+  thread: GroupChatThread;
+  /** The team's lead: the one bot a message without any @ goes to. */
+  leadId?: string | null;
+  bots: readonly Bot[];
+  library: Library;
+  localHost: LocalHost;
+  bottomInset: number;
+  onBack?(): void;
+  onOpenBotChat?(botId: string, chatId: string): void;
+  /** Saves the agent ids of threads created by the first message. */
+  onThreads(agentIds: Record<string, string>): Promise<boolean>;
+}) {
+  const host = useBotHost(null, localHost);
+  const api = host.api;
+  const { settings: botSettings, commit } = useBotSettings();
+  const savedBookmarks = new Set(
+    (botSettings.status === "ready" ? botSettings.values.bookmarks ?? [] : [])
+      .filter((bookmark) => bookmark.hostId === host.key)
+      .map((bookmark) => `${bookmark.botId}:${bookmark.chatId}:${bookmark.rowKey}`),
+  );
+  const tokens = nativeTokens(colors);
+  const toast = useToast();
+  const ensureHome = useRpc(ensureBotHomeRpc);
+  const compose = useRpc(systemPromptRpc);
+  const mountServers = useRpc(mountRpc);
+  const setMode = useRpc(setAgentModeRpc);
+  const menu = useMenu();
+  const [draft, setDraft] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
+  const [quoted, setQuoted] = useState<QuotedMessage | null>(null);
+  const queueKey = `${groupChat.id}:${thread.id}`;
+  const queued = useGroupQueue(queueKey);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const editingIdRef = useRef<string | null>(null);
+  const editingTargets = useRef<string[] | undefined>(undefined);
+  const editState = useRef({ draft, attachments, quoted, targets: editingTargets.current });
+  editState.current = { draft, attachments, quoted, targets: editingTargets.current };
+  const adopted = useRef(new Set<string>());
+  const reconciled = useRef<string | null>(null);
+  const visibleQueued = queued.filter((item) => item.id !== editingId);
+  const [approvalBotId, setApprovalBotId] = useState<string | null>(null);
+  const [expandedProcess, setExpandedProcess] = useState<Set<string>>(new Set());
+  const syncedMode = useRef<Set<string>>(new Set());
+  const threads = useRef<Record<string, string>>({});
+  const inputRef = useRef<NativeTextInput>(null);
+  const scrollRef = useRef<NativeScrollView>(null);
+  const nearBottom = useRef(true);
+  const olderAnchor = useRef(false);
+  const olderOffset = useRef(0);
+  const olderTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scrollMetrics = useRef({ height: 0, offset: 0, viewport: 0 });
+  const [atBottom, setAtBottom] = useState(true);
+  const attachRef = useRef<View>(null);
+
+  // Stable for the lifetime of the pane: BotsSurface keys it by chat id and member list.
+  const entries = useMemo(
+    () =>
+      thread.members.flatMap((member) => {
+        const bot = bots.find((entry) => entry.id === member.botId);
+        return bot && !bot.archived && (!bot.hostId || bot.hostId === localHost.id) ? [{ member, bot }] : [];
+      }),
+    [thread, bots, localHost.id],
+  );
+  const roomLeadId = leadId && entries.some((entry) => entry.bot.id === leadId) ? leadId : (entries[0]?.bot.id ?? null);
+  const chats = entries.map((entry) => useChat(api, entry.member.agentId, true));
+
+  const { pending, addFiles, addFilesRef } = useAttachmentUpload({
+    botId: entries[0]?.bot.id ?? null,
+    canUpload: true,
+    onAdd: (attachment) => setAttachments((current) => [...current, attachment]),
+  });
+
+  // A server-started member is labeled with its topic; adopt it if settings missed the id.
+  useEffect(() => {
+    if (!api || reconciled.current === thread.id) return;
+    const missing = thread.members.filter((member) => !member.agentId && entries.some((entry) => entry.bot.id === member.botId));
+    if (!missing.length) return;
+    reconciled.current = thread.id;
+    let cancelled = false;
+    void listThreadAgents(api, thread.id)
+      .then((agents) => {
+        if (cancelled) return;
+        const found: Record<string, string> = {};
+        for (const agent of agents) {
+          const botId = agent.labels?.[BOT_LABEL];
+          if (botId && !found[botId] && missing.some((member) => member.botId === botId)) found[botId] = agent.id;
+        }
+        if (Object.keys(found).length) void onThreads(found).then((ok) => { if (!ok) reconciled.current = null; });
+      })
+      .catch(() => { reconciled.current = null; });
+  }, [api, entries, thread.id, thread.members, onThreads]);
+
+  useEffect(() => {
+    for (const entry of entries) if (entry.member.agentId) threads.current[entry.bot.id] = entry.member.agentId;
+  }, [groupChat.id, thread.id, thread.members]);
+
+  // Existing member threads follow the bot's current approval mode.
+  useEffect(() => {
+    entries.forEach((entry, index) => {
+      const agentId = entry.member.agentId;
+      const desired = entry.bot.modeId;
+      const current = chats[index]?.agent?.currentModeId;
+      if (!agentId || !desired || !modeAppliesToAgent(chats[index]?.agent, entry.bot) || current === undefined || current === desired) return;
+      const key = `${agentId}:${desired}`;
+      if (syncedMode.current.has(key)) return;
+      syncedMode.current.add(key);
+      void setMode({ agentId, modeId: desired })
+        .then((result) => {
+          if (result.ok) return;
+          syncedMode.current.delete(key);
+          toast.error(t("{{name}} permission mode didn't refresh: {{error}}", { name: entry.bot.name, error: result.error ?? t("Unknown error") }));
+        })
+        .catch((error: unknown) => {
+          syncedMode.current.delete(key);
+          toast.error(t("{{name}} permission mode didn't refresh: {{error}}", { name: entry.bot.name, error: errorText(error) }));
+        });
+    });
+  }, [chats, entries, setMode, toast]);
+
+  const rows: GroupRow[] = [];
+  const shownUserMessages = new Set<string>();
+  chats.forEach((chat, index) => {
+    const entry = entries[index];
+    if (!entry?.member.agentId) return;
+    const running = chat.agent?.status === "running" || chat.agent?.status === "initializing";
+    for (const row of buildRows(chat.entries as unknown as StreamEntry[], running)) {
+      if (row.kind === "user") {
+        // A relayed peer message is already shown as that bot's reply.
+        if (row.text.includes(GROUP_PEER_MARKER)) continue;
+        // All recipients share one message id; show one copy with the prompt wrapper removed.
+        const text = groupDisplayText(row.text);
+        const messageKey = row.clientMessageId ?? `${text}|${Math.round(row.timestamp / 5000)}`;
+        if (shownUserMessages.has(messageKey)) continue;
+        shownUserMessages.add(messageKey);
+        rows.push({ key: `user:${messageKey}`, bookmarkKey: row.key, row: { ...row, text }, member: null, owner: entry, chat, process: false });
+      } else if (SHOWN.has(row.kind)) {
+        // A proposal card is the answer, not process: keep it visible.
+        const proposal = row.kind === "tool" && !!proposalIdOf(row);
+        const process = !proposal && (row.kind === "thought" || row.kind === "todo" || row.kind === "tool" || row.kind === "tool-group");
+        rows.push({ key: `${index}:${row.key}`, bookmarkKey: row.key, row, member: entry, owner: entry, chat, process });
+      }
+    }
+  });
+  rows.sort((a, b) => a.row.timestamp - b.row.timestamp || a.key.localeCompare(b.key));
+
+  // A room handoff can start a member's topic agent on the server; take its id from the card.
+  const adoptRoomAgent = (botId: string, agentId: string) => {
+    const member = thread.members.find((entry) => entry.botId === botId);
+    if (!member || member.agentId || adopted.current.has(botId)) return;
+    adopted.current.add(botId);
+    void onThreads({ [botId]: agentId }).then((ok) => { if (!ok) adopted.current.delete(botId); });
+  };
+
+  const turnKeyOf = (item: GroupRow) => (item.member ? `${item.member.bot.id}:${item.row.turnId ?? "turn"}` : item.key);
+  const processCounts = new Map<string, number>();
+  for (const item of rows) {
+    if (!item.process) continue;
+    const key = turnKeyOf(item);
+    processCounts.set(key, (processCounts.get(key) ?? 0) + 1);
+  }
+  type DisplayRow = { kind: "row"; item: GroupRow } | { kind: "process"; turnKey: string; name: string; count: number; key: string };
+  const displayRows: DisplayRow[] = [];
+  const seenProcess = new Set<string>();
+  for (const item of rows) {
+    if (!item.process || !item.member) {
+      displayRows.push({ kind: "row", item });
+      continue;
+    }
+    const turnKey = turnKeyOf(item);
+    if (!seenProcess.has(turnKey)) {
+      seenProcess.add(turnKey);
+      displayRows.push({ kind: "process", turnKey, name: item.member.bot.name, count: processCounts.get(turnKey) ?? 1, key: `process:${turnKey}` });
+    }
+    if (expandedProcess.has(turnKey)) displayRows.push({ kind: "row", item });
+  }
+  const toggleProcess = (turnKey: string) =>
+    setExpandedProcess((current) => {
+      const next = new Set(current);
+      if (next.has(turnKey)) next.delete(turnKey);
+      else next.add(turnKey);
+      return next;
+    });
+
+  const history: GroupHistoryMessage[] = rows
+    .filter((item): item is GroupRow & { row: Extract<StreamRow, { kind: "user" | "assistant" }> } => item.row.kind === "user" || item.row.kind === "assistant")
+    .map((item) => ({ speaker: item.member?.bot.name ?? null, text: item.row.text }));
+  const runningNames = entries.filter((_, index) => {
+    const status = chats[index]?.agent?.status;
+    return status === "running" || status === "initializing";
+  }).map((entry) => entry.bot.name);
+  // On remount the member chats start empty; don't drain a restored queue until their
+  // real agent status is known, or a still-running bot looks idle for a moment.
+  const chatsReady = chats.every((chat, index) => {
+    const agentId = entries[index]?.member.agentId;
+    return !agentId || (!chat.loading && (chat.agent !== null || chat.error !== null));
+  });
+  const loading = chats.some((chat) => chat.loading);
+  const approvalGroups = entries
+    .map((entry, index) => ({ entry, chat: chats[index]!, permissions: chats[index]?.agent?.pendingPermissions ?? [] }))
+    .filter((group) => group.permissions.length > 0);
+  const selectedApproval = approvalGroups.find((group) => group.entry.bot.id === approvalBotId) ?? approvalGroups[0] ?? null;
+  const canSend = !!api && !busy && pending.length === 0 && (draft.trim().length > 0 || attachments.length > 0);
+  const query = mentionQuery(draft);
+  const mentionOptions =
+    query === null
+      ? []
+      : [
+          { key: "everyone", label: "@everyone", names: ["everyone", "所有人", "all"], bot: null },
+          ...entries.map((entry) => ({ key: entry.bot.id, label: `@${entry.bot.name}`, names: [entry.bot.name], bot: entry.bot })),
+        ].filter((option) => !query || option.names.some((name) => name.toLocaleLowerCase().includes(query.toLocaleLowerCase())));
+  const insertMention = (label: string) =>
+    setDraft((current) => {
+      const at = current.lastIndexOf("@");
+      return `${at >= 0 ? current.slice(0, at) : current}${label} `;
+    });
+
+  const pick = async (accept?: string) => {
+    try {
+      await addFiles(await pickFileHandles({ accept }));
+    } catch (error) {
+      toast.error(errorText(error));
+    }
+  };
+  const openAttachMenu = async () => {
+    const anchor = await measureAnchor(attachRef);
+    if (!anchor) return;
+    const items: MenuEntry[] = [
+      { label: t("Add image"), icon: "Image", onSelect: () => void pick("image/*") },
+      { label: t("Upload file"), icon: "Paperclip", onSelect: () => void pick() },
+    ];
+    menu.open({ anchor, align: "start", width: 220, title: t("Add attachment"), entries: items });
+  };
+  // Web: pasting a screenshot into the composer attaches it instead of inserting text.
+  useEffect(() => listenForImagePaste(domNode(inputRef.current), (files) => void addFilesRef.current(files)), []);
+
+  const startMember = async (entry: MemberEntry, prompt: string, text: string, messageId: string, wire: ReturnType<typeof toWire>) => {
+    const home = await ensureHome({ botId: entry.bot.id });
+    const placement = entry.bot.cwd ? { path: entry.bot.cwd, projectRoot: null } : { path: home.path, projectRoot: home.root };
+    const composed = await compose({ bot: entry.bot, local: true, message: text });
+    const agentId = newUuid();
+    const plugin = await mountServers({ botId: entry.bot.id, agentId });
+    return startBotChat(api!, {
+      bot: entry.bot,
+      library,
+      agentId,
+      plugin,
+      placement,
+      prompt,
+      title: `${groupChat.name} · ${thread.title}`.slice(0, 200),
+      systemPrompt: `${composed.systemPrompt}\n\n${groupSystemPrompt(groupChat, entry.bot, bots)}`,
+      clientMessageId: messageId,
+      labels: { [GROUP_CHAT_LABEL]: groupChat.id, [GROUP_THREAD_LABEL]: thread.id },
+      ...(wire.images.length ? { images: wire.images } : {}),
+      ...(wire.attachments.length ? { attachments: wire.attachments } : {}),
+    });
+  };
+
+  const stop = async (entry: MemberEntry) => {
+    const agentId = threads.current[entry.bot.id] ?? entry.member.agentId;
+    if (!agentId || !api) return;
+    try {
+      await stopAgent(api, agentId);
+    } catch (error) {
+      toast.error(t("{{name}} failed to stop: {{error}}", { name: entry.bot.name, error: errorText(error) }));
+    }
+  };
+
+  const send = async (payload?: { text: string; attachments: ComposerAttachment[]; quote?: QuotedMessage | null; targets?: readonly string[] }): Promise<{ ok: boolean; failed: string[] }> => {
+    const files = payload?.attachments ?? attachments;
+    const text = (payload?.text ?? draft).trim();
+    if ((!text && files.length === 0) || !api || busy || (!payload && pending.length > 0)) return { ok: false, failed: [] };
+    const typed = text || t("See the attached files.");
+    const quote = payload ? payload.quote ?? null : quoted;
+    const outgoing = `${quote ? quotePrefix(quote) : ""}${typed}`;
+    const members = entries.map((entry) => ({ botId: entry.bot.id, name: entry.bot.name }));
+    const mentioned = mentionedBotIds(typed, members);
+    const addressed = new Set(addressedBotIds(typed, members, roomLeadId ? [roomLeadId] : []));
+    if (!addressed.size) return { ok: false, failed: [] };
+    if (!payload) {
+      if (editingIdRef.current) {
+        removeGroupQueuedMessage(queueKey, editingIdRef.current);
+        editingIdRef.current = null;
+        editingTargets.current = undefined;
+        setEditingId(null);
+      }
+      setDraft("");
+      setAttachments([]);
+      setQuoted(null);
+    }
+    setBusy(true);
+    try {
+      const messageId = newMessageId();
+      const wire = toWire(files);
+      rememberSent(messageId, outgoing, files);
+      const created: Record<string, string> = {};
+      const failures: string[] = [];
+      const failedIds: string[] = [];
+      let delivered = 0;
+      const targets = new Set(payload?.targets ?? []);
+      const audience = entries.filter((entry) => addressed.has(entry.bot.id) && (!targets.size || targets.has(entry.bot.id)));
+      const recipients = mentioned.length ? entries.filter((entry) => addressed.has(entry.bot.id)).map((entry) => entry.bot.name) : undefined;
+      await Promise.all(
+        audience.map(async (entry) => {
+          try {
+            const prompt = groupPrompt({ chat: groupChat, self: entry.bot, bots, history, text: outgoing, recipients, router: !mentioned.length && entry.bot.id === roomLeadId });
+            const agentId = threads.current[entry.bot.id] ?? entry.member.agentId;
+            if (agentId) {
+              await api.agents.ref(agentId).send(prompt, {
+                messageId,
+                ...(wire.images.length ? { images: wire.images } : {}),
+                ...(wire.attachments.length ? { attachments: wire.attachments } : {}),
+              });
+            } else created[entry.bot.id] = await startMember(entry, prompt, outgoing, messageId, wire);
+            delivered += 1;
+          } catch (error) {
+            failures.push(`${entry.bot.name}: ${errorText(error)}`);
+            failedIds.push(entry.bot.id);
+          }
+        }),
+      );
+      for (const [botId, agentId] of Object.entries(created)) threads.current[botId] = agentId;
+      if (Object.keys(created).length) {
+        try {
+          if (!(await onThreads(created))) toast.error(t("Room chat was created, but saving members failed. Send another message to retry."));
+        } catch (error) {
+          toast.error(t("Room chat was created, but saving members failed: {{error}}", { error: errorText(error) }));
+        }
+      }
+      if (failures.length) toast.error(t("Failed to send — {{failures}}", { failures: failures.join(t("list separator semicolon")) }));
+      if (delivered === 0) {
+        if (!payload) {
+          setDraft((current) => current || text);
+          setAttachments((current) => current.length ? current : files);
+          setQuoted((current) => current ?? quote);
+        }
+        return { ok: false, failed: failedIds };
+      }
+      return { ok: true, failed: failedIds };
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const sendRef = useRef(send);
+  sendRef.current = send;
+  const enqueue = () => {
+    const text = draft.trim();
+    if ((!text && attachments.length === 0) || entries.length === 0) return;
+    enqueueGroupMessage(queueKey, { id: newAttachmentId(), text, attachments, quote: quoted });
+    setDraft("");
+    setAttachments([]);
+    setQuoted(null);
+  };
+  const removeQueued = (id: string) => removeGroupQueuedMessage(queueKey, id);
+  const syncEditing = () => {
+    const id = editingIdRef.current;
+    if (!id) return;
+    const current = editState.current;
+    if (!current.draft.trim() && current.attachments.length === 0) {
+      removeGroupQueuedMessage(queueKey, id);
+      editingIdRef.current = null;
+      setEditingId(null);
+      return;
+    }
+    updateGroupQueuedMessage(queueKey, { id, text: current.draft, attachments: current.attachments, quote: current.quoted, targets: current.targets });
+  };
+  const editQueued = (item: { id: string; text: string; attachments: ComposerAttachment[]; quote?: QuotedMessage | null; targets?: string[] }) => {
+    if (!queued.some((entry) => entry.id === item.id)) return;
+    if (editingIdRef.current) syncEditing();
+    editingIdRef.current = item.id;
+    editingTargets.current = item.targets;
+    setEditingId(item.id);
+    setDraft(item.text);
+    setAttachments(item.attachments);
+    setQuoted(item.quote ?? null);
+    inputRef.current?.focus();
+  };
+  // Keep the queued copy in sync so navigating away mid-edit doesn't lose the changes.
+  useEffect(() => {
+    if (editingIdRef.current) syncEditing();
+  }, [draft, attachments, quoted, queueKey]);
+  // One queued room message goes out at a time, once every bot is idle.
+  useQueueDrain({
+    queue: queued,
+    canDrain: !busy && chatsReady && !!api && runningNames.length === 0 && !editingId,
+    take: (id) => takeGroupQueuedMessage(queueKey, id),
+    send: async (next) => {
+      const result = await sendRef.current({ text: next.text, attachments: next.attachments, quote: next.quote, targets: next.targets });
+      if (result.ok && result.failed.length) requeueGroupMessage(queueKey, { ...next, targets: [...new Set(result.failed)] });
+      return result.ok;
+    },
+    requeue: (next) => requeueGroupMessage(queueKey, next),
+    cooldownMs: 700,
+    awaitRunning: true,
+    running: runningNames.length > 0,
+  });
+
+  const loadOlder = (anchor = true) => {
+    if (chats.some((chat) => chat.loadingOlder)) return;
+    const pending = chats.filter((chat) => chat.hasOlder);
+    if (!pending.length) return;
+    if (anchor) {
+      olderAnchor.current = true;
+      olderOffset.current = scrollMetrics.current.offset;
+      if (olderTimer.current) clearTimeout(olderTimer.current);
+      olderTimer.current = setTimeout(() => { olderAnchor.current = false; }, 4_000);
+    }
+    for (const chat of pending) chat.loadOlder();
+  };
+  // A short tail page doesn't scroll, so older history would be unreachable.
+  const fillViewport = () => {
+    const { height, viewport } = scrollMetrics.current;
+    if (height > 0 && height <= viewport + 96) loadOlder(false);
+  };
+  const onScroll = (event: { nativeEvent: { contentOffset: { y: number }; contentSize: { height: number }; layoutMeasurement: { height: number } } }) => {
+    const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+    scrollMetrics.current = { height: contentSize.height, offset: contentOffset.y, viewport: layoutMeasurement.height };
+    const bottom = contentSize.height - contentOffset.y - layoutMeasurement.height < 64;
+    nearBottom.current = bottom;
+    setAtBottom((current) => (current === bottom ? current : bottom));
+    if (contentOffset.y < 96 && contentSize.height > layoutMeasurement.height + 96) loadOlder();
+  };
+  const onLayout = (event: { nativeEvent: { layout: { height: number } } }) => {
+    scrollMetrics.current.viewport = event.nativeEvent.layout.height;
+    fillViewport();
+  };
+  const onContentSizeChange = (_width: number, height: number) => {
+    const previous = scrollMetrics.current.height;
+    scrollMetrics.current.height = height;
+    if (olderAnchor.current) {
+      const delta = height - previous;
+      if (delta > 0 && !nearBottom.current) {
+        olderOffset.current += delta;
+        scrollRef.current?.scrollTo({ y: olderOffset.current, animated: false });
+      }
+      // Every member loads its own older page; keep compensating until they all finish.
+      if (!chats.some((chat) => chat.loadingOlder)) {
+        olderAnchor.current = false;
+        if (olderTimer.current) {
+          clearTimeout(olderTimer.current);
+          olderTimer.current = null;
+        }
+      }
+      return;
+    }
+    if (nearBottom.current) scrollRef.current?.scrollToEnd({ animated: false });
+    fillViewport();
+  };
+
+  return (
+    <View style={{ flex: 1, backgroundColor: colors.surface0 }}>
+      <View style={{ height: layout.compact ? 56 : 36, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: layout.compact ? 4 : 12, borderBottomWidth: 1, borderBottomColor: colors.border }}>
+        {onBack ? (
+          <Pressable accessibilityRole="button" accessibilityLabel={t("Back")} onPress={onBack} style={({ pressed }) => ({ padding: 10, borderRadius: 8, backgroundColor: pressed ? colors.surface1 : "transparent" })}>
+            <Icon name="ArrowLeft" size={20} color={colors.foregroundMuted} />
+          </Pressable>
+        ) : null}
+        <GroupChatAvatar colors={colors} groupChat={groupChat} bots={bots} size={26} />
+        <Text numberOfLines={1} style={{ minWidth: 0, flexShrink: 1, fontSize: ui(14), fontWeight: "600", letterSpacing: -0.1, color: colors.foreground }}>{groupChat.name}</Text>
+        {layout.compact ? null : (
+          <Text numberOfLines={1} style={{ minWidth: 0, flexShrink: 1, fontSize: ui(13), color: colors.foregroundMuted }}>· {thread.title || t("Untitled topic")}</Text>
+        )}
+        <View style={{ flex: 1 }} />
+        <View style={{ flexDirection: "row", paddingRight: layout.compact ? 8 : 0, borderRadius: 999, padding: 2, backgroundColor: colors.surface1, borderWidth: 1, borderColor: colors.border }}>
+          {entries.slice(0, 5).map((entry, index) => (
+            <View key={entry.bot.id} style={{ marginLeft: index ? -6 : 0 }}>
+              <Avatar avatar={entry.bot.avatar} size={22} />
+            </View>
+          ))}
+        </View>
+      </View>
+
+      {entries.length === 0 ? (
+        <View style={{ flex: 1, alignItems: "center", justifyContent: "center", gap: 12, padding: 24 }}>
+          <Text style={{ color: colors.foreground, fontSize: ui(16) }}>{t("This room has no available bots")}</Text>
+          <Text style={{ color: colors.foregroundMuted, fontSize: ui(14), textAlign: "center" }}>{t("Group rooms only use bots on this host. Deleted or archived bots don't appear here.")}</Text>
+        </View>
+      ) : (
+        <View style={{ flex: 1 }}>
+        <ScrollView ref={scrollRef} style={{ flex: 1 }} contentContainerStyle={{ paddingVertical: 10 }} onScroll={onScroll} scrollEventThrottle={16} onLayout={onLayout} onContentSizeChange={onContentSizeChange}>
+          {rows.length === 0 && !loading ? (
+            <View style={{ alignItems: "center", gap: 12, padding: 32 }}>
+              <GroupChatAvatar colors={colors} groupChat={groupChat} bots={bots} size={72} />
+              <Text style={{ color: colors.foreground, fontSize: ui(20), fontWeight: "600", letterSpacing: -0.3 }}>{groupChat.name}</Text>
+              <Text style={{ color: colors.foregroundMuted, fontSize: ui(13) }}>{thread.title || t("Untitled topic")}</Text>
+              <View style={{ flexDirection: "row" }}>
+                {entries.map((entry, index) => (
+                  <View key={entry.bot.id} style={{ marginLeft: index ? -8 : 0 }}>
+                    <Avatar avatar={entry.bot.avatar} size={30} />
+                  </View>
+                ))}
+              </View>
+              <Text style={{ color: colors.foregroundMuted, fontSize: ui(14), textAlign: "center", maxWidth: 420 }}>
+                {t("{{names}} are ready. Messages go to the lead bot; use @everyone for the whole room.", { names: entries.map((entry) => entry.bot.name).join(t("list separator")) })}
+              </Text>
+            </View>
+          ) : null}
+          {loading ? <Text style={{ padding: 16, fontSize: ui(12), color: colors.foregroundMuted }}>{t("Loading…")}</Text> : null}
+          {displayRows.map((entry) => {
+            if (entry.kind === "process") {
+              const expanded = expandedProcess.has(entry.turnKey);
+              return (
+                <View key={entry.key} style={{ width: "100%", maxWidth: CONTENT_MAX_WIDTH, alignSelf: "center", paddingHorizontal: 16, paddingVertical: 4 }}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={expanded ? t("Collapse {{name}}'s execution process", { name: entry.name }) : t("Expand {{name}}'s execution process", { name: entry.name })}
+                    onPress={() => toggleProcess(entry.turnKey)}
+                    style={({ pressed }) => ({ alignSelf: "flex-start", flexDirection: "row", alignItems: "center", gap: 4, paddingVertical: 4, opacity: pressed ? 0.7 : 1 })}
+                  >
+                    <Icon name={expanded ? "ChevronDown" : "ChevronRight"} size={12} color={colors.foregroundMuted} />
+                    <Icon name="ListChecks" size={13} color={colors.foregroundMuted} />
+                    <Text style={{ fontSize: ui(12), color: colors.foregroundMuted }}>{t("{{name}} execution process · {{count}} steps", { name: entry.name, count: entry.count })}</Text>
+                  </Pressable>
+                </View>
+              );
+            }
+            const item = entry.item;
+            const bookmarkChatId = item.owner.member.agentId ?? item.chat.agent?.id;
+            const saved = bookmarkChatId ? savedBookmarks.has(`${item.owner.bot.id}:${bookmarkChatId}:${item.bookmarkKey}`) : false;
+            const context: RowContext = {
+              colors,
+              compact: layout.compact,
+              cwd: item.chat.agent?.cwd,
+              attachmentsFor: (row) => sentAttachments(row),
+              agentId: item.member?.member.agentId ?? null,
+              botId: item.member?.bot.id ?? null,
+              voice: item.member?.bot.voice.readReplies ? item.member.bot.voice.name : null,
+              bookmarkedRows: saved ? new Set([item.row.key, item.bookmarkKey]) : undefined,
+              quoteMessage: (row) => {
+                setQuoted({ text: row.text, role: row.kind });
+                inputRef.current?.focus();
+              },
+              bookmarkMessage: bookmarkChatId
+                ? (row, save) => {
+                    const bookmark = {
+                      botId: item.owner.bot.id,
+                      hostId: host.key,
+                      chatId: bookmarkChatId,
+                      rowKey: item.bookmarkKey,
+                      role: row.kind,
+                      chatTitle: `${groupChat.name} · ${thread.title || t("Untitled topic")}`.slice(0, 200),
+                      messageAt: row.timestamp,
+                      createdAt: new Date().toISOString(),
+                    };
+                    void commit((values) => ({ ...values, bookmarks: setMessageBookmark(values.bookmarks ?? [], bookmark, save) }))
+                      .then((ok) => ok && toast.show(t(save ? "Message saved" : "Bookmark removed"), { variant: "success" }))
+                      .catch((error) => toast.error(errorText(error)));
+                  }
+                : undefined,
+              openBotChat: onOpenBotChat,
+              adoptRoomAgent,
+            };
+            if (item.process) {
+              return (
+                <View key={item.key} style={{ width: "100%", maxWidth: CONTENT_MAX_WIDTH, alignSelf: "center", paddingHorizontal: 8, marginBottom: 2 }}>
+                  <View style={{ marginLeft: 34, paddingLeft: 14, borderLeftWidth: 1, borderLeftColor: colors.border }}>
+                    <RowContent row={item.row} context={context} compactBottom={false} plainAssistant hideActions />
+                  </View>
+                </View>
+              );
+            }
+            return (
+              item.member ? (
+                <View key={item.key} style={{ width: "100%", maxWidth: CONTENT_MAX_WIDTH, alignSelf: "center", paddingHorizontal: 8, marginBottom: 10 }}>
+                  <View style={{ width: "88%", maxWidth: 720, alignSelf: "flex-start" }}>
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 4, paddingBottom: 6 }}>
+                      <Avatar avatar={item.member.bot.avatar} size={18} />
+                      <Text style={{ flex: 1, minWidth: 0, fontSize: ui(12), fontWeight: "600", color: colors.foreground }}>{item.member.bot.name}</Text>
+                      {item.chat.agent?.status === "running" || item.chat.agent?.status === "initializing" ? (
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={t("Stop {{name}}", { name: item.member.bot.name })}
+                          onPress={() => void stop(item.member!)}
+                          style={({ pressed }) => ({ paddingHorizontal: 6, paddingVertical: 1, borderRadius: 6, backgroundColor: pressed ? colors.surface2 : "transparent" })}
+                        >
+                          <Text style={{ fontSize: ui(12), color: colors.statusDanger }}>{t("Stop")}</Text>
+                        </Pressable>
+                      ) : null}
+                    </View>
+                    <View style={{ borderRadius: 14, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface1, overflow: "hidden" }}>
+                      <RowFrame gapBelow={6}>
+                        <RowContent row={item.row} context={context} compactBottom={false} hideActions plainAssistant />
+                      </RowFrame>
+                    </View>
+                    {item.row.kind === "assistant" && (context.quoteMessage || context.bookmarkMessage) ? (
+                      <View style={{ flexDirection: "row", alignItems: "center", gap: 4, marginTop: 4, marginLeft: 4 }}>
+                        <RowActions row={item.row} context={context} />
+                      </View>
+                    ) : null}
+                  </View>
+                </View>
+              ) : (
+                <View key={item.key} style={{ width: "100%", maxWidth: CONTENT_MAX_WIDTH, alignSelf: "center" }}>
+                  <RowFrame gapBelow={4}>
+                    <RowContent row={item.row} context={context} compactBottom={false} hideActions plainAssistant />
+                  </RowFrame>
+                  {(context.quoteMessage || context.bookmarkMessage) ? (
+                    <View style={{ alignSelf: "flex-end", flexDirection: "row", alignItems: "center", gap: 4, paddingRight: 16, marginBottom: 6 }}>
+                      <RowActions row={item.row} context={context} />
+                    </View>
+                  ) : null}
+                </View>
+              )
+            );
+          })}
+          {runningNames.length ? (
+            <Text style={{ width: "100%", maxWidth: CONTENT_MAX_WIDTH, alignSelf: "center", paddingHorizontal: 16, paddingVertical: 10, fontSize: ui(12), color: colors.foregroundMuted }}>
+              {t("{{names}} are replying…", { names: runningNames.join(t("list separator")) })}
+            </Text>
+          ) : null}
+        </ScrollView>
+        <ScrollToBottomButton
+          colors={colors}
+          visible={!atBottom && rows.length > 0}
+          onPress={() => {
+            nearBottom.current = true;
+            setAtBottom(true);
+            scrollRef.current?.scrollToEnd({ animated: true });
+          }}
+        />
+        </View>
+      )}
+
+      <View style={{ borderTopWidth: 1, borderTopColor: colors.border, padding: 12, paddingBottom: 12 + bottomInset, gap: 8 }}>
+        <View style={{ width: "100%", maxWidth: CONTENT_MAX_WIDTH, alignSelf: "center", gap: 8 }}>
+        {selectedApproval ? (
+          <View style={{ gap: 6 }}>
+            {approvalGroups.length > 1 ? (
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 4 }}>
+                {approvalGroups.map((group) => {
+                  const selected = group.entry.bot.id === selectedApproval.entry.bot.id;
+                  return (
+                    <Pressable
+                      key={group.entry.bot.id}
+                      accessibilityRole="button"
+                      accessibilityLabel={t("{{name}} needs confirmation", { name: group.entry.bot.name })}
+                      accessibilityState={{ selected }}
+                      onPress={() => setApprovalBotId(group.entry.bot.id)}
+                      style={({ pressed }) => ({ paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999, backgroundColor: selected ? colors.surface2 : pressed ? colors.surface1 : "transparent" })}
+                    >
+                      <Text style={{ fontSize: ui(12), color: selected ? colors.foreground : colors.foregroundMuted }}>
+                        {group.entry.bot.name} · {group.permissions.length}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            ) : (
+              <Text style={{ fontSize: ui(12), color: colors.foregroundMuted }}>{t("{{name}} needs your confirmation", { name: selectedApproval.entry.bot.name })}</Text>
+            )}
+            {selectedApproval.permissions.map((permission) => (
+              <PermissionCard
+                key={permission.id}
+                colors={colors}
+                permission={permission}
+                api={api}
+                agentId={selectedApproval.entry.member.agentId}
+                compact={layout.compact}
+                botId={selectedApproval.entry.bot.id}
+                cwd={selectedApproval.chat.agent?.cwd}
+              />
+            ))}
+          </View>
+        ) : null}
+        {mentionOptions.length ? (
+          <View style={{ borderWidth: 1, borderColor: colors.border, borderRadius: 10, overflow: "hidden", backgroundColor: colors.surface1 }}>
+            <ScrollView style={{ maxHeight: 220 }} keyboardShouldPersistTaps="handled">
+              {mentionOptions.map((option, index) => (
+                <Pressable
+                  key={option.key}
+                  accessibilityRole="button"
+                  accessibilityLabel={option.label}
+                  onPress={() => insertMention(option.label)}
+                  style={({ pressed }) => ({
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 8,
+                    paddingHorizontal: 12,
+                    paddingVertical: 8,
+                    borderTopWidth: index ? 1 : 0,
+                    borderTopColor: colors.border,
+                    backgroundColor: pressed ? colors.surface2 : "transparent",
+                  })}
+                >
+                  {option.bot ? <Avatar avatar={option.bot.avatar} size={18} /> : <Icon name="Users" size={18} color={colors.foregroundMuted} />}
+                  <Text style={{ fontSize: ui(14), color: colors.foreground }}>{option.label}</Text>
+                </Pressable>
+              ))}
+            </ScrollView>
+          </View>
+        ) : null}
+        {visibleQueued.length ? (
+          <View style={{ gap: 6 }}>
+            {visibleQueued.map((item) => (
+              <View key={item.id} style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 10, backgroundColor: colors.surface1, borderWidth: 1, borderColor: colors.border }}>
+                <Icon name="Clock" size={14} color={colors.foregroundMuted} />
+                <Text numberOfLines={2} style={{ flex: 1, minWidth: 0, fontSize: ui(13), color: colors.foregroundMuted }}>{item.text || t("See the attached files.")}</Text>
+                <Pressable accessibilityRole="button" accessibilityLabel={t("Edit queued message")} onPress={() => editQueued(item)} style={{ padding: 2 }}>
+                  <Icon name="Pencil" size={14} color={colors.foregroundMuted} />
+                </Pressable>
+                <Pressable accessibilityRole="button" accessibilityLabel={t("Remove queued message")} onPress={() => removeQueued(item.id)} style={{ padding: 2 }}>
+                  <Icon name="X" size={14} color={colors.foregroundMuted} />
+                </Pressable>
+              </View>
+            ))}
+          </View>
+        ) : null}
+        <View style={{ gap: 10, backgroundColor: colors.surface1, borderWidth: 1, borderColor: tokens.borderAccent, borderRadius: 16, paddingVertical: layout.compact ? 8 : 16, paddingHorizontal: layout.compact ? 12 : 16 }}>
+          {quoted ? <QuotePreview colors={colors} quoted={quoted} onClear={() => setQuoted(null)} /> : null}
+          {attachments.length > 0 || pending.length > 0 ? (
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+              {attachments.map((attachment) => (
+                <AttachmentPill
+                  key={attachment.id}
+                  colors={colors}
+                  attachment={attachment}
+                  alwaysShowRemove={layout.compact}
+                  disabled={busy}
+                  onRemove={() => setAttachments((current) => current.filter((entry) => entry.id !== attachment.id))}
+                />
+              ))}
+              {pending.map((entry) => (
+                <PendingAttachmentPill key={entry.id} colors={colors} name={entry.name} />
+              ))}
+            </View>
+          ) : null}
+          <TextInput
+            ref={inputRef}
+            value={draft}
+            onChangeText={setDraft}
+            placeholder={entries.length ? t("Message the lead bot (@everyone for all)…") : t("No available members")}
+            placeholderTextColor={colors.foregroundMuted}
+            multiline
+            editable={entries.length > 0}
+            onKeyPress={(event) => {
+              if (layout.platform !== "web") return;
+              const native = event.nativeEvent as { key?: string; shiftKey?: boolean; metaKey?: boolean; ctrlKey?: boolean; isComposing?: boolean; keyCode?: number };
+              if (native.key !== "Enter" || native.shiftKey || native.isComposing || native.keyCode === 229) return;
+              if ((!draft.trim() && attachments.length === 0) || entries.length === 0) return;
+              if (native.metaKey || native.ctrlKey) {
+                if (pending.length > 0) return;
+                event.preventDefault();
+                enqueue();
+                return;
+              }
+              if (busy || pending.length > 0 || !api) return;
+              event.preventDefault();
+              void send();
+            }}
+            style={{ width: "100%", minHeight: 22, maxHeight: 140, padding: 0, color: colors.foreground, fontSize: content(), textAlignVertical: "top", outlineWidth: 0 }}
+          />
+          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginHorizontal: -6 }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
+              {layout.platform === "web" ? (
+                <GroupAttachButton colors={colors} icon="Plus" label={t("Add attachment")} anchorRef={attachRef} disabled={!entries.length || busy} onPress={() => void openAttachMenu()} />
+              ) : null}
+            </View>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={t("Send")}
+              disabled={!canSend}
+              onPress={() => void send()}
+              style={({ pressed }) => ({ width: 28, height: 28, borderRadius: 14, alignItems: "center", justifyContent: "center", backgroundColor: canSend ? colors.accent : colors.surface2, opacity: pressed ? 0.8 : 1 })}
+            >
+              <Icon name="ArrowUp" size={16} color={canSend ? colors.accentForeground : colors.foregroundMuted} />
+            </Pressable>
+          </View>
+        </View>
+        </View>
+      </View>
+    </View>
+  );
+}
+
+function GroupAttachButton({ colors, icon, label, disabled, anchorRef, onPress }: { colors: Colors; icon: string; label: string; disabled?: boolean; anchorRef?: RefObject<View | null>; onPress(): void }) {
+  const hover = useHover();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      disabled={disabled}
+      onPress={onPress}
+      {...hover.hoverProps}
+      style={({ pressed }) => ({ width: 28, height: 28, alignItems: "center", justifyContent: "center", borderRadius: 14, opacity: disabled ? 0.4 : 1, backgroundColor: pressed || hover.hovered ? colors.surface2 : "transparent" })}
+    >
+      <View ref={anchorRef} collapsable={false} style={{ width: 28, height: 28, alignItems: "center", justifyContent: "center" }}>
+        <Icon name={icon} size={16} color={hover.hovered ? colors.foreground : colors.foregroundMuted} />
+      </View>
+    </Pressable>
+  );
+}

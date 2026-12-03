@@ -1,0 +1,70 @@
+<p align="center">
+  <img src="assets/icon.png" width="128" alt="Bot Chat icon">
+</p>
+
+# Bot Chat
+
+Bots and group rooms for [Paseo](https://paseo.sh). A local, source-installed plugin.
+
+Bot Chat keeps the useful parts of `paseo-bots` and rebuilds the chat surface around
+room-style chats.
+
+## Screenshots
+
+Synthetic UI renders with example data:
+
+![Group room with a setup proposal and release notes](assets/screenshots/launch-room.png)
+
+![Private chat with quote, attachment and queued messages](assets/screenshots/private-queue.png)
+
+![Admin bot settings](assets/screenshots/admin-settings.png)
+
+- Private bot chats with attachments, images, drafts, queues, approvals and memory.
+- Offline 32×32 pixel-animal bot avatars (12 species) and pixel crests for teams: seed-generated with palette variants; custom image URLs and uploads still work.
+- Quote messages into a reply (shown as a compact block above it) or save them for later in private chats and rooms.
+- Room-style message blocks: your messages on the right, bot replies on the left, with quote and save actions outside the block.
+- Sidebar: clicking a bot opens its latest chat and clicking a room opens its latest topic; the chevron expands the full chat or topic list.
+- English and Chinese UI that follows Paseo's app language.
+- Group rooms above the bot list, with collapsible sections.
+- A default global **AdminBot**, pinned at the top: it knows the whole roster and
+  manages bots, teams and rooms by proposal. It cannot be deleted.
+  Its card always resumes the latest chat; the gear icon opens its settings.
+- Multiple topics (threads) per room, each with its own Paseo agents and history.
+- Room and topic menus for renaming and deleting without losing bot definitions.
+- Per-turn folding of thinking and tool activity; final answers stay visible.
+- `@bot` / `@everyone` routing with an autocomplete list.
+- Bot-to-bot work asked for inside a room runs in that room's topic; only work handed to a bot outside the room opens a private delegation chat, which stays out of that bot's chat list.
+- Per-bot approvals and stop controls inside a room.
+- Images and files in room and private composers.
+- Existing bot approval modes are applied to old agents when a chat is opened.
+- One-click import of bots, teams and old rooms from the sibling `paseo-bots`
+  installation; the old installation is only read.
+
+## Development
+
+Requires Paseo 0.18.2 or newer.
+
+```bash
+npm install
+npm run typecheck
+npm test
+paseo plugin install "$PWD"
+paseo plugin reload paseo-bot-chat
+```
+
+The plugin is installed from this directory; edits only need `paseo plugin reload`.
+Existing `paseo-bots` installations are independent and are not touched.
+
+Bot Chat is local-only: do not publish it to npm or the Paseo plugin registry.
+
+## Data
+
+- Plugin data: `~/.paseo/plugin-data/paseo-bot-chat`
+- Settings: `~/.paseo/plugin-settings/paseo-bot-chat`
+- Plugin id: `paseo-bot-chat`
+
+Upgrading from `paseo-bot-team` or `paseo-bot` moves the data folder and copies
+the settings on first start; the old data path stays as a link for running chats.
+
+Bot and group exports use the plugin's own format; importing older `paseo-bots`
+files is not supported yet.

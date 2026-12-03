@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="grad" gradientUnits="userSpaceOnUse" x1="96" y1="430" x2="404" y2="186">
+      <stop offset="0" stop-color="#1B5BE8"/>
+      <stop offset="1" stop-color="#2EE3E8"/>
+    </linearGradient>
+  </defs>
+  <circle cx="256" cy="256" r="244" fill="#0B1220" stroke="#1E2A3B" stroke-width="8"/>
+  <g transform="translate(112 -120) scale(0.86)">
+    <rect x="62" y="292" width="38" height="80" rx="19" fill="url(#grad)"/>
+    <rect x="86" y="302" width="18" height="60" rx="9" fill="#0A2A66"/>
+    <rect x="392" y="292" width="38" height="80" rx="19" fill="url(#grad)"/>
+    <rect x="388" y="302" width="18" height="60" rx="9" fill="#0A2A66"/>
+    <path d="M160 190H332C367 190 396 219 396 254V361C396 396 367 425 332 425C342 425 347 432 345 441L339 462C336 474 321 476 315 464L294 425H160C125 425 96 396 96 361V254C96 219 125 190 160 190Z" fill="none" stroke="#0A2A66" stroke-width="16" stroke-linejoin="round"/>
+    <path d="M160 190H332C367 190 396 219 396 254V361C396 396 367 425 332 425C342 425 347 432 345 441L339 462C336 474 321 476 315 464L294 425H160C125 425 96 396 96 361V254C96 219 125 190 160 190Z" fill="url(#grad)"/>
+    <rect x="150" y="246" width="192" height="136" rx="46" fill="#0A2A66"/>
+    <circle cx="202" cy="308" r="28" fill="#FFFFFF"/>
+    <circle cx="290" cy="308" r="25" fill="#FFFFFF"/>
+  </g>
+  <g>
+    <rect x="62" y="292" width="38" height="80" rx="19" fill="url(#grad)"/>
+    <rect x="86" y="302" width="18" height="60" rx="9" fill="#0A2A66"/>
+    <rect x="392" y="292" width="38" height="80" rx="19" fill="url(#grad)"/>
+    <rect x="388" y="302" width="18" height="60" rx="9" fill="#0A2A66"/>
+    <path d="M160 190H332C367 190 396 219 396 254V361C396 396 367 425 332 425C342 425 347 432 345 441L339 462C336 474 321 476 315 464L294 425H160C125 425 96 396 96 361V254C96 219 125 190 160 190Z" fill="none" stroke="#0A2A66" stroke-width="16" stroke-linejoin="round"/>
+    <path d="M160 190H332C367 190 396 219 396 254V361C396 396 367 425 332 425C342 425 347 432 345 441L339 462C336 474 321 476 315 464L294 425H160C125 425 96 396 96 361V254C96 219 125 190 160 190Z" fill="url(#grad)"/>
+    <rect x="150" y="246" width="192" height="136" rx="46" fill="#0A2A66"/>
+    <circle cx="202" cy="308" r="28" fill="#FFFFFF"/>
+    <circle cx="290" cy="308" r="25" fill="#FFFFFF"/>
+  </g>
+</svg>

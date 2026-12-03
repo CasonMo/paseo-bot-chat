@@ -1,0 +1,20 @@
+{
+  "id": "paseo-bot-chat",
+  "name": "Bot Chat",
+  "description": "Bots and group rooms on Paseo, with a default global admin, private chats, local memory, routines and tools.",
+  "icon": "assets/icon.png",
+  "media": [
+    "assets/screenshots/launch-room.png",
+    "assets/screenshots/private-queue.png",
+    "assets/screenshots/admin-settings.png"
+  ],
+  "translations": {
+    "zh-CN": {
+      "name": "Bot Chat",
+      "description": "Paseo 上的 bot 与群聊：全局管理员、私聊、本地记忆、定时任务和工具。"
+    }
+  },
+  "requirements": {
+    "paseo": ">=0.18.2"
+  }
+}

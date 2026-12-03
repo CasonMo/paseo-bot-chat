@@ -1,0 +1,367 @@
+import { act, create, type ReactTestRenderer } from "react-test-renderer";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { GroupChatPane } from "../client/GroupChatPane";
+import { AppI18n } from "../client/i18n";
+import { buildRows } from "../client/chat/stream/model";
+import type { Bot, GroupChat, GroupChatThread } from "../shared/bot";
+import { makeBot } from "./helpers";
+
+const uiState = vi.hoisted(() => ({ api: null as unknown, running: false, hasOlder: false, loadOlder: vi.fn() }));
+
+vi.mock("@getpaseo/plugin/client", () => ({
+  useRpc: () => vi.fn(),
+  defineTranslations: ({ resources }: { resources: unknown }) => ({ resources, message: () => "" }),
+  useTranslation: () => ({ locale: "zh-CN", t: () => "" }),
+}));
+vi.mock("@getpaseo/plugin/client/ui", async () => {
+  const React = await import("react");
+  return {
+    Icon: "Icon",
+    TextInput: "TextInput",
+    useToast: () => ({ error: vi.fn() }),
+    ScrollView: React.forwardRef((props: object, ref) => {
+      React.useImperativeHandle(ref, () => ({ scrollToEnd: vi.fn() }));
+      return React.createElement("ScrollView", props);
+    }),
+  };
+});
+vi.mock("react-native", () => ({ Pressable: "Pressable", Text: "Text", View: "View" }));
+vi.mock("../client/data", () => ({ useBotHost: () => ({ api: uiState.api as never, key: "local", label: "Mac", isLocal: true, online: true }) }));
+vi.mock("../client/useChat", () => ({ useChat: () => ({ entries: [], agent: uiState.running ? { status: "running", pendingPermissions: [] } : null, loading: false, error: null, hasOlder: uiState.hasOlder, loadingOlder: false, retrying: false, loadOlder: uiState.loadOlder, retry: vi.fn() }) }));
+vi.mock("../client/useBotSettings", () => ({ useBotSettings: () => ({ settings: { status: "loading" }, commit: vi.fn() }) }));
+vi.mock("../client/chat/stream/model", () => ({ buildRows: vi.fn(() => []) }));
+vi.mock("../client/chat/stream/rows", () => ({ RowContent: "RowContent", RowFrame: "RowFrame", RowActions: "RowActions" }));
+vi.mock("../client/chat/stream/ui", () => ({ ScrollToBottomButton: "ScrollToBottomButton" }));
+vi.mock("../client/chat/Permission", () => ({ PermissionCard: "PermissionCard" }));
+vi.mock("../client/Avatar", () => ({ Avatar: "Avatar" }));
+vi.mock("../client/AttachmentPill", () => ({ AttachmentPill: "AttachmentPill", PendingAttachmentPill: "PendingAttachmentPill" }));
+vi.mock("../client/native", () => ({ CONTENT_MAX_WIDTH: 800, errorText: (error: unknown) => String(error), nativeTokens: () => ({ borderAccent: "#000", dark: false }), useHover: () => ({ hovered: false, hoverProps: {} }) }));
+vi.mock("../client/typography", () => ({ ui: (size: number) => size, content: () => 14 }));
+vi.mock("../client/sent-attachments", () => ({ newMessageId: () => "m-1", rememberSent: vi.fn(), sentAttachments: () => [] }));
+vi.mock("../client/web", () => ({ pickFileHandles: vi.fn(async () => []), decodeUtf8: () => "", domNode: () => null, listenForImagePaste: () => () => {} }));
+vi.mock("../shared/rpc", () => ({ ensureBotHomeRpc: {}, mountRpc: {}, systemPromptRpc: {}, setAgentModeRpc: {}, uploadRpc: {} }));
+vi.mock("../shared/chat", () => ({ startBotChat: vi.fn() }));
+vi.mock("../shared/uuid", () => ({ newUuid: () => "agent-1" }));
+
+(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+let root: ReactTestRenderer | undefined;
+afterEach(async () => {
+  if (root) await act(async () => root!.unmount());
+  root = undefined;
+  vi.mocked(buildRows).mockReturnValue([]);
+  uiState.api = null;
+  uiState.running = false;
+  uiState.hasOlder = false;
+  uiState.loadOlder.mockReset();
+});
+
+const me = makeBot({ id: "bot-1", name: "Alice" });
+const tester = makeBot({ id: "bot-2", name: "Tester" });
+const thread: GroupChatThread = {
+  id: "thread-1",
+  title: "主话题",
+  members: [
+    { botId: me.id, agentId: null },
+    { botId: tester.id, agentId: null },
+  ],
+  createdAt: "2026-12-02T00:00:00.000Z",
+  updatedAt: "2026-12-02T00:00:00.000Z",
+};
+const chat: GroupChat = {
+  id: "room-1",
+  name: "Example Team 群聊",
+  groupId: null,
+  members: [{ botId: me.id }, { botId: tester.id }],
+  threads: [thread],
+  createdAt: "2026-12-02T00:00:00.000Z",
+  updatedAt: "2026-12-02T00:00:00.000Z",
+};
+
+describe("group chat pane", () => {
+  it("renders the room and its bots before the first message", async () => {
+    const props = {
+      colors: {} as never,
+      layout: { compact: false, platform: "web" as const },
+      groupChat: chat,
+      thread,
+      bots: [me, tester] as readonly Bot[],
+      library: { skills: [], mcpServers: [] },
+      localHost: { id: "local", label: "Mac" },
+      bottomInset: 0,
+      onThreads: vi.fn(),
+    };
+    await act(async () => {
+      root = create(<AppI18n><GroupChatPane {...props} /></AppI18n>);
+    });
+    const text = root!.root.findAllByType("Text" as never).map((node) => node.props.children).flat().join(" ");
+    expect(text).toContain("Example Team 群聊");
+    expect(text).toContain("Alice、Tester");
+    expect(root!.root.findByType("TextInput" as never).props.placeholder).toBe("发消息给主智能体（@everyone 全员）…");
+    const input = root!.root.findByType("TextInput" as never);
+    await act(async () => { input.props.onChangeText("@"); });
+    const mentions = root!.root.findAllByType("Text" as never).map((node) => node.props.children).flat().join(" ");
+    expect(mentions).toContain("@everyone");
+    expect(mentions).toContain("@Alice");
+    expect(mentions).toContain("@Tester");
+  });
+
+  it("folds a bot's tool calls until the process is expanded", async () => {
+    vi.mocked(buildRows).mockReturnValue([
+      { key: "tool-1", kind: "tool", name: "Read", status: "completed", error: null, detail: { type: "unknown", input: null, output: null }, timestamp: 2 },
+      { key: "answer-1", kind: "assistant", text: "done", phase: "complete", timestamp: 3 },
+    ] as never);
+    const active = { ...thread, members: [{ botId: me.id, agentId: "agent-1" }, { botId: tester.id, agentId: null }] };
+    const props = {
+      colors: {} as never,
+      layout: { compact: false, platform: "web" as const },
+      groupChat: chat,
+      thread: active,
+      bots: [me, tester] as readonly Bot[],
+      library: { skills: [], mcpServers: [] },
+      localHost: { id: "local", label: "Mac" },
+      bottomInset: 0,
+      onThreads: vi.fn(),
+    };
+    await act(async () => {
+      root = create(<AppI18n><GroupChatPane {...props} /></AppI18n>);
+    });
+    const text = root!.root.findAllByType("Text" as never).map((node) => node.props.children).flat().join(" ");
+    expect(text).toContain("执行过程");
+    expect(root!.root.findAllByType("RowContent" as never)).toHaveLength(1);
+    const toggle = root!.root.findByProps({ accessibilityLabel: "展开 Alice 的执行过程" });
+    await act(async () => toggle.props.onPress());
+    expect(root!.root.findAllByType("RowContent" as never)).toHaveLength(2);
+  });
+
+  it("shows a proposal card outside the folded process", async () => {
+    vi.mocked(buildRows).mockReturnValue([
+      { key: "tool-1", kind: "tool", name: "mcp__bots__propose_changes", status: "completed", error: null, detail: { type: "unknown", input: null, output: "Proposal p-abcdefabcd: the user sees the setup changes as a card in this chat and decides whether to save it." }, timestamp: 2 },
+      { key: "answer-1", kind: "assistant", text: "出卡片了", phase: "complete", timestamp: 3 },
+    ] as never);
+    const active = { ...thread, members: [{ botId: me.id, agentId: "agent-1" }, { botId: tester.id, agentId: null }] };
+    const props = {
+      colors: {} as never,
+      layout: { compact: false, platform: "web" as const },
+      groupChat: chat,
+      thread: active,
+      bots: [me, tester] as readonly Bot[],
+      library: { skills: [], mcpServers: [] },
+      localHost: { id: "local", label: "Mac" },
+      bottomInset: 0,
+      onThreads: vi.fn(),
+    };
+    await act(async () => {
+      root = create(<AppI18n><GroupChatPane {...props} /></AppI18n>);
+    });
+    const text = root!.root.findAllByType("Text" as never).map((node) => node.props.children).flat().join(" ");
+    expect(text).not.toContain("执行过程");
+    expect(root!.root.findAllByType("RowContent" as never)).toHaveLength(2);
+  });
+
+  it("folds each bot turn separately", async () => {
+    vi.mocked(buildRows).mockReturnValue([
+      { key: "tool-1", kind: "tool", name: "Read", status: "completed", error: null, detail: { type: "unknown", input: null, output: null }, timestamp: 1, turnId: "turn-1" },
+      { key: "answer-1", kind: "assistant", text: "first", phase: "complete", timestamp: 2, turnId: "turn-1" },
+      { key: "tool-2", kind: "tool", name: "Read", status: "completed", error: null, detail: { type: "unknown", input: null, output: null }, timestamp: 3, turnId: "turn-2" },
+      { key: "answer-2", kind: "assistant", text: "second", phase: "complete", timestamp: 4, turnId: "turn-2" },
+    ] as never);
+    const active = { ...thread, members: [{ botId: me.id, agentId: "agent-1" }, { botId: tester.id, agentId: null }] };
+    const props = {
+      colors: {} as never,
+      layout: { compact: false, platform: "web" as const },
+      groupChat: chat,
+      thread: active,
+      bots: [me, tester] as readonly Bot[],
+      library: { skills: [], mcpServers: [] },
+      localHost: { id: "local", label: "Mac" },
+      bottomInset: 0,
+      onThreads: vi.fn(),
+    };
+    await act(async () => {
+      root = create(<AppI18n><GroupChatPane {...props} /></AppI18n>);
+    });
+    expect(root!.root.findAllByProps({ accessibilityLabel: "展开 Alice 的执行过程" })).toHaveLength(2);
+    expect(root!.root.findAllByType("RowContent" as never)).toHaveLength(2);
+    await act(async () => root!.root.findAllByProps({ accessibilityLabel: "展开 Alice 的执行过程" })[0]!.props.onPress());
+    expect(root!.root.findAllByType("RowContent" as never)).toHaveLength(3);
+  });
+
+  it("loads older pages when the first page doesn't fill the viewport", async () => {
+    uiState.hasOlder = true;
+    const active = { ...thread, members: [{ botId: me.id, agentId: "agent-1" }] };
+    const props = {
+      colors: {} as never,
+      layout: { compact: false, platform: "web" as const },
+      groupChat: chat,
+      thread: active,
+      bots: [me, tester] as readonly Bot[],
+      library: { skills: [], mcpServers: [] },
+      localHost: { id: "local", label: "Mac" },
+      bottomInset: 0,
+      onThreads: vi.fn(),
+    };
+    await act(async () => {
+      root = create(<AppI18n><GroupChatPane {...props} /></AppI18n>);
+    });
+    const scroll = root!.root.findByType("ScrollView" as never);
+    await act(async () => {
+      scroll.props.onLayout({ nativeEvent: { layout: { height: 600 } } });
+      scroll.props.onContentSizeChange(800, 200);
+    });
+    expect(uiState.loadOlder).toHaveBeenCalled();
+  });
+
+  it("shows the scroll-to-bottom button after scrolling away", async () => {
+    vi.mocked(buildRows).mockReturnValue([
+      { key: "answer-1", kind: "assistant", text: "done", phase: "complete", timestamp: 1 },
+    ] as never);
+    const active = { ...thread, members: [{ botId: me.id, agentId: "agent-1" }] };
+    const props = {
+      colors: {} as never,
+      layout: { compact: false, platform: "web" as const },
+      groupChat: chat,
+      thread: active,
+      bots: [me, tester] as readonly Bot[],
+      library: { skills: [], mcpServers: [] },
+      localHost: { id: "local", label: "Mac" },
+      bottomInset: 0,
+      onThreads: vi.fn(),
+    };
+    await act(async () => {
+      root = create(<AppI18n><GroupChatPane {...props} /></AppI18n>);
+    });
+    const scroll = root!.root.findByType("ScrollView" as never);
+    await act(async () => {
+      scroll.props.onScroll({ nativeEvent: { contentOffset: { y: 0 }, contentSize: { height: 1000 }, layoutMeasurement: { height: 500 } } });
+    });
+    expect(root!.root.findByType("ScrollToBottomButton" as never).props.visible).toBe(true);
+  });
+
+  it("sends on Enter, keeps Shift+Enter and IME Enter from sending, and routes a message with no @ to the lead", async () => {
+    const send = vi.fn(async (_prompt: string, _options: unknown) => undefined);
+    uiState.api = { agents: { ref: () => ({ send }) } };
+    const active = { ...thread, members: [{ botId: me.id, agentId: "agent-1" }, { botId: tester.id, agentId: "agent-2" }] };
+    const props = {
+      colors: {} as never,
+      layout: { compact: false, platform: "web" as const },
+      groupChat: { ...chat, threads: [active] },
+      thread: active,
+      leadId: me.id,
+      bots: [me, tester] as readonly Bot[],
+      library: { skills: [], mcpServers: [] },
+      localHost: { id: "local", label: "Mac" },
+      bottomInset: 0,
+      onThreads: vi.fn(),
+    };
+    await act(async () => {
+      root = create(<AppI18n><GroupChatPane {...props} /></AppI18n>);
+    });
+    const type = async (text: string) => {
+      await act(async () => root!.root.findByType("TextInput" as never).props.onChangeText(text));
+    };
+    const press = async (nativeEvent: Record<string, unknown>) => {
+      const preventDefault = vi.fn();
+      await act(async () => root!.root.findByType("TextInput" as never).props.onKeyPress({ nativeEvent, preventDefault }));
+      return preventDefault;
+    };
+    await type("帮我看一下");
+    await press({ key: "Enter", shiftKey: true });
+    await press({ key: "Enter", isComposing: true });
+    expect(send).not.toHaveBeenCalled();
+    const preventDefault = await press({ key: "Enter" });
+    expect(preventDefault).toHaveBeenCalled();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0]![0]).toContain("你是主智能体");
+  });
+
+  it("queues on Cmd/Ctrl+Enter while the bots are running", async () => {
+    uiState.running = true;
+    const send = vi.fn(async (_prompt: string, _options: unknown) => undefined);
+    uiState.api = { agents: { ref: () => ({ send }) } };
+    const active = { ...thread, members: [{ botId: me.id, agentId: "agent-1" }, { botId: tester.id, agentId: "agent-2" }] };
+    const props = {
+      colors: {} as never,
+      layout: { compact: false, platform: "web" as const },
+      groupChat: { ...chat, threads: [active] },
+      thread: active,
+      leadId: me.id,
+      bots: [me, tester] as readonly Bot[],
+      library: { skills: [], mcpServers: [] },
+      localHost: { id: "local", label: "Mac" },
+      bottomInset: 0,
+      onThreads: vi.fn(),
+    };
+    await act(async () => {
+      root = create(<AppI18n><GroupChatPane {...props} /></AppI18n>);
+    });
+    const type = async (text: string) => {
+      await act(async () => root!.root.findByType("TextInput" as never).props.onChangeText(text));
+    };
+    const press = async (nativeEvent: Record<string, unknown>) => {
+      const preventDefault = vi.fn();
+      await act(async () => root!.root.findByType("TextInput" as never).props.onKeyPress({ nativeEvent, preventDefault }));
+      return preventDefault;
+    };
+    await type("第一条排队");
+    expect(await press({ key: "Enter", metaKey: true })).toHaveBeenCalled();
+    await type("第二条排队");
+    await press({ key: "Enter", ctrlKey: true });
+    expect(send).not.toHaveBeenCalled();
+    const text = root!.root.findAllByType("Text" as never).map((node) => node.props.children).flat().join(" ");
+    expect(text).toContain("第一条排队");
+    expect(text).toContain("第二条排队");
+  });
+
+  it("does not drain a restored queue before the agent status is known", async () => {
+    uiState.running = false;
+    const send = vi.fn(async (_prompt: string, _options: unknown) => undefined);
+    uiState.api = { agents: { ref: () => ({ send }) } };
+    const active = { ...thread, members: [{ botId: me.id, agentId: "agent-1" }, { botId: tester.id, agentId: "agent-2" }] };
+    const props = {
+      colors: {} as never,
+      layout: { compact: false, platform: "web" as const },
+      groupChat: { ...chat, threads: [active] },
+      thread: active,
+      leadId: me.id,
+      bots: [me, tester] as readonly Bot[],
+      library: { skills: [], mcpServers: [] },
+      localHost: { id: "local", label: "Mac" },
+      bottomInset: 0,
+      onThreads: vi.fn(),
+    };
+    await act(async () => {
+      root = create(<AppI18n><GroupChatPane {...props} /></AppI18n>);
+    });
+    await act(async () => root!.root.findByType("TextInput" as never).props.onChangeText("等状态"));
+    await act(async () => root!.root.findByType("TextInput" as never).props.onKeyPress({ nativeEvent: { key: "Enter", metaKey: true }, preventDefault: vi.fn() }));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    });
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("does not send on Enter outside web", async () => {
+    const send = vi.fn(async (_prompt: string, _options: unknown) => undefined);
+    uiState.api = { agents: { ref: () => ({ send }) } };
+    const active = { ...thread, members: [{ botId: me.id, agentId: "agent-1" }, { botId: tester.id, agentId: "agent-2" }] };
+    const props = {
+      colors: {} as never,
+      layout: { compact: false, platform: "ios" as const },
+      groupChat: { ...chat, threads: [active] },
+      thread: active,
+      leadId: me.id,
+      bots: [me, tester] as readonly Bot[],
+      library: { skills: [], mcpServers: [] },
+      localHost: { id: "local", label: "Mac" },
+      bottomInset: 0,
+      onThreads: vi.fn(),
+    };
+    await act(async () => {
+      root = create(<AppI18n><GroupChatPane {...props} /></AppI18n>);
+    });
+    await act(async () => root!.root.findByType("TextInput" as never).props.onChangeText("原生回车"));
+    await act(async () => root!.root.findByType("TextInput" as never).props.onKeyPress({ nativeEvent: { key: "Enter" }, preventDefault: vi.fn() }));
+    expect(send).not.toHaveBeenCalled();
+  });
+});

@@ -1,0 +1,59 @@
+{
+  "name": "paseo-bot-chat",
+  "version": "0.7.0",
+  "private": true,
+  "files": [
+    "paseo-plugin.json",
+    "npm-shrinkwrap.json",
+    "OVERVIEW.md",
+    "OVERVIEW.*.md",
+    "assets/",
+    "index.client.ts",
+    "index.client.tsx",
+    "index.server.ts",
+    "index.server.tsx",
+    "client/",
+    "server/",
+    "shared/"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@getpaseo/plugin": "0.18.2",
+    "@tanstack/react-query": "^5.90.11",
+    "@types/node": "^22.20.4",
+    "@types/react": "~19.2.0",
+    "@types/react-test-renderer": "19.3.1",
+    "react": "19.1.0",
+    "react-native": "0.81.5",
+    "react-test-renderer": "19.1.0",
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.11",
+    "zod": "^4.4.3"
+  },
+  "description": "Personal bots for Paseo: instructions, a model, memory, routines, teams, skills, MCP tools and connected apps.",
+  "license": "MIT",
+  "homepage": "https://github.com/CasonMo/paseo-bot-chat#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/CasonMo/paseo-bot-chat.git"
+  },
+  "bugs": {
+    "url": "https://github.com/CasonMo/paseo-bot-chat/issues"
+  },
+  "author": "CasonMo",
+  "keywords": [
+    "paseo",
+    "paseo-plugin",
+    "bots",
+    "agents",
+    "mcp",
+    "composio"
+  ],
+  "dependencies": {
+    "@getpaseo/client": "0.18.2",
+    "@modelcontextprotocol/sdk": "1.32.2"
+  }
+}
