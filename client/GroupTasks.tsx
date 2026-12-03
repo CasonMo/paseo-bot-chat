@@ -71,6 +71,7 @@ interface PanelProps {
   bots: readonly Bot[];
   tasks: readonly GroupTask[];
   loading: boolean;
+  error?: string | null;
   onClose(): void;
   onOpenThread(threadId: string): void;
   /** Creates the task's topic (and points the task at it); returns its id. */
@@ -78,7 +79,7 @@ interface PanelProps {
   onChanged(): void;
 }
 
-export function TasksPanel({ colors, room, bots, tasks, loading, onClose, onOpenThread, ensureTaskThread, onChanged }: PanelProps) {
+export function TasksPanel({ colors, room, bots, tasks, loading, error, onClose, onOpenThread, ensureTaskThread, onChanged }: PanelProps) {
   const toast = useToast();
   const queryClient = useQueryClient();
   const create = useRpc(groupTaskCreateRpc);
@@ -166,8 +167,9 @@ export function TasksPanel({ colors, room, bots, tasks, loading, onClose, onOpen
       <Modal.Content>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
           <Text style={{ flex: 1, minWidth: 0, fontSize: ui(13), color: colors.foregroundMuted }}>{t("{{count}} open tasks", { count: openTaskCount(tasks) })}</Text>
-          <Button colors={colors} label={t("New task")} icon="Plus" variant={creating ? "ghost" : "secondary"} onPress={() => setCreating((value) => !value)} />
+          <Button colors={colors} label={t("New task")} icon="Plus" variant={creating ? "ghost" : "secondary"} disabled={!!error} onPress={() => setCreating((value) => !value)} />
         </View>
+        {error ? <Text accessibilityRole="alert" style={{ fontSize: ui(12), color: colors.statusDanger }}>{t("Couldn't read tasks: {{error}}", { error })}</Text> : null}
         {creating ? (
           <View style={{ borderWidth: 1, borderColor: colors.border, borderRadius: 12, backgroundColor: colors.surface1, overflow: "hidden" }}>
             <InputField colors={colors} label={t("Task title")} initialValue={title} onChangeText={setTitle} autoFocus />
@@ -219,6 +221,7 @@ export function TasksPanel({ colors, room, bots, tasks, loading, onClose, onOpen
 
 function TaskRow({ colors, task, owner, members, note, onOpen, onStatus, onAssign, onDelete }: { colors: Colors; task: GroupTask; owner: Bot | null; members: readonly Bot[]; note: string | null; onOpen(): void; onStatus(status: GroupTaskStatus): void; onAssign(botId: string): void; onDelete(): void }) {
   const [open, setOpen] = useState<"status" | "assign" | null>(null);
+  const ownerLabel = owner ? (owner.archived ? `${owner.name} · ${t("Unavailable")}` : owner.name) : task.assigneeBotId ? t("Unavailable") : t("Unassigned");
   return (
     <View style={{ borderWidth: 1, borderColor: colors.border, borderRadius: 12, backgroundColor: colors.surface1, overflow: "hidden" }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 12, paddingTop: 12 }}>
@@ -235,7 +238,7 @@ function TaskRow({ colors, task, owner, members, note, onOpen, onStatus, onAssig
       <View style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 12, paddingTop: 8 }}>
         <Pressable accessibilityRole="button" accessibilityLabel={task.title} onPress={onOpen} style={{ flexDirection: "row", alignItems: "center", gap: 6, flex: 1, minWidth: 0 }}>
           {owner ? <Avatar avatar={owner.avatar} size={18} /> : null}
-          <Text numberOfLines={1} style={{ minWidth: 0, fontSize: ui(11.5), color: colors.foregroundMuted }}>{owner?.name ?? t("Unassigned")}{task.threadId ? "" : ` · ${t("No topic yet")}`}</Text>
+          <Text numberOfLines={1} style={{ minWidth: 0, fontSize: ui(11.5), color: colors.foregroundMuted }}>{ownerLabel}{task.threadId ? "" : ` · ${t("No topic yet")}`}</Text>
         </Pressable>
         <Pressable accessibilityRole="button" accessibilityLabel={t("Reassign")} onPress={() => setOpen(open === "assign" ? null : "assign")} style={({ pressed }) => ({ padding: 3, borderRadius: 6, backgroundColor: pressed ? colors.surface2 : "transparent" })}>
           <Icon name={open === "assign" ? "ChevronUp" : "ChevronDown"} size={12} color={colors.foregroundMuted} />

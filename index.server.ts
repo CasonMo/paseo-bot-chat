@@ -206,8 +206,23 @@ export default function contribute(server: PluginServerContext) {
   server.handle(commandAllowRpc, async ({ botId, command, cwd }) => ({ rule: await commands.add(botId, command, cwd) }));
   server.handle(commandRemoveRpc, async ({ botId, id }) => ({ ok: await commands.remove(botId, id) }));
   server.handle(groupTasksRpc, async ({ roomId }) => ({ tasks: await listGroupTasks(roomId) }));
-  server.handle(groupTaskCreateRpc, async ({ roomId, title, brief, assigneeBotId }) => ({ task: await createGroupTask({ roomId, title, brief, assigneeBotId, createdBy: "user" }) }));
-  server.handle(groupTaskUpdateRpc, async ({ id, status, threadId, assigneeBotId, note }) => ({ task: await updateGroupTask({ id, status, threadId, assigneeBotId, note, by: "user" }) }));
+  server.handle(groupTaskCreateRpc, async ({ roomId, title, brief, assigneeBotId }) => {
+    const values = await host.values();
+    if (!values) throw new Error("Bot settings are not ready.");
+    const room = (values.groupChats ?? []).find((entry) => entry.id === roomId);
+    if (!room) throw new Error("That room no longer exists.");
+    if (assigneeBotId && (!room.members.some((member) => member.botId === assigneeBotId) || !values.bots.some((bot) => bot.id === assigneeBotId && !bot.archived))) throw new Error("Assign the task to an active member of this room.");
+    return { task: await createGroupTask({ roomId, title, brief, assigneeBotId, createdBy: "user" }) };
+  });
+  server.handle(groupTaskUpdateRpc, async ({ id, status, threadId, assigneeBotId, note }) => {
+    if (assigneeBotId) {
+      const values = await host.values();
+      const task = (await listGroupTasks()).find((entry) => entry.id === id);
+      const room = task ? values?.groupChats?.find((entry) => entry.id === task.roomId) : null;
+      if (!values || !room || !room.members.some((member) => member.botId === assigneeBotId) || !values.bots.some((bot) => bot.id === assigneeBotId && !bot.archived)) throw new Error("Assign the task to an active member of this room.");
+    }
+    return { task: await updateGroupTask({ id, status, threadId, assigneeBotId, note, by: "user" }) };
+  });
   server.handle(groupTaskDeleteRpc, async ({ id }) => ({ ok: await deleteGroupTask(id) }));
   server.handle(groupTaskClearRoomRpc, async ({ roomId }) => ({ ok: await clearRoomTasks(roomId) }));
   server.handle(exportBotRpc, async (input) => exportBot(input, await library()));

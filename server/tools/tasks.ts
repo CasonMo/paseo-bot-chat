@@ -15,6 +15,16 @@ function ownerName(room: RoomAsk, task: GroupTask): string {
   return room.values.bots.find((bot) => bot.id === task.assigneeBotId)?.name ?? task.assigneeBotId;
 }
 
+/** The room's lead: global admin first, then the team lead, then the first member. */
+function leadId(room: RoomAsk): string | null {
+  const ids = room.room.members.map((member) => member.botId);
+  const admin = room.values.bots.find((bot) => bot.isAdmin && ids.includes(bot.id));
+  if (admin) return admin.id;
+  const team = room.room.groupId ? room.values.groups?.find((group) => group.id === room.room.groupId) : null;
+  if (team?.leadId && ids.includes(team.leadId)) return team.leadId;
+  return ids[0] ?? null;
+}
+
 function describeTask(room: RoomAsk, task: GroupTask): string {
   const note = task.notes.at(-1);
   return `- ${task.id} [${task.status}] ${task.title} · ${ownerName(room, task)} · ${task.threadId ? `thread ${task.threadId}` : "no task thread yet"}${note ? `\n  latest note: ${note.text}` : ""}`;
@@ -39,7 +49,7 @@ export const listTasks = defineTool({
 
 export const createTask = defineTool({
   name: "create_task",
-  description: "Create a task in this room and assign it to a member bot. The room opens a task topic for it and the user sees it in the task ledger. Use update_task to report progress.",
+  description: "Create a task in this room and assign it to a member bot. Only the room lead or the global admin may create tasks. The room opens a task topic for it when it is next open; the user sees it in the ledger. Use update_task to report progress.",
   input: z.object({
     title: z.string().trim().min(1).max(200).describe("Short task title."),
     assignee: z.string().trim().min(1).max(100).describe("The member bot's name or id."),
@@ -48,8 +58,9 @@ export const createTask = defineTool({
   available: async ({ host, agentId }) => !!(await roomOf(host, agentId)),
   async run({ title, assignee, brief }, caller) {
     const room = await requireRoom(caller.host, caller.agentId);
+    if (caller.bot.id !== leadId(room) && !caller.bot.isAdmin) throw new Error("Only the room lead or the global admin can create tasks. Ask the lead, or let the user create it.");
     const members = room.room.members.flatMap((member) => {
-      const bot = room.values.bots.find((entry) => entry.id === member.botId);
+      const bot = room.values.bots.find((entry) => entry.id === member.botId && !entry.archived);
       return bot ? [bot] : [];
     });
     const key = assignee.trim().toLocaleLowerCase();
@@ -59,7 +70,7 @@ export const createTask = defineTool({
     const target = exact ?? named[0];
     if (!target) throw new Error(members.length ? `There's no member called "${assignee}". Assign one of: ${members.map((bot) => bot.name).join(", ")}.` : "This room has no available bots to assign.");
     const task = await createGroupTask({ roomId: room.room.id, title, brief, assigneeBotId: target.id, createdBy: caller.bot.id });
-    return `Created ${task.id} [todo] "${task.title}" for ${target.name}. The room creates its task topic; use list_tasks to see updates.`;
+    return `Created ${task.id} [todo] "${task.title}" for ${target.name}. The room creates its task topic when it is next open; use list_tasks to see updates.`;
   },
 });
 
@@ -77,7 +88,7 @@ export const updateTask = defineTool({
     const tasks = await listGroupTasks(room.room.id);
     const task = tasks.find((entry) => entry.id === task_id);
     if (!task) throw new Error(`There's no task ${task_id} in this room. Use list_tasks.`);
-    if (task.assigneeBotId !== caller.bot.id && task.createdBy !== caller.bot.id && !caller.bot.isAdmin) throw new Error("Only the assignee, the task's creator or the global admin can update this task.");
+    if (task.assigneeBotId !== caller.bot.id && task.createdBy !== caller.bot.id && caller.bot.id !== leadId(room) && !caller.bot.isAdmin) throw new Error("Only the assignee, the task's creator, the room lead or the global admin can update this task.");
     if (!status && !note?.trim()) throw new Error("Give a status, a note, or both.");
     const next = await updateGroupTask({ id: task.id, status, note, by: caller.bot.id });
     return `Updated ${next.id} "${next.title}" to ${next.status}.${note?.trim() ? ` Note: ${note.trim()}` : ""}`;

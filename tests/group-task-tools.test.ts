@@ -57,6 +57,7 @@ describe("room task tools", () => {
     expect(await updateTask.run({ task_id: id!, status: "doing", note: "Started" }, caller(inbox, "inbox-chat"))).toContain("to doing");
     expect(await listTasks.run({}, caller(scout, "scout-chat"))).toContain("latest note: Started");
     await expect(updateTask.run({ task_id: id!, status: "done" }, caller(other, "other-chat"))).rejects.toThrow("Only the assignee");
+    await expect(createTask.run({ title: "Not lead", assignee: "Inbox" }, caller(other, "other-chat"))).rejects.toThrow("Only the room lead");
     await expect(updateTask.run({ task_id: "task-nope", status: "done" }, caller(scout, "scout-chat"))).rejects.toThrow("no task");
     await expect(createTask.run({ title: "Missing", assignee: "Nobody" }, caller(scout, "scout-chat"))).rejects.toThrow("no member called");
   });

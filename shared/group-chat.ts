@@ -124,11 +124,12 @@ export function newGroupThread(group: Pick<GroupChat, "members">, id: string, ti
 }
 
 /** A task's own topic: only the assignee gets an agent there. */
-export function newTaskThread(group: Pick<GroupChat, "members">, id: string, title: string, assigneeBotId: string, now: string): GroupChatThread {
+export function newTaskThread(group: Pick<GroupChat, "members">, id: string, title: string, assigneeBotId: string, now: string, taskId: string): GroupChatThread {
   const member = group.members.find((entry) => entry.botId === assigneeBotId);
   return {
     id,
     title,
+    taskId,
     members: member ? [{ botId: member.botId, agentId: null }] : [],
     createdAt: now,
     updatedAt: now,
@@ -140,14 +141,14 @@ export function withRoomMembers(room: GroupChat, memberIds: readonly string[], n
   return {
     ...room,
     members: memberIds.map((botId) => ({ botId })),
-    threads: room.threads.map((thread) => ({
+    threads: room.threads.map((thread) => thread.taskId ? thread : {
       ...thread,
       members: memberIds.map((botId) => {
         const existing = thread.members.find((member) => member.botId === botId);
         return { botId, agentId: existing?.agentId ?? null };
       }),
       updatedAt: now,
-    })),
+    }),
     updatedAt: now,
   };
 }

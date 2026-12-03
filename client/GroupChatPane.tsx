@@ -131,20 +131,24 @@ export function GroupChatPane({
   const [expandedProcess, setExpandedProcess] = useState<Set<string>>(new Set());
   const [tasksOpen, setTasksOpen] = useState(false);
   const tasksQuery = useGroupTasks(groupChat.id);
-  const currentTask = tasksQuery.data?.tasks.find((task) => task.threadId === thread.id) ?? null;
+  const currentTask = tasksQuery.data?.tasks.find((task) => task.id === thread.taskId && task.threadId === thread.id) ?? tasksQuery.data?.tasks.find((task) => task.threadId === thread.id) ?? null;
   const ensuringTasks = useRef(new Set<string>());
   const ensureTask = onEnsureTaskThread ?? (async () => null);
   const ensureTaskRef = useRef(ensureTask);
   ensureTaskRef.current = ensureTask;
   // Tasks created by a bot have no topic yet; the open room creates up to three at a time.
   useEffect(() => {
-    const orphans = (tasksQuery.data?.tasks ?? []).filter((task) =>
-      !task.threadId && task.assigneeBotId && groupChat.members.some((member) => member.botId === task.assigneeBotId) && !ensuringTasks.current.has(task.id));
+    const orphans = (tasksQuery.data?.tasks ?? []).filter((task) => {
+      const key = `${task.id}:${task.updatedAt}`;
+      const owner = task.assigneeBotId ? bots.find((bot) => bot.id === task.assigneeBotId && !bot.archived) : null;
+      return !task.threadId && owner && groupChat.members.some((member) => member.botId === owner.id) && !ensuringTasks.current.has(key);
+    });
     for (const task of orphans.slice(0, 3)) {
-      ensuringTasks.current.add(task.id);
-      void ensureTaskRef.current(task).then((threadId) => { if (!threadId) ensuringTasks.current.delete(task.id); });
+      const key = `${task.id}:${task.updatedAt}`;
+      ensuringTasks.current.add(key);
+      void ensureTaskRef.current(task).then((threadId) => { if (!threadId) ensuringTasks.current.delete(key); });
     }
-  }, [tasksQuery.data, groupChat.id]);
+  }, [tasksQuery.data, groupChat.id, bots]);
   const syncedMode = useRef<Set<string>>(new Set());
   const threads = useRef<Record<string, string>>({});
   const inputRef = useRef<NativeTextInput>(null);
@@ -408,7 +412,7 @@ export function GroupChatPane({
       await Promise.all(
         audience.map(async (entry) => {
           try {
-            const prompt = groupPrompt({ chat: groupChat, self: entry.bot, bots, history, text: outgoing, recipients, router: !mentioned.length && entry.bot.id === roomLeadId, task: currentTask ? { title: currentTask.title, brief: currentTask.brief } : null });
+            const prompt = groupPrompt({ chat: groupChat, self: entry.bot, bots, history, text: outgoing, recipients, router: !mentioned.length && entry.bot.id === roomLeadId, task: currentTask && history.length === 0 ? { title: currentTask.title, brief: currentTask.brief } : null });
             const agentId = threads.current[entry.bot.id] ?? entry.member.agentId;
             if (agentId) {
               await api.agents.ref(agentId).send(prompt, {
@@ -616,6 +620,7 @@ export function GroupChatPane({
           bots={bots}
           tasks={tasksQuery.data?.tasks ?? []}
           loading={tasksQuery.isLoading}
+          error={tasksQuery.isError ? errorText(tasksQuery.error) : null}
           onClose={() => setTasksOpen(false)}
           onOpenThread={onOpenThread ?? (() => {})}
           ensureTaskThread={ensureTask}

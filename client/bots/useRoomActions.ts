@@ -3,7 +3,7 @@ import { useRpc } from "@getpaseo/plugin/client";
 import type { useToast } from "@getpaseo/plugin/client/ui";
 import { newGroupThread } from "../../shared/group-chat";
 import type { BotSettingsValues, GroupChat, GroupChatThread } from "../../shared/bot";
-import { groupTaskClearRoomRpc } from "../../shared/rpc";
+import { groupTaskClearRoomRpc, groupTaskUpdateRpc } from "../../shared/rpc";
 import { newUuid } from "../../shared/uuid";
 import { confirmDialog } from "../native";
 import { t } from "../i18n";
@@ -31,6 +31,7 @@ interface RoomActionsInput {
 /** Create, rename and delete rooms and their topics. */
 export function useRoomActions({ groupChats, commit, toast, menu, openGroupChatId, openThreadId, setSelection, setTeamMap, setOpenGroupChatId, setOpenThreadId, setRenamingRoom, setEditingRoom, setRenamingTopic }: RoomActionsInput) {
   const clearRoomTasks = useRpc(groupTaskClearRoomRpc);
+  const updateTask = useRpc(groupTaskUpdateRpc);
   const addGroupThread = (chatId: string) => {
     const chat = groupChats.find((entry) => entry.id === chatId);
     if (!chat) return;
@@ -71,6 +72,7 @@ export function useRoomActions({ groupChats, commit, toast, menu, openGroupChatI
       ...values,
       groupChats: (values.groupChats ?? []).map((entry) => (entry.id === chat.id ? { ...entry, threads: remaining, updatedAt: new Date().toISOString() } : entry)),
     }));
+    if (saved && thread.taskId) void updateTask({ id: thread.taskId, threadId: null }).catch(() => {});
     if (saved && openGroupChatId === chat.id && openThreadId === thread.id) {
       setOpenThreadId(remaining[remaining.length - 1]!.id);
     }

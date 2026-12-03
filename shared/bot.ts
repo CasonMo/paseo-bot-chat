@@ -289,6 +289,8 @@ export type GroupChatThreadMember = z.infer<typeof GroupChatThreadMemberSchema>;
 export const GroupChatThreadSchema = z.object({
   id: z.string(),
   title: z.string().default(""),
+  /** The task this topic belongs to; task topics keep their own assignee instead of the room roster. */
+  taskId: z.string().nullable().optional(),
   members: z.array(GroupChatThreadMemberSchema).default([]),
   createdAt: z.string(),
   updatedAt: z.string(),

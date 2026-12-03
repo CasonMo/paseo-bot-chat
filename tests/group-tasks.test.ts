@@ -47,8 +47,9 @@ describe("room task ledger", () => {
   });
 
   it("gives a task thread only its assignee and counts open work", async () => {
-    const thread = newTaskThread({ members: [{ botId: "bot-1" }, { botId: "bot-2" }] }, "thread-1", "Task · Notes", "bot-2", "2026-12-03T00:00:00.000Z");
+    const thread = newTaskThread({ members: [{ botId: "bot-1" }, { botId: "bot-2" }] }, "thread-1", "Task · Notes", "bot-2", "2026-12-03T00:00:00.000Z", "task-1");
     expect(thread.members).toEqual([{ botId: "bot-2", agentId: null }]);
+    expect(thread.taskId).toBe("task-1");
     const tasks = [
       { status: "todo" },
       { status: "doing" },

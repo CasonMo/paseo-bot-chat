@@ -7,7 +7,7 @@ Bot Chat: personal bots and group rooms for Paseo. Each bot has its own standing
 - Routines: prompts that run on a schedule, such as every weekday at 9:00, at a fixed interval, or when their webhook is called from this computer. Results can be collected in one chat. Inspect run history, run a routine now or stop an active run from settings, or ask the bot to do it.
 - Teams: bots grouped under a Chief of Staff who takes your requests and hands parts of the work to the others.
 - Group rooms: several bots in one timeline, with topics, `@` mentions, per-bot approvals, per-turn process folding, attachments and per-bot stop.
-- Room tasks: a room-level ledger with todo, doing, review, done and blocked states. Each task names one bot and opens its own task topic with only that assignee; the room header shows the open count, and bots can create tasks or report status and notes with their task tools.
+- Room tasks: a room-level ledger with todo, doing, review, done and blocked states. Each task names one bot and opens its own task topic with only that assignee; the room header shows the open count, and bots can create tasks or report status and notes with their task tools. A task created by a bot gets its topic the next time the room is opened.
 - Global admin: the first run creates a pinned AdminBot. It receives the full bot,
   team and room roster in its prompt, can propose changes to anything, and cannot
   be deleted or archived. Its card always resumes the latest chat; the gear icon

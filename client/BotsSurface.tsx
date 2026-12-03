@@ -11,7 +11,7 @@ import { latestThread, newTaskThread, roomLead, threadOf, withRoomMembers } from
 import type { GroupTask } from "../shared/group-tasks";
 import { addImportedBots } from "../shared/library";
 import { startBotChat, syncBotWorkspaceTitle } from "../shared/chat";
-import { ensureBotHomeRpc, groupTaskUpdateRpc, mountRpc, exportBotRpc, importBotRpc, importTeamRpc, legacyImportRpc, setAgentModeRpc, systemPromptRpc } from "../shared/rpc";
+import { ensureBotHomeRpc, groupTaskUpdateRpc, groupTasksRpc, mountRpc, exportBotRpc, importBotRpc, importTeamRpc, legacyImportRpc, setAgentModeRpc, systemPromptRpc } from "../shared/rpc";
 import { botFromPreset, newAdminBot, newBot } from "../shared/templates";
 import { AvatarTheme } from "./Avatar";
 import { ExportDialog, NewBotDialog, RenameDialog } from "./BotDialogs";
@@ -100,6 +100,7 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
   const importTeam = useRpc(importTeamRpc);
   const importLegacy = useRpc(legacyImportRpc);
   const updateTask = useRpc(groupTaskUpdateRpc);
+  const listTasks = useRpc(groupTasksRpc);
   const importFromLegacy = useLegacyImport({ importLegacy: () => importLegacy({}), commit, toast });
 
   const [creating, setCreating] = useState(false);
@@ -279,31 +280,42 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
   const library = settings.values.library ?? EMPTY_LIBRARY;
   const openGroupChat = openGroupChatId ? groupChats.find((chat) => chat.id === openGroupChatId) ?? null : null;
   const openThread = openGroupChat ? threadOf(openGroupChat, openThreadId) ?? latestThread(openGroupChat) : null;
-  const ensureTaskThread = async (task: GroupTask): Promise<string | null> => {
-    const room = openGroupChat;
-    if (!room) return null;
-    if (task.threadId && room.threads.some((thread) => thread.id === task.threadId)) return task.threadId;
-    if (!task.assigneeBotId || !room.members.some((member) => member.botId === task.assigneeBotId)) {
-      toast.error(t("Assign the task to a member of this room first."));
-      return null;
-    }
-    const now = new Date().toISOString();
-    const title = t("Task · {{title}}", { title: task.title }).slice(0, 200);
-    // Reuse a topic left by an earlier partial save, but never a topic owned by another assignee.
-    const existing = room.threads.find((entry) => entry.title === title && entry.members.length === 1 && entry.members[0]?.botId === task.assigneeBotId);
-    if (existing) {
-      await updateTask({ id: task.id, threadId: existing.id }).catch(() => null);
-      return existing.id;
-    }
-    const thread = newTaskThread(room, newUuid(), title, task.assigneeBotId, now);
-    const saved = await commit((values) => ({
-      ...values,
-      groupChats: (values.groupChats ?? []).map((chat) => (chat.id === room.id ? { ...chat, threads: [...chat.threads, thread], updatedAt: now } : chat)),
-    }));
-    if (!saved) return null;
-    // The ledger is host-local; a failed link is retried from the room's task list.
-    await updateTask({ id: task.id, threadId: thread.id }).catch(() => null);
-    return thread.id;
+  const taskThreadsInFlight = useRef(new Map<string, Promise<string | null>>());
+  const ensureTaskThread = (task: GroupTask): Promise<string | null> => {
+    const running = taskThreadsInFlight.current.get(task.id);
+    if (running) return running;
+    const work = (async (): Promise<string | null> => {
+      const room = openGroupChat;
+      if (!room) return null;
+      const linked = task.threadId ? room.threads.find((thread) => thread.id === task.threadId) : null;
+      if (linked && task.assigneeBotId && linked.members.length === 1 && linked.members[0]?.botId === task.assigneeBotId) return linked.id;
+      const assignee = task.assigneeBotId ? allBots.find((bot) => bot.id === task.assigneeBotId && !bot.archived) : null;
+      if (!assignee || !room.members.some((member) => member.botId === assignee.id)) {
+        toast.error(t("Assign the task to an active member of this room first."));
+        return null;
+      }
+      const owned = room.threads.find((thread) => thread.taskId === task.id && thread.members.length === 1 && thread.members[0]?.botId === assignee.id);
+      if (owned) {
+        await updateTask({ id: task.id, threadId: owned.id }).catch(() => null);
+        return owned.id;
+      }
+      const now = new Date().toISOString();
+      const title = t("Task · {{title}}", { title: task.title }).slice(0, 200);
+      const thread = newTaskThread(room, newUuid(), title, assignee.id, now, task.id);
+      const saved = await commit((values) => ({
+        ...values,
+        groupChats: (values.groupChats ?? []).map((chat) => (chat.id === room.id ? { ...chat, threads: [...chat.threads, thread], updatedAt: now } : chat)),
+      }));
+      if (!saved) return null;
+      // The ledger is host-local; a failed link is retried from the room's task list.
+      await updateTask({ id: task.id, threadId: thread.id }).catch(() => null);
+      return thread.id;
+    })();
+    taskThreadsInFlight.current.set(task.id, work);
+    void work.finally(() => {
+      if (taskThreadsInFlight.current.get(task.id) === work) taskThreadsInFlight.current.delete(task.id);
+    });
+    return work;
   };
   const selectedBot = selection ? allBots.find((bot) => bot.id === selection.botId) : undefined;
   const archivedCount = allBots.filter((bot) => bot.archived).length;
@@ -688,11 +700,27 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
           onClose={() => setEditingRoom(null)}
           onCreate={async (draft) => {
             const now = new Date().toISOString();
+            const removedTaskIds = new Set<string>();
+            try {
+              const { tasks } = await listTasks({ roomId: editingRoom.id });
+              for (const task of tasks) {
+                if (task.assigneeBotId && !draft.memberIds.includes(task.assigneeBotId)) removedTaskIds.add(task.id);
+              }
+            } catch {
+              // Keep the ledger as-is; the task row still shows its unavailable owner.
+            }
             const saved = await commit((values) => ({
               ...values,
-              groupChats: (values.groupChats ?? []).map((room) => (room.id === editingRoom.id ? { ...withRoomMembers(room, draft.memberIds, now), name: draft.name } : room)),
+              groupChats: (values.groupChats ?? []).map((room) => {
+                if (room.id !== editingRoom.id) return room;
+                const next = withRoomMembers(room, draft.memberIds, now);
+                return { ...next, name: draft.name, threads: next.threads.filter((thread) => !(thread.taskId && removedTaskIds.has(thread.taskId))) };
+              }),
             }));
-            if (saved) setEditingRoom(null);
+            if (saved) {
+              setEditingRoom(null);
+              for (const taskId of removedTaskIds) void updateTask({ id: taskId, assigneeBotId: null, threadId: null }).catch(() => {});
+            }
           }}
         />
       ) : null}

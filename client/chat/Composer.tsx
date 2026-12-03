@@ -342,21 +342,7 @@ function ChatComposer({ colors, bot, host, agentId, running, layout, keyboardOpe
   };
   const defaultAction = () => run(resolveDefaultAction({ behavior, running, canQueue }));
   const alternateAction = () => run(resolveAlternateAction({ behavior, running, canQueue }));
-  const queuedByKeyDown = useRef(false);
-  // Browsers don't fire keypress for Cmd/Ctrl+Enter, so the queue shortcut listens on keydown.
-  useEffect(
-    () =>
-      listenForQueueShortcut(
-        domNode(inputRef.current),
-        () => !!canQueue && !sendDisabled && !loading,
-        () => {
-          queuedByKeyDown.current = true;
-          run("queue");
-          setTimeout(() => { queuedByKeyDown.current = false; }, 0);
-        },
-      ),
-    [canQueue, sendDisabled, loading, text, attachments, quoted],
-  );
+  const handledByKeyDown = useRef(false);
 
   // Queued messages go out one at a time whenever the agent is idle (Paseo drains on "stopped running").
   useEffect(() => {
@@ -436,6 +422,20 @@ function ChatComposer({ colors, bot, host, agentId, running, layout, keyboardOpe
 
   const query = agentId ? commandQuery(text) : null;
   const commandsVisible = query !== null && !commandsDismissed;
+  // Browsers don't fire keypress for Cmd/Ctrl+Enter, so the shortcut listens on keydown.
+  useEffect(
+    () =>
+      listenForQueueShortcut(
+        domNode(inputRef.current),
+        () => !!canQueue && !sendDisabled && !loading && !commandsVisible,
+        () => {
+          handledByKeyDown.current = true;
+          alternateAction();
+          setTimeout(() => { handledByKeyDown.current = false; }, 0);
+        },
+      ),
+    [canQueue, sendDisabled, loading, text, attachments, quoted, commandsVisible],
+  );
   useEffect(() => {
     if (query === null) setCommandsDismissed(false);
     setActiveCommand(0);
@@ -490,8 +490,8 @@ function ChatComposer({ colors, bot, host, agentId, running, layout, keyboardOpe
     const action = resolveEnterKey(key, { submitOnEnter: desktopWeb, running, canQueue });
     // While a send or upload is in flight Enter falls through to a newline, like Paseo.
     if (!action || sendDisabled || loading) return;
-    if (action === "alternate" && queuedByKeyDown.current) {
-      queuedByKeyDown.current = false;
+    if (action === "alternate" && handledByKeyDown.current) {
+      handledByKeyDown.current = false;
       event.preventDefault?.();
       return;
     }

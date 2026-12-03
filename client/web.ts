@@ -56,6 +56,8 @@ interface DomEvent {
   ctrlKey?: boolean;
   shiftKey?: boolean;
   isComposing?: boolean;
+  repeat?: boolean;
+  keyCode?: number;
   clipboardData?: DataTransferLike | null;
   dataTransfer?: DataTransferLike | null;
 }
@@ -399,7 +401,7 @@ export function listenForImagePaste(element: DomElement | null, onImages: (files
 export function listenForQueueShortcut(element: DomElement | null, canQueue: () => boolean, onQueue: () => void): () => void {
   if (!web || !element) return () => {};
   const handler = (event: DomEvent) => {
-    if (event.key !== "Enter" || event.shiftKey || event.isComposing || !(event.metaKey || event.ctrlKey) || !canQueue()) return;
+    if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.repeat || event.keyCode === 229 || !(event.metaKey || event.ctrlKey) || !canQueue()) return;
     event.preventDefault();
     onQueue();
   };

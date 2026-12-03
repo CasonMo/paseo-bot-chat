@@ -119,6 +119,13 @@ describe("group chat prompts", () => {
     expect(threadOf(room, "missing")).toBeNull();
   });
 
+  it("keeps task topics out of room member rewrites", () => {
+    const taskThread = { ...thread, id: "task-thread", taskId: "task-1", members: [{ botId: tester.id, agentId: null }] };
+    const next = withRoomMembers({ ...chat, threads: [thread, taskThread] }, [me.id, tester.id, "bot-3"], "2026-12-03T00:00:00.000Z");
+    expect(next.threads.find((entry) => entry.id === "task-thread")!.members).toEqual([{ botId: tester.id, agentId: null }]);
+    expect(next.threads[0]!.members.map((member) => member.botId)).toEqual([me.id, tester.id, "bot-3"]);
+  });
+
   it("edits a room's members and keeps the agents of bots that stay", () => {
     const before = {
       ...chat,
