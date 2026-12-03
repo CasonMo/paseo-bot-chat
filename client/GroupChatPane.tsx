@@ -36,7 +36,7 @@ import { measureAnchor, useMenu, type MenuEntry } from "./ui/Menu";
 import { t } from "./i18n";
 import { useChat, type ChatState } from "./useChat";
 import { useBotSettings } from "./useBotSettings";
-import { domNode, listenForImagePaste, pickFileHandles } from "./web";
+import { domNode, listenForImagePaste, listenForQueueShortcut, pickFileHandles } from "./web";
 
 type Colors = PluginTheme["colors"];
 
@@ -449,6 +449,7 @@ export function GroupChatPane({
 
   const sendRef = useRef(send);
   sendRef.current = send;
+  const queuedByKeyDown = useRef(false);
   const enqueue = () => {
     const text = draft.trim();
     if ((!text && attachments.length === 0) || entries.length === 0) return;
@@ -457,6 +458,21 @@ export function GroupChatPane({
     setAttachments([]);
     setQuoted(null);
   };
+  // Browsers don't fire keypress for Cmd/Ctrl+Enter, so the queue shortcut listens on keydown.
+  useEffect(
+    () =>
+      listenForQueueShortcut(
+        domNode(inputRef.current),
+        () => !((!draft.trim() && attachments.length === 0) || entries.length === 0 || pending.length > 0),
+        () => {
+          // keypress may follow keydown; skip that second copy.
+          queuedByKeyDown.current = true;
+          enqueue();
+          setTimeout(() => { queuedByKeyDown.current = false; }, 0);
+        },
+      ),
+    [draft, attachments, quoted, pending.length, entries.length],
+  );
   const removeQueued = (id: string) => removeGroupQueuedMessage(queueKey, id);
   const syncEditing = () => {
     const id = editingIdRef.current;
@@ -883,6 +899,11 @@ export function GroupChatPane({
               if (native.key !== "Enter" || native.shiftKey || native.isComposing || native.keyCode === 229) return;
               if ((!draft.trim() && attachments.length === 0) || entries.length === 0) return;
               if (native.metaKey || native.ctrlKey) {
+                if (queuedByKeyDown.current) {
+                  queuedByKeyDown.current = false;
+                  event.preventDefault();
+                  return;
+                }
                 if (pending.length > 0) return;
                 event.preventDefault();
                 enqueue();

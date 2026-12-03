@@ -13,7 +13,7 @@ import { CONTENT_MAX_WIDTH, errorText, nativeTokens, placeholderColor, useHover 
 import { newMessageId, rememberSent } from "../sent-attachments";
 import { stopAgent } from "../stop-agent";
 import { measureAnchor, useMenu, type MenuEntry } from "../ui/Menu";
-import { domNode, focusWithRetries, listenForFileDrop, listenForImagePaste, pickFileHandles, surfaceIsVisible } from "../web";
+import { domNode, focusWithRetries, listenForFileDrop, listenForImagePaste, listenForQueueShortcut, pickFileHandles, surfaceIsVisible } from "../web";
 import { content, ui } from "../typography";
 import type { ChatPaneProps, OutgoingMessage } from "../ChatPane";
 import { CommandMenu } from "./composer/CommandMenu";
@@ -342,6 +342,21 @@ function ChatComposer({ colors, bot, host, agentId, running, layout, keyboardOpe
   };
   const defaultAction = () => run(resolveDefaultAction({ behavior, running, canQueue }));
   const alternateAction = () => run(resolveAlternateAction({ behavior, running, canQueue }));
+  const queuedByKeyDown = useRef(false);
+  // Browsers don't fire keypress for Cmd/Ctrl+Enter, so the queue shortcut listens on keydown.
+  useEffect(
+    () =>
+      listenForQueueShortcut(
+        domNode(inputRef.current),
+        () => !!canQueue && !sendDisabled && !loading,
+        () => {
+          queuedByKeyDown.current = true;
+          run("queue");
+          setTimeout(() => { queuedByKeyDown.current = false; }, 0);
+        },
+      ),
+    [canQueue, sendDisabled, loading, text, attachments, quoted],
+  );
 
   // Queued messages go out one at a time whenever the agent is idle (Paseo drains on "stopped running").
   useEffect(() => {
@@ -475,6 +490,11 @@ function ChatComposer({ colors, bot, host, agentId, running, layout, keyboardOpe
     const action = resolveEnterKey(key, { submitOnEnter: desktopWeb, running, canQueue });
     // While a send or upload is in flight Enter falls through to a newline, like Paseo.
     if (!action || sendDisabled || loading) return;
+    if (action === "alternate" && queuedByKeyDown.current) {
+      queuedByKeyDown.current = false;
+      event.preventDefault?.();
+      return;
+    }
     consume(action === "alternate" ? alternateAction : defaultAction);
   };
 

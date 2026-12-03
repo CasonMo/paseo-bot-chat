@@ -186,7 +186,7 @@ function BotRow({ colors, tokens, bot, lead, touch, selected, isOpen, aggregate,
           </Text>
         </View>
       </View>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 2, flexShrink: 0, marginRight: -6 }}>
+      <View style={{ position: "relative", zIndex: 1, flexDirection: "row", alignItems: "center", gap: 2, flexShrink: 0, marginRight: -6 }}>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={isOpen ? t("Hide chats") : t("Show chats")}

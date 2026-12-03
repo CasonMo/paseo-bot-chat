@@ -2,7 +2,7 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { useRpc } from "@getpaseo/plugin/client";
 import { Icon, Modal, useToast } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import type { Bot, GroupChat } from "../shared/bot";
 import { GROUP_TASK_STATUSES, openTaskCount, type GroupTask, type GroupTaskStatus } from "../shared/group-tasks";
@@ -11,7 +11,6 @@ import { Avatar } from "./Avatar";
 import { Button, InputField, TextAreaField } from "./panel/controls";
 import { confirmDialog, errorText } from "./native";
 import { ui } from "./typography";
-import { measureAnchor, useMenu } from "./ui/Menu";
 import { t } from "./i18n";
 
 type Colors = PluginTheme["colors"];
@@ -219,39 +218,13 @@ export function TasksPanel({ colors, room, bots, tasks, loading, onClose, onOpen
 }
 
 function TaskRow({ colors, task, owner, members, note, onOpen, onStatus, onAssign, onDelete }: { colors: Colors; task: GroupTask; owner: Bot | null; members: readonly Bot[]; note: string | null; onOpen(): void; onStatus(status: GroupTaskStatus): void; onAssign(botId: string): void; onDelete(): void }) {
-  const menu = useMenu();
-  const statusRef = useRef<View>(null);
-  const ownerRef = useRef<View>(null);
-  const openStatus = () =>
-    void measureAnchor(statusRef).then((anchor) =>
-      anchor &&
-      menu.open({
-        anchor,
-        align: "start",
-        width: 180,
-        title: t("Task status"),
-        entries: GROUP_TASK_STATUSES.map((status) => ({ label: t(STATUS_LABEL[status]), onSelect: () => onStatus(status) })),
-      }),
-    );
-  const openAssign = () =>
-    void measureAnchor(ownerRef).then((anchor) =>
-      anchor &&
-      menu.open({
-        anchor,
-        align: "start",
-        width: 200,
-        title: t("Assignee"),
-        entries: members.map((bot) => ({ label: bot.name, onSelect: () => onAssign(bot.id) })),
-      }),
-    );
+  const [open, setOpen] = useState<"status" | "assign" | null>(null);
   return (
     <View style={{ borderWidth: 1, borderColor: colors.border, borderRadius: 12, backgroundColor: colors.surface1, overflow: "hidden" }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 12, paddingTop: 12 }}>
-        <View ref={statusRef} collapsable={false}>
-          <Pressable accessibilityRole="button" accessibilityLabel={t("Task status")} onPress={() => void openStatus()} style={{ paddingVertical: 2, paddingHorizontal: 7, borderRadius: 999, backgroundColor: colors.surface2, borderWidth: 1, borderColor: colors.border }}>
-            <Text style={{ fontSize: ui(10.5), fontWeight: "600", color: statusColor(colors, task.status) }}>{t(STATUS_LABEL[task.status])}</Text>
-          </Pressable>
-        </View>
+        <Pressable accessibilityRole="button" accessibilityLabel={t("Task status")} onPress={() => setOpen(open === "status" ? null : "status")} style={{ paddingVertical: 2, paddingHorizontal: 7, borderRadius: 999, backgroundColor: colors.surface2, borderWidth: 1, borderColor: colors.border }}>
+          <Text style={{ fontSize: ui(10.5), fontWeight: "600", color: statusColor(colors, task.status) }}>{t(STATUS_LABEL[task.status])}</Text>
+        </Pressable>
         <Pressable accessibilityRole="button" accessibilityLabel={task.title} onPress={onOpen} style={{ flex: 1, minWidth: 0 }}>
           <Text numberOfLines={2} style={{ flex: 1, minWidth: 0, fontSize: ui(13.5), fontWeight: "600", color: colors.foreground }}>{task.title}</Text>
         </Pressable>
@@ -264,12 +237,29 @@ function TaskRow({ colors, task, owner, members, note, onOpen, onStatus, onAssig
           {owner ? <Avatar avatar={owner.avatar} size={18} /> : null}
           <Text numberOfLines={1} style={{ minWidth: 0, fontSize: ui(11.5), color: colors.foregroundMuted }}>{owner?.name ?? t("Unassigned")}{task.threadId ? "" : ` · ${t("No topic yet")}`}</Text>
         </Pressable>
-        <View ref={ownerRef} collapsable={false}>
-          <Pressable accessibilityRole="button" accessibilityLabel={t("Reassign")} onPress={() => void openAssign()} style={({ pressed }) => ({ padding: 3, borderRadius: 6, backgroundColor: pressed ? colors.surface2 : "transparent" })}>
-            <Icon name="ChevronDown" size={12} color={colors.foregroundMuted} />
-          </Pressable>
-        </View>
+        <Pressable accessibilityRole="button" accessibilityLabel={t("Reassign")} onPress={() => setOpen(open === "assign" ? null : "assign")} style={({ pressed }) => ({ padding: 3, borderRadius: 6, backgroundColor: pressed ? colors.surface2 : "transparent" })}>
+          <Icon name={open === "assign" ? "ChevronUp" : "ChevronDown"} size={12} color={colors.foregroundMuted} />
+        </Pressable>
       </View>
+      {open === "status" ? (
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, paddingHorizontal: 12, paddingTop: 8 }}>
+          {GROUP_TASK_STATUSES.map((status) => (
+            <Pressable key={status} accessibilityRole="button" onPress={() => { setOpen(null); onStatus(status); }} style={{ paddingVertical: 3, paddingHorizontal: 8, borderRadius: 999, borderWidth: 1, borderColor: status === task.status ? colors.accent : colors.border, backgroundColor: colors.surface2 }}>
+              <Text style={{ fontSize: ui(10.5), color: statusColor(colors, status) }}>{t(STATUS_LABEL[status])}</Text>
+            </Pressable>
+          ))}
+        </View>
+      ) : null}
+      {open === "assign" ? (
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, paddingHorizontal: 12, paddingTop: 8 }}>
+          {members.map((bot) => (
+            <Pressable key={bot.id} accessibilityRole="button" onPress={() => { setOpen(null); onAssign(bot.id); }} style={{ flexDirection: "row", alignItems: "center", gap: 5, paddingVertical: 3, paddingHorizontal: 8, borderRadius: 999, borderWidth: 1, borderColor: bot.id === task.assigneeBotId ? colors.accent : colors.border, backgroundColor: colors.surface2 }}>
+              <Avatar avatar={bot.avatar} size={16} />
+              <Text style={{ fontSize: ui(10.5), color: colors.foreground }}>{bot.name}</Text>
+            </Pressable>
+          ))}
+        </View>
+      ) : null}
       <Pressable accessibilityRole="button" accessibilityLabel={task.title} onPress={onOpen} style={({ pressed }) => ({ paddingHorizontal: 12, paddingTop: note ? 6 : 0, paddingBottom: 12, backgroundColor: pressed ? colors.surface2 : "transparent" })}>
         {note ? <Text numberOfLines={2} style={{ fontSize: ui(11.5), color: colors.foregroundMuted }}>{note}</Text> : null}
         <View style={{ flexDirection: "row", justifyContent: "flex-end" }}><Icon name="ChevronRight" size={14} color={colors.foregroundMuted} /></View>

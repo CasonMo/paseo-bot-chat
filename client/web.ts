@@ -51,6 +51,11 @@ interface DataTransferLike {
 interface DomEvent {
   preventDefault(): void;
   stopPropagation(): void;
+  key?: string;
+  metaKey?: boolean;
+  ctrlKey?: boolean;
+  shiftKey?: boolean;
+  isComposing?: boolean;
   clipboardData?: DataTransferLike | null;
   dataTransfer?: DataTransferLike | null;
 }
@@ -388,6 +393,18 @@ export function listenForImagePaste(element: DomElement | null, onImages: (files
   };
   element.addEventListener("paste", handler);
   return () => element.removeEventListener("paste", handler);
+}
+
+/** Browsers don't emit keypress for Cmd/Ctrl+Enter, so the queue shortcut listens on keydown. */
+export function listenForQueueShortcut(element: DomElement | null, canQueue: () => boolean, onQueue: () => void): () => void {
+  if (!web || !element) return () => {};
+  const handler = (event: DomEvent) => {
+    if (event.key !== "Enter" || event.shiftKey || event.isComposing || !(event.metaKey || event.ctrlKey) || !canQueue()) return;
+    event.preventDefault();
+    onQueue();
+  };
+  element.addEventListener("keydown", handler);
+  return () => element.removeEventListener("keydown", handler);
 }
 
 // ---------------------------------------------------------------- drag and drop

@@ -289,8 +289,8 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
     }
     const now = new Date().toISOString();
     const title = t("Task · {{title}}", { title: task.title }).slice(0, 200);
-    // Reuse a topic left by an earlier partial save instead of creating a duplicate.
-    const existing = room.threads.find((entry) => entry.title === title);
+    // Reuse a topic left by an earlier partial save, but never a topic owned by another assignee.
+    const existing = room.threads.find((entry) => entry.title === title && entry.members.length === 1 && entry.members[0]?.botId === task.assigneeBotId);
     if (existing) {
       await updateTask({ id: task.id, threadId: existing.id }).catch(() => null);
       return existing.id;

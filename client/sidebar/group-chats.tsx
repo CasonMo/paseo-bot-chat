@@ -164,11 +164,11 @@ function GroupChatRow({ colors, tokens, chat, bots, running, unreadCount, touch,
         accessibilityState={{ expanded }}
         onPress={onToggleTopics}
         hitSlop={6}
-        style={({ pressed }) => ({ width: 24, height: 24, borderRadius: 6, alignItems: "center", justifyContent: "center", backgroundColor: pressed ? colors.surface2 : "transparent" })}
+        style={({ pressed }) => ({ position: "relative", zIndex: 1, width: 24, height: 24, borderRadius: 6, alignItems: "center", justifyContent: "center", backgroundColor: pressed ? colors.surface2 : "transparent" })}
       >
         <Icon name={expanded ? "ChevronDown" : "ChevronRight"} size={14} color={colors.foregroundMuted} />
       </Pressable>
-      <View style={{ opacity: hovered || touch ? 1 : 0 }} pointerEvents={hovered || touch ? "auto" : "none"}>
+      <View style={{ position: "relative", zIndex: 1, opacity: hovered || touch ? 1 : 0 }} pointerEvents={hovered || touch ? "auto" : "none"}>
         <KebabButton colors={colors} buttonRef={kebabRef} label={t("Room actions")} box onPress={() => void measureAnchor(kebabRef).then((anchor) => anchor && onMenu(anchor, "kebab"))} />
       </View>
     </View>
@@ -217,7 +217,7 @@ function GroupThreadRow({ colors, tokens, title, running, unread, touch, selecte
       </Text>
       {running ? <RunningDot tokens={tokens} /> : null}
       {unread ? <View accessibilityLabel={t("Unread")} style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: colors.accent }} /> : null}
-      <View style={{ opacity: hovered || touch ? 1 : 0 }} pointerEvents={hovered || touch ? "auto" : "none"}>
+      <View style={{ position: "relative", zIndex: 1, opacity: hovered || touch ? 1 : 0 }} pointerEvents={hovered || touch ? "auto" : "none"}>
         <KebabButton colors={colors} buttonRef={kebabRef} label={t("Topic actions")} onPress={() => void measureAnchor(kebabRef).then((anchor) => anchor && onMenu(anchor, "kebab"))} />
       </View>
     </View>

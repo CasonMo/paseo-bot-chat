@@ -39,7 +39,7 @@ vi.mock("../client/AttachmentPill", () => ({ AttachmentPill: "AttachmentPill", P
 vi.mock("../client/native", () => ({ CONTENT_MAX_WIDTH: 800, errorText: (error: unknown) => String(error), nativeTokens: () => ({ borderAccent: "#000", dark: false }), useHover: () => ({ hovered: false, hoverProps: {} }) }));
 vi.mock("../client/typography", () => ({ ui: (size: number) => size, content: () => 14 }));
 vi.mock("../client/sent-attachments", () => ({ newMessageId: () => "m-1", rememberSent: vi.fn(), sentAttachments: () => [] }));
-vi.mock("../client/web", () => ({ pickFileHandles: vi.fn(async () => []), decodeUtf8: () => "", domNode: () => null, listenForImagePaste: () => () => {} }));
+vi.mock("../client/web", () => ({ pickFileHandles: vi.fn(async () => []), decodeUtf8: () => "", domNode: () => null, listenForImagePaste: () => () => {}, listenForQueueShortcut: () => () => {} }));
 vi.mock("../shared/rpc", () => ({ ensureBotHomeRpc: {}, mountRpc: {}, systemPromptRpc: {}, setAgentModeRpc: {}, uploadRpc: {}, groupTasksRpc: {} }));
 vi.mock("../shared/chat", () => ({ startBotChat: vi.fn() }));
 vi.mock("../shared/uuid", () => ({ newUuid: () => "agent-1" }));
