@@ -463,8 +463,8 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
       onTogglePanel={() => routed ? openPanel(selectedBot, null) : setPanel({ open: !panel.open, section: panel.section })}
       onStarted={(chatId) => {
         rememberStartedChat(host.id, params.draftId, chatId);
-        // Finish the originating draft without interrupting a different conversation.
-        if (selectionRef.current !== selectionKey) return;
+        // Finish the originating draft without interrupting a different bot or chat.
+        if (selection.botId !== selectedBot.id || selection.chatId !== null) return;
         const next = { botId: selectedBot.id, chatId };
         if (surfaceVisibility.isVisible()) select(next);
         else setSelection(next);

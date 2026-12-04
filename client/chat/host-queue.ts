@@ -10,17 +10,15 @@ import { useMemoryQueue, type MemoryQueue, type QueueItemBase } from "./memory-q
 export function useHostQueue<T extends QueueItemBase>(queue: MemoryQueue<T>, key: string): T[] {
   const save = useRpc(chatQueuePutRpc);
   const items = useMemoryQueue(queue, key);
-  const synced = useRef<{ key: string; value: string } | null>(null);
+  const synced = useRef<{ key: string; items: T[] } | null>(null);
 
   useSubscription(chatQueueWatchRpc, { key }, (event) => {
-    synced.current = { key, value: JSON.stringify(event.items) };
     queue.hydrate(key, event.items as unknown as T[]);
+    synced.current = { key, items: queue.read(key) };
   });
 
   useEffect(() => {
-    if (synced.current?.key !== key) return;
-    const value = JSON.stringify(items);
-    if (value === synced.current.value) return;
+    if (synced.current?.key !== key || items === synced.current.items) return;
     void save({ key, items: items as unknown as ChatQueueItem[] }).catch((error: unknown) => {
       console.warn("paseo-bot-chat: couldn't save the queued messages", error);
     });

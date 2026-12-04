@@ -285,9 +285,15 @@ export function GroupChatPane({
 
   // Draft typing re-renders this pane; only rebuild the merged timeline when a member
   // chat actually changed, not on every keystroke.
+  const entryVersions = useRef(new WeakMap<object, number>());
+  const nextEntryVersion = useRef(0);
   const chatSignature = chats.map((chat, index) => {
-    const last = chat.entries.at(-1) as { seqEnd?: number; text?: string; item?: { type?: string; status?: unknown } } | undefined;
-    return `${entries[index]?.member.agentId ?? ""}:${chat.entries.length}:${last?.seqEnd ?? ""}:${last?.text?.length ?? 0}:${typeof last?.item?.status === "string" ? last.item.status : ""}:${last?.item?.type ?? ""}:${chat.agent?.status ?? ""}`;
+    let version = entryVersions.current.get(chat.entries);
+    if (version === undefined) {
+      version = ++nextEntryVersion.current;
+      entryVersions.current.set(chat.entries, version);
+    }
+    return `${entries[index]?.member.agentId ?? ""}:${version}:${chat.agent?.status ?? ""}`;
   }).join("|");
   const rows = useMemo(() => {
     const merged: GroupRow[] = [];
