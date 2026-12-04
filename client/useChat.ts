@@ -8,6 +8,11 @@ type AgentHandle = ReturnType<PaseoApi["agents"]["ref"]>;
 type TimelinePage = Awaited<ReturnType<AgentHandle["timeline"]["refetch"]>>;
 export type ChatEntry = TimelinePage["entries"][number];
 type Cursor = NonNullable<TimelinePage["endCursor"]>;
+type VisibilityTarget = {
+  visibilityState?: string;
+  addEventListener(type: string, listener: () => void): void;
+  removeEventListener(type: string, listener: () => void): void;
+};
 
 export interface ChatState {
   entries: ChatEntry[];
@@ -224,6 +229,16 @@ export function useChat(api: PaseoApi | null, agentId: string | null, restoreCar
     };
     actions.current = { loadOlder, retry };
 
+    // A cached plugin surface keeps this hook mounted; re-read the tail when the
+    // user returns so messages added while it was hidden show up immediately.
+    const doc = (globalThis as { document?: VisibilityTarget }).document;
+    const win = (globalThis as { window?: VisibilityTarget }).window;
+    const refreshWhenVisible = () => {
+      if (!doc || doc.visibilityState === "visible") void sync("tail");
+    };
+    doc?.addEventListener("visibilitychange", refreshWhenVisible);
+    win?.addEventListener("focus", refreshWhenVisible);
+
     const timeline = handle.timeline.subscribe((event) => {
       const kind = (event as { event?: { type?: string } }).event?.type;
       if (kind === "replacement") void sync("tail");
@@ -244,6 +259,8 @@ export function useChat(api: PaseoApi | null, agentId: string | null, restoreCar
     return () => {
       disposed = true;
       if (timer) clearTimeout(timer);
+      doc?.removeEventListener("visibilitychange", refreshWhenVisible);
+      win?.removeEventListener("focus", refreshWhenVisible);
       timeline();
       unsubscribeAgent();
     };
