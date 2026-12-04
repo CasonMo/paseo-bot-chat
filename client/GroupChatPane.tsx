@@ -283,31 +283,37 @@ export function GroupChatPane({
     });
   }, [chats, entries, setMode, toast]);
 
-  const rows: GroupRow[] = [];
-  const shownUserMessages = new Set<string>();
-  chats.forEach((chat, index) => {
-    const entry = entries[index];
-    if (!entry?.member.agentId) return;
-    const running = chat.agent?.status === "running" || chat.agent?.status === "initializing";
-    for (const row of buildRows(chat.entries as unknown as StreamEntry[], running)) {
-      if (row.kind === "user") {
-        // A relayed peer message is already shown as that bot's reply.
-        if (row.text.includes(GROUP_PEER_MARKER)) continue;
-        // All recipients share one message id; show one copy with the prompt wrapper removed.
-        const text = groupDisplayText(row.text);
-        const messageKey = row.clientMessageId ?? `${text}|${Math.round(row.timestamp / 5000)}`;
-        if (shownUserMessages.has(messageKey)) continue;
-        shownUserMessages.add(messageKey);
-        rows.push({ key: `user:${messageKey}`, bookmarkKey: row.key, row: { ...row, text }, member: null, owner: entry, chat, process: false });
-      } else if (SHOWN.has(row.kind)) {
-        // A proposal card is the answer, not process: keep it visible.
-        const proposal = row.kind === "tool" && !!proposalIdOf(row);
-        const process = !proposal && (row.kind === "thought" || row.kind === "todo" || row.kind === "tool" || row.kind === "tool-group");
-        rows.push({ key: `${index}:${row.key}`, bookmarkKey: row.key, row, member: entry, owner: entry, chat, process });
+  // Draft typing re-renders this pane; only rebuild the merged timeline when a member
+  // chat actually changed, not on every keystroke.
+  const chatSignature = chats.map((chat, index) => `${entries[index]?.member.agentId ?? ""}:${chat.entries.length}:${chat.entries.at(-1)?.seqEnd ?? ""}:${chat.agent?.status ?? ""}`).join("|");
+  const rows = useMemo(() => {
+    const merged: GroupRow[] = [];
+    const shownUserMessages = new Set<string>();
+    chats.forEach((chat, index) => {
+      const entry = entries[index];
+      if (!entry?.member.agentId) return;
+      const running = chat.agent?.status === "running" || chat.agent?.status === "initializing";
+      for (const row of buildRows(chat.entries as unknown as StreamEntry[], running)) {
+        if (row.kind === "user") {
+          // A relayed peer message is already shown as that bot's reply.
+          if (row.text.includes(GROUP_PEER_MARKER)) continue;
+          // All recipients share one message id; show one copy with the prompt wrapper removed.
+          const text = groupDisplayText(row.text);
+          const messageKey = row.clientMessageId ?? `${text}|${Math.round(row.timestamp / 5000)}`;
+          if (shownUserMessages.has(messageKey)) continue;
+          shownUserMessages.add(messageKey);
+          merged.push({ key: `user:${messageKey}`, bookmarkKey: row.key, row: { ...row, text }, member: null, owner: entry, chat, process: false });
+        } else if (SHOWN.has(row.kind)) {
+          // A proposal card is the answer, not process: keep it visible.
+          const proposal = row.kind === "tool" && !!proposalIdOf(row);
+          const process = !proposal && (row.kind === "thought" || row.kind === "todo" || row.kind === "tool" || row.kind === "tool-group");
+          merged.push({ key: `${index}:${row.key}`, bookmarkKey: row.key, row, member: entry, owner: entry, chat, process });
+        }
       }
-    }
-  });
-  rows.sort((a, b) => a.row.timestamp - b.row.timestamp || a.key.localeCompare(b.key));
+    });
+    merged.sort((a, b) => a.row.timestamp - b.row.timestamp || a.key.localeCompare(b.key));
+    return merged;
+  }, [entries, chatSignature]);
 
   // A room handoff can start a member's topic agent on the server; take its id from the card.
   const adoptRoomAgent = (botId: string, agentId: string) => {
@@ -318,27 +324,30 @@ export function GroupChatPane({
   };
 
   const turnKeyOf = (item: GroupRow) => (item.member ? `${item.member.bot.id}:${item.row.turnId ?? "turn"}` : item.key);
-  const processCounts = new Map<string, number>();
-  for (const item of rows) {
-    if (!item.process) continue;
-    const key = turnKeyOf(item);
-    processCounts.set(key, (processCounts.get(key) ?? 0) + 1);
-  }
   type DisplayRow = { kind: "row"; item: GroupRow } | { kind: "process"; turnKey: string; name: string; count: number; key: string };
-  const displayRows: DisplayRow[] = [];
-  const seenProcess = new Set<string>();
-  for (const item of rows) {
-    if (!item.process || !item.member) {
-      displayRows.push({ kind: "row", item });
-      continue;
+  const displayRows = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const item of rows) {
+      if (!item.process) continue;
+      const key = turnKeyOf(item);
+      counts.set(key, (counts.get(key) ?? 0) + 1);
     }
-    const turnKey = turnKeyOf(item);
-    if (!seenProcess.has(turnKey)) {
-      seenProcess.add(turnKey);
-      displayRows.push({ kind: "process", turnKey, name: item.member.bot.name, count: processCounts.get(turnKey) ?? 1, key: `process:${turnKey}` });
+    const next: DisplayRow[] = [];
+    const seenProcess = new Set<string>();
+    for (const item of rows) {
+      if (!item.process || !item.member) {
+        next.push({ kind: "row", item });
+        continue;
+      }
+      const turnKey = turnKeyOf(item);
+      if (!seenProcess.has(turnKey)) {
+        seenProcess.add(turnKey);
+        next.push({ kind: "process", turnKey, name: item.member.bot.name, count: counts.get(turnKey) ?? 1, key: `process:${turnKey}` });
+      }
+      if (expandedProcess.has(turnKey)) next.push({ kind: "row", item });
     }
-    if (expandedProcess.has(turnKey)) displayRows.push({ kind: "row", item });
-  }
+    return next;
+  }, [rows, expandedProcess]);
   const toggleProcess = (turnKey: string) =>
     setExpandedProcess((current) => {
       const next = new Set(current);
@@ -347,9 +356,12 @@ export function GroupChatPane({
       return next;
     });
 
-  const history: GroupHistoryMessage[] = rows
-    .filter((item): item is GroupRow & { row: Extract<StreamRow, { kind: "user" | "assistant" }> } => item.row.kind === "user" || item.row.kind === "assistant")
-    .map((item) => ({ speaker: item.member?.bot.name ?? null, text: item.row.text }));
+  const history: GroupHistoryMessage[] = useMemo(
+    () => rows
+      .filter((item): item is GroupRow & { row: Extract<StreamRow, { kind: "user" | "assistant" }> } => item.row.kind === "user" || item.row.kind === "assistant")
+      .map((item) => ({ speaker: item.member?.bot.name ?? null, text: item.row.text })),
+    [rows],
+  );
   const runningNames = entries.filter((_, index) => {
     const status = chats[index]?.agent?.status;
     return status === "running" || status === "initializing";
