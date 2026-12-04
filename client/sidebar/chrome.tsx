@@ -76,7 +76,6 @@ export function AdminBar({ colors, bot, localHost, running, unread, unreadChats,
           </View>
           <Text numberOfLines={1} style={{ fontSize: ui(9), letterSpacing: 1, color: colors.accent }}>{t("GLOBAL ADMIN")}</Text>
         </View>
-        <Icon name="ShieldCheck" size={15} color={colors.accent} />
       </View>
       <View style={{ position: "absolute", right: 8, top: 0, bottom: 0, flexDirection: "row", alignItems: "center", gap: 2, zIndex: 1, opacity: hovered || touch ? 1 : 0 }} pointerEvents={hovered || touch ? "auto" : "none"}>
         <Pressable
