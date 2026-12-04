@@ -1,9 +1,9 @@
 # AGENTS.md
 
 Working rules for contributors and coding agents in this repository. Bot Chat is a local,
-source-installed Paseo plugin; it is not published to the registry unless the owner
-explicitly asks. The registry rules below are the reference for how a Paseo plugin must be
-built, reviewed and, if ever published, released.
+source-installed Paseo plugin with an owner-managed registry listing. Registry releases
+happen only when the owner explicitly asks. The registry rules below are the reference for
+how a Paseo plugin must be built, reviewed and released.
 
 ## References
 
@@ -84,13 +84,13 @@ Feature changes update the user-facing documents in the same change:
 
 A release is not ready while these documents still describe older behavior.
 
-## Local-only releases
+## Local development
 
 Bot Chat is developed and installed from this directory with
 `paseo plugin install "$PWD"` and `paseo plugin reload paseo-bot-chat`.
 
 - Do not `npm publish`.
-- Do not submit to the Paseo plugin registry.
+- Submit registry updates only when the owner explicitly asks.
 - Do not push to a public remote unless the owner explicitly asks.
 
 Before declaring a change ready:

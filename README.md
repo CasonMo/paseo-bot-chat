@@ -4,7 +4,7 @@
 
 # Bot Chat
 
-Bots and group rooms for [Paseo](https://paseo.sh). A local, source-installed plugin.
+Bots and group rooms for [Paseo](https://paseo.sh), installed from its plugin registry or this checkout.
 
 Bot Chat keeps the useful parts of `paseo-bots` and rebuilds the chat surface around
 room-style chats.
@@ -29,7 +29,8 @@ Synthetic UI renders with example data:
 - Room tasks: a shared ledger per room. Each task has a title, brief, assignee, status and its own task topic; bots can create tasks and report progress. Bot-created tasks get their topic when the room is next opened.
 - A default global **AdminBot**, pinned at the top: it knows the whole roster and
   manages bots, teams and rooms by proposal. It cannot be deleted.
-  Its card always resumes the latest chat; the chevron lists its chats, + starts a new one, and the gear opens its settings.
+  Its card always resumes the latest chat; the chevron lists its chats, and its 3-dot menu starts a new chat or opens its settings.
+- Changing a bot's model or thinking applies to its existing private and group chats on the same provider; changing the provider affects new chats.
 - Multiple topics (threads) per room, each with its own Paseo agents and history.
 - Room and topic menus for renaming and deleting without losing bot definitions.
 - Per-turn folding of thinking and tool activity; final answers stay visible.
@@ -41,9 +42,18 @@ Synthetic UI renders with example data:
 - One-click import of bots, teams and old rooms from the sibling `paseo-bots`
   installation; the old installation is only read.
 
-## Development
+## Install
 
 Requires Paseo 0.18.2 or newer.
+
+From the Paseo plugin registry:
+
+```bash
+paseo plugin add casonmo/bot-chat
+paseo plugin reload paseo-bot-chat
+```
+
+From this checkout:
 
 ```bash
 npm install
@@ -53,10 +63,7 @@ paseo plugin install "$PWD"
 paseo plugin reload paseo-bot-chat
 ```
 
-The plugin is installed from this directory; edits only need `paseo plugin reload`.
-Existing `paseo-bots` installations are independent and are not touched.
-
-Bot Chat is local-only: do not publish it to npm or the Paseo plugin registry.
+Local edits only need `paseo plugin reload`. Existing `paseo-bots` installations are independent and are not touched. The registry listing is `casonmo/bot-chat`; npm is not used.
 
 ## Data
 
