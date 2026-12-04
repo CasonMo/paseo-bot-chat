@@ -158,17 +158,17 @@ function GroupChatRow({ colors, tokens, chat, bots, running, unreadCount, touch,
           {t("{{count}} topics", { count: chat.threads.length })} · {members.join(t("list separator")) || t("No members")}
         </Text>
       </View>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={expanded ? t("Hide topics") : t("Show topics")}
-        accessibilityState={{ expanded }}
-        onPress={onToggleTopics}
-        hitSlop={6}
-        style={({ pressed }) => ({ position: "relative", zIndex: 1, width: 24, height: 24, borderRadius: 6, alignItems: "center", justifyContent: "center", backgroundColor: pressed ? colors.surface2 : "transparent" })}
-      >
-        <Icon name={expanded ? "ChevronDown" : "ChevronRight"} size={14} color={colors.foregroundMuted} />
-      </Pressable>
-      <View style={{ position: "relative", zIndex: 1, opacity: hovered || touch ? 1 : 0 }} pointerEvents={hovered || touch ? "auto" : "none"}>
+      <View style={{ position: "relative", zIndex: 1, flexDirection: "row", alignItems: "center", gap: 2, opacity: hovered || touch ? 1 : 0 }} pointerEvents={hovered || touch ? "auto" : "none"}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={expanded ? t("Hide topics") : t("Show topics")}
+          accessibilityState={{ expanded }}
+          onPress={onToggleTopics}
+          hitSlop={6}
+          style={({ pressed }) => ({ width: 24, height: 24, borderRadius: 6, alignItems: "center", justifyContent: "center", backgroundColor: pressed ? colors.surface2 : "transparent" })}
+        >
+          <Icon name={expanded ? "ChevronDown" : "ChevronRight"} size={14} color={colors.foregroundMuted} />
+        </Pressable>
         <KebabButton colors={colors} buttonRef={kebabRef} label={t("Room actions")} box onPress={() => void measureAnchor(kebabRef).then((anchor) => anchor && onMenu(anchor, "kebab"))} />
       </View>
     </View>

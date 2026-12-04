@@ -186,7 +186,7 @@ function BotRow({ colors, tokens, bot, lead, touch, selected, isOpen, aggregate,
           </Text>
         </View>
       </View>
-      <View style={{ position: "relative", zIndex: 1, flexDirection: "row", alignItems: "center", gap: 2, flexShrink: 0, marginRight: -6 }}>
+      <View style={{ position: "relative", zIndex: 1, flexDirection: "row", alignItems: "center", gap: 2, flexShrink: 0, marginRight: -6, opacity: actionsVisible ? 1 : 0 }} pointerEvents={actionsVisible ? "auto" : "none"}>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={isOpen ? t("Hide chats") : t("Show chats")}
@@ -196,15 +196,13 @@ function BotRow({ colors, tokens, bot, lead, touch, selected, isOpen, aggregate,
         >
           <Icon name={isOpen ? "ChevronDown" : "ChevronRight"} size={14} color={colors.foregroundMuted} />
         </Pressable>
-        <View style={{ opacity: actionsVisible ? 1 : 0 }} pointerEvents={actionsVisible ? "auto" : "none"}>
-          <KebabButton
-            colors={colors}
-            buttonRef={kebabRef}
-            label={t("Bot actions")}
-            box
-            onPress={() => void measureAnchor(kebabRef).then((anchor) => anchor && onBotMenu(bot, anchor, "kebab"))}
-          />
-        </View>
+        <KebabButton
+          colors={colors}
+          buttonRef={kebabRef}
+          label={t("Bot actions")}
+          box
+          onPress={() => void measureAnchor(kebabRef).then((anchor) => anchor && onBotMenu(bot, anchor, "kebab"))}
+        />
       </View>
     </View>
   );

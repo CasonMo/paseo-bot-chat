@@ -77,16 +77,16 @@ export function AdminBar({ colors, bot, localHost, running, unread, unreadChats,
         </View>
         <Icon name="ShieldCheck" size={15} color={colors.accent} />
       </View>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={chatsOpen ? t("Hide chats") : t("Show chats")}
-        accessibilityState={{ expanded: chatsOpen }}
-        onPress={() => setChatsOpen((open) => !open)}
-        style={({ pressed }) => ({ position: "absolute", right: 32, top: 0, bottom: 0, width: 24, alignItems: "center", justifyContent: "center", borderRadius: 6, zIndex: 1, backgroundColor: pressed ? colors.surface2 : "transparent", opacity: chats.data?.length ? 1 : 0.4 })}
-      >
-        <Icon name={chatsOpen ? "ChevronDown" : "ChevronRight"} size={14} color={colors.foregroundMuted} />
-      </Pressable>
-      <View style={{ position: "absolute", right: 8, top: 0, bottom: 0, width: 24, alignItems: "center", justifyContent: "center", zIndex: 1 }}>
+      <View style={{ position: "absolute", right: 8, top: 0, bottom: 0, flexDirection: "row", alignItems: "center", gap: 2, zIndex: 1, opacity: hovered || touch ? 1 : 0 }} pointerEvents={hovered || touch ? "auto" : "none"}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={chatsOpen ? t("Hide chats") : t("Show chats")}
+          accessibilityState={{ expanded: chatsOpen }}
+          onPress={() => setChatsOpen((open) => !open)}
+          style={({ pressed }) => ({ width: 24, height: 24, alignItems: "center", justifyContent: "center", borderRadius: 6, backgroundColor: pressed ? colors.surface2 : "transparent", opacity: chats.data?.length ? 1 : 0.4 })}
+        >
+          <Icon name={chatsOpen ? "ChevronDown" : "ChevronRight"} size={14} color={colors.foregroundMuted} />
+        </Pressable>
         <KebabButton colors={colors} buttonRef={kebabRef} label={t("Bot actions")} box onPress={() => void openAdminMenu()} />
       </View>
     </View>
