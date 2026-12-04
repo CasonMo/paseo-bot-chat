@@ -125,8 +125,10 @@ export function RowActions({ row, context }: { row: StreamRow; context: RowConte
 
 function MessageActions({ row, context }: { row: Extract<StreamRow, { kind: "user" | "assistant" }>; context: RowContext }) {
   const saved = context.bookmarkedRows?.has(row.key) ?? false;
+  const hasText = row.text.trim().length > 0;
   return <>
-    {context.quoteMessage && row.text.trim() && row.text.length <= 64_000 ? <MessageAction colors={context.colors} icon="Reply" label={t("Quote in reply")} onPress={() => context.quoteMessage?.(row)} /> : null}
+    {hasText ? <CopyButton colors={context.colors} getContent={() => row.text} label={t("Copy message")} style={{ alignSelf: "center", marginLeft: -4 }} /> : null}
+    {context.quoteMessage && hasText && row.text.length <= 64_000 ? <MessageAction colors={context.colors} icon="Reply" label={t("Quote in reply")} onPress={() => context.quoteMessage?.(row)} /> : null}
     {context.bookmarkMessage ? <MessageAction colors={context.colors} icon={saved ? "BookmarkCheck" : "Bookmark"} label={saved ? t("Remove bookmark") : t("Save message")} active={saved} onPress={() => context.bookmarkMessage?.(row, !saved)} /> : null}
   </>;
 }
@@ -145,7 +147,6 @@ const UserMessage = memo(function UserMessage({ colors, compact, text, cardReply
   const images = attachments.filter((attachment): attachment is ImageAttachment => attachment.kind === "image");
   const files = attachments.filter((attachment) => attachment.kind !== "image");
   const showTrailing = compact || !isWeb || hovered;
-  const getText = useCallback(() => text, [text]);
   return (
     <View style={{ flexDirection: "row", alignItems: "flex-start", justifyContent: "flex-end", gap: 10, ...(isWeb ? ({ userSelect: "text" } as object) : {}) }}>
       {/* On web a Pressable tracks hover for the timestamp row; phones always show it. */}
@@ -193,7 +194,6 @@ const UserMessage = memo(function UserMessage({ colors, compact, text, cardReply
         {hasText || actions ? (
           <View pointerEvents={showTrailing ? "auto" : "none"} style={{ alignSelf: "flex-end", flexDirection: "row", alignItems: "center", height: 24, gap: 8, marginTop: 8, opacity: showTrailing ? 1 : 0 }}>
             <Text style={{ color: colors.foregroundMuted, fontSize: METADATA_SIZE }}>{formatMessageTimestamp(new Date(timestamp))}</Text>
-            {hasText ? <CopyButton colors={colors} getContent={getText} label={t("Copy message")} style={{ alignSelf: "center", marginRight: -4 }} /> : null}
             {actions}
           </View>
         ) : null}
@@ -500,7 +500,6 @@ export const CompletedTurnFooter = memo(function CompletedTurnFooter({ colors, f
   const primary = durationLabel || timestampLabel;
   const canSwap = Boolean(durationLabel && timestampLabel);
   const showTimestamp = canSwap && (isWeb ? hovered : revealed);
-  const getContent = useCallback(() => footer.copy, [footer.copy]);
   const press = () => {
     if (isWeb || !canSwap) return;
     if (timer.current) clearTimeout(timer.current);
@@ -514,7 +513,6 @@ export const CompletedTurnFooter = memo(function CompletedTurnFooter({ colors, f
   return (
     <TurnFooterRow>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-        <CopyButton colors={colors} getContent={getContent} style={{ alignSelf: "center", marginLeft: -4 }} />
         {canSpeak && voice !== undefined && footer.copy ? <SpeakButton colors={colors} text={footer.copy} voice={voice} /> : null}
         {primary ? (
           <Pressable
