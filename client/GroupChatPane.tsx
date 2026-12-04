@@ -759,13 +759,8 @@ export function GroupChatPane({
               ) : (
                 <View key={item.key} style={{ width: "100%", maxWidth: CONTENT_MAX_WIDTH, alignSelf: "center" }}>
                   <RowFrame gapBelow={4}>
-                    <RowContent row={item.row} context={context} compactBottom={false} hideActions plainAssistant />
+                    <RowContent row={item.row} context={context} compactBottom={false} plainAssistant />
                   </RowFrame>
-                  {(context.quoteMessage || context.bookmarkMessage) ? (
-                    <View style={{ alignSelf: "flex-end", flexDirection: "row", alignItems: "center", gap: 4, paddingRight: 16, marginBottom: 6 }}>
-                      <RowActions row={item.row} context={context} />
-                    </View>
-                  ) : null}
                 </View>
               )
             );
