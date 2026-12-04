@@ -25,6 +25,8 @@ export function createMemoryQueue<T extends QueueItemBase>() {
   return {
     subscribe,
     read,
+    /** Replaces a key with the host's copy when a client reconnects. */
+    hydrate(key: string, items: readonly T[]) { write(key, [...items]); },
     clear(key: string) { write(key, []); },
     enqueue(key: string, message: T) { write(key, enqueue(read(key), message)); },
     take(key: string, id: string): T | null {

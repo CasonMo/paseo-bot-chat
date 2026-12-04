@@ -20,7 +20,7 @@ Synthetic UI renders with example data:
 ![Admin bot settings](assets/screenshots/admin-settings.png)
 
 - Private bot chats with attachments, images, drafts, queues, approvals and memory.
-- While a bot is working, new messages queue. Each queued message has a Steer action that sends only that message into the current turn; Stop cancels the turn.
+- While a bot is working, new messages queue on the host, so every connected device sees the same queue. Each queued message has a Steer action that sends only that message into the current turn; Stop cancels the turn.
 - Offline 32×32 pixel-animal bot avatars (12 species) and pixel crests for teams: seed-generated with palette variants; custom image URLs and uploads still work.
 - Quote messages into a reply (shown as a compact block above it) or save them for later in private chats and rooms.
 - Room-style message blocks: your messages on the right with a fixed pixel person avatar, bot replies on the left with the bot's avatar, and quote/save actions outside the block.
@@ -28,7 +28,7 @@ Synthetic UI renders with example data:
 - The Bot Chat entry in Paseo's sidebar shows a blue ring while a chat is working and a green dot when a reply is ready.
 - English and Chinese UI that follows Paseo's app language.
 - Group rooms above the bot list, with collapsible sections.
-- In a room, busy bots queue a new message while idle bots process it immediately; each queued message can be steered independently.
+- In a room, busy bots queue a new message while idle bots process it immediately; the queue is shared across devices, and each queued message can be steered independently.
 - Room tasks: a shared ledger per room. Each task has a title, brief, assignee, status and its own task topic; bots can create tasks and report progress. Bot-created tasks get their topic when the room is next opened.
 - A default global **AdminBot**, pinned at the top: it knows the whole roster and
   manages bots, teams and rooms by proposal. It cannot be deleted.

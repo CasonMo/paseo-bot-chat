@@ -25,6 +25,7 @@ import { connectSchedulerHost } from "./server/connection";
 import { Relay } from "./server/relay";
 import { acceptProposal, dismissProposal, getProposal, prepareProposal, registerProposalNotifications } from "./server/proposals";
 import { clearRoomTasks, createGroupTask, deleteGroupTask, listGroupTasks, updateGroupTask } from "./server/group-tasks";
+import { readChatQueue, subscribeChatQueue, writeChatQueue } from "./server/chat-queue";
 import { BOT_TOOLS } from "./server/tools";
 import { saveUpload } from "./server/uploads";
 import { botSettings, EMPTY_LIBRARY, type Bot } from "./shared/bot";
@@ -33,6 +34,8 @@ import {
   commandAllowRpc,
   commandListRpc,
   commandRemoveRpc,
+  chatQueuePutRpc,
+  chatQueueWatchRpc,
   ensureBotHomeRpc,
   exportBotRpc,
   exportTeamRpc,
@@ -248,6 +251,21 @@ export default function contribute(server: PluginServerContext) {
   });
   server.handle(groupTaskDeleteRpc, async ({ id }) => ({ ok: await deleteGroupTask(id) }));
   server.handle(groupTaskClearRoomRpc, async ({ roomId }) => ({ ok: await clearRoomTasks(roomId) }));
+  server.handle(chatQueuePutRpc, async ({ key, items }) => {
+    await writeChatQueue(key, items);
+    return { ok: true };
+  });
+  server.handle(chatQueueWatchRpc, ({ key }, context) => {
+    const stop = subscribeChatQueue(key, (items) => { void context.push({ items }); });
+    if (context.signal.aborted) stop();
+    else context.signal.addEventListener("abort", stop, { once: true });
+    void readChatQueue(key)
+      .then((items) => context.push({ items }))
+      .catch((error: unknown) => {
+        console.error("paseo-bot-chat: couldn't read the queued messages", error);
+        void context.push({ items: [] });
+      });
+  });
   server.handle(exportBotRpc, async (input) => exportBot(input, await library()));
   server.handle(importBotRpc, importBot);
   server.handle(exportTeamRpc, async (input) => exportTeam(input, await library()));

@@ -1,4 +1,4 @@
-import { defineRpc } from "@getpaseo/plugin";
+import { defineRpc, defineSubscription } from "@getpaseo/plugin";
 import { z } from "zod";
 import { BotGroupSchema, BotMcpServerSchema, BotSchema, botSettings, McpServerConfigSchema, McpToolSchema, TeamFileTeamSchema } from "./bot";
 import { GroupTaskSchema, GroupTaskStatusSchema } from "./group-tasks";
@@ -447,4 +447,37 @@ export const groupTaskClearRoomRpc = defineRpc({
   name: "bots.group-tasks.clear-room",
   input: z.object({ roomId: RoomId }),
   output: z.object({ ok: z.boolean() }),
+});
+
+// ---------------------------------------------------------------- chat queues
+
+const QueueKey = z.string().min(1).max(400);
+const QueueAttachmentSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("image"), id: z.string().max(200), name: z.string().max(255), mimeType: z.string().max(200), size: z.number().nonnegative(), data: z.string().max(15_000_000) }),
+  z.object({ kind: z.literal("text"), id: z.string().max(200), name: z.string().max(255), size: z.number().nonnegative(), text: z.string().max(1_500_000) }),
+  z.object({ kind: z.literal("file"), id: z.string().max(200), name: z.string().max(255), mimeType: z.string().max(200), size: z.number().nonnegative(), path: z.string().max(4096) }),
+]);
+
+/** A queued private or room message, kept on the host so every surface sees it. */
+export const ChatQueueItemSchema = z.object({
+  id: z.string().min(1).max(200),
+  messageId: z.string().max(200).optional(),
+  text: z.string().max(200_000),
+  attachments: z.array(QueueAttachmentSchema).max(20),
+  quote: z.object({ text: z.string().max(100_000), role: z.enum(["user", "assistant"]) }).nullable().optional(),
+  targets: z.array(z.string().min(1).max(200)).max(100).optional(),
+});
+export type ChatQueueItem = z.infer<typeof ChatQueueItemSchema>;
+
+export const chatQueuePutRpc = defineRpc({
+  name: "bots.chat-queue.put",
+  input: z.object({ key: QueueKey, items: z.array(ChatQueueItemSchema).max(50) }),
+  output: z.object({ ok: z.boolean() }),
+});
+
+/** Sends the host's current queue, then every later change, to one open composer. */
+export const chatQueueWatchRpc = defineSubscription({
+  name: "bots.chat-queue.watch",
+  input: z.object({ key: QueueKey }),
+  event: z.object({ items: z.array(ChatQueueItemSchema) }),
 });

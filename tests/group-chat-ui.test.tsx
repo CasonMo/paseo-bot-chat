@@ -11,6 +11,7 @@ const uiState = vi.hoisted(() => ({ api: null as unknown, running: false, busyAg
 
 vi.mock("@getpaseo/plugin/client", () => ({
   useRpc: () => vi.fn(),
+  useSubscription: () => ({ status: "live" }),
   defineTranslations: ({ resources }: { resources: unknown }) => ({ resources, message: () => "" }),
   useTranslation: () => ({ locale: "zh-CN", t: () => "" }),
 }));
@@ -47,7 +48,7 @@ vi.mock("../client/native", () => ({ CONTENT_MAX_WIDTH: 800, errorText: (error: 
 vi.mock("../client/typography", () => ({ ui: (size: number) => size, content: () => 14 }));
 vi.mock("../client/sent-attachments", () => ({ newMessageId: () => "m-1", rememberSent: vi.fn(), sentAttachments: () => [] }));
 vi.mock("../client/web", () => ({ pickFileHandles: vi.fn(async () => []), decodeUtf8: () => "", domNode: () => null, listenForImagePaste: () => () => {}, listenForQueueShortcut: () => () => {} }));
-vi.mock("../shared/rpc", () => ({ ensureBotHomeRpc: {}, mountRpc: {}, systemPromptRpc: {}, setAgentModeRpc: {}, uploadRpc: {}, groupTasksRpc: {} }));
+vi.mock("../shared/rpc", () => ({ ensureBotHomeRpc: {}, mountRpc: {}, systemPromptRpc: {}, setAgentModeRpc: {}, uploadRpc: {}, groupTasksRpc: {}, chatQueuePutRpc: {}, chatQueueWatchRpc: {} }));
 vi.mock("../shared/chat", () => ({ startBotChat: vi.fn() }));
 vi.mock("../shared/uuid", () => ({ newUuid: () => "agent-1" }));
 

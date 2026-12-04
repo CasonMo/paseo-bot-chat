@@ -7,6 +7,7 @@ import { ComposerDraftStore } from "./draft-store";
 import { mutateDraft } from "./draft-mutations";
 import { isDraftAttachmentPending, isDraftCreationPending, subscribeDraftCreation } from "./draft-creation";
 import { isQueuePaused, subscribeQueuePause } from "./queue-pause";
+import { useHostQueue } from "../host-queue";
 
 // ---------------------------------------------------------------- drafts
 
@@ -41,7 +42,6 @@ export async function insertDraftText(store: ComposerDraftStore, key: string, te
 
 // ---------------------------------------------------------------- queue
 
-// Queued messages live for the session, per chat, like Paseo's session-store queue.
 const queue = createMemoryQueue<QueuedMessage>();
 
 export function queueMessage(key: string, message: QueuedMessage): void {
@@ -58,7 +58,7 @@ export function requeueFront(key: string, message: QueuedMessage): void {
 }
 
 export function useQueue(key: string): QueuedMessage[] {
-  return useMemoryQueue(queue, key);
+  return useHostQueue(queue, key);
 }
 
 export function useQueuePaused(key: string): boolean {

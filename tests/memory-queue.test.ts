@@ -42,4 +42,13 @@ describe("shared memory queue", () => {
     queue.enqueue("a", item("silent"));
     expect(changes).toBe(2);
   });
+
+  it("replaces a key with the host's copy", () => {
+    const queue = createMemoryQueue<Item>();
+    queue.enqueue("a", item("old"));
+    queue.hydrate("a", [item("host")]);
+    expect(queue.read("a").map((entry) => entry.id)).toEqual(["host"]);
+    queue.hydrate("a", []);
+    expect(queue.read("a")).toEqual([]);
+  });
 });

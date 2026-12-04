@@ -1,6 +1,7 @@
 import type { ComposerAttachment } from "../../shared/attachments";
 import type { QuotedMessage } from "./quote";
-import { createMemoryQueue, useMemoryQueue } from "./memory-queue";
+import { useHostQueue } from "./host-queue";
+import { createMemoryQueue } from "./memory-queue";
 
 export interface GroupQueuedMessage {
   id: string;
@@ -13,8 +14,6 @@ export interface GroupQueuedMessage {
   targets?: string[];
 }
 
-// Like the private composer's queue, room queues live for the app session so switching
-// away and back doesn't drop messages.
 const queue = createMemoryQueue<GroupQueuedMessage>();
 
 export function enqueueGroupMessage(key: string, message: GroupQueuedMessage): void {
@@ -40,7 +39,7 @@ export function requeueGroupMessage(key: string, message: GroupQueuedMessage): v
 }
 
 export function useGroupQueue(key: string): GroupQueuedMessage[] {
-  return useMemoryQueue(queue, key);
+  return useHostQueue(queue, key);
 }
 
 export function clearGroupQueue(key: string): void {
