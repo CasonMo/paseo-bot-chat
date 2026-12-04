@@ -8,6 +8,7 @@ import type { Bot, GroupChat, GroupChatThread } from "../shared/bot";
 import { makeBot } from "./helpers";
 
 const uiState = vi.hoisted(() => ({ api: null as unknown, running: false, busyAgents: [] as string[], unknownAgents: [] as string[], hasOlder: false, loadOlder: vi.fn(), scrollToEnd: vi.fn() }));
+const draftStore = vi.hoisted(() => ({ get: () => null, set: () => {}, load: async () => {}, subscribe: () => () => {}, flush: async () => {} }));
 
 vi.mock("@getpaseo/plugin/client", () => ({
   useRpc: () => vi.fn(),
@@ -37,6 +38,7 @@ vi.mock("../client/useChat", () => ({
   },
 }));
 vi.mock("../client/useBotSettings", () => ({ useBotSettings: () => ({ settings: { status: "loading" }, commit: vi.fn() }) }));
+vi.mock("../client/chat/composer/drafts", () => ({ useDraftStore: () => draftStore }));
 vi.mock("../client/chat/stream/model", () => ({ buildRows: vi.fn(() => []) }));
 vi.mock("../client/chat/stream/rows", () => ({ RowContent: "RowContent", RowFrame: "RowFrame", RowActions: "RowActions" }));
 vi.mock("../client/chat/stream/ui", () => ({ ScrollToBottomButton: "ScrollToBottomButton" }));

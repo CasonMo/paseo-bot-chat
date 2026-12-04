@@ -88,6 +88,25 @@ describe("public device draft storage", () => {
     expect(parseDrafts(saved).deleted).toBeUndefined();
   });
 
+  it("keeps a newer synchronous mirror when device storage is stale", async () => {
+    let mirror: string | null = null;
+    let saved = serializeDrafts({ chat: { text: "old", attachments: [], updatedAt: 1 } });
+    const storage: DraftStorage = {
+      readItemSync: () => mirror,
+      readItem: async () => saved,
+      writeItem: async (_key, value) => { saved = value; },
+      writeItemSync: (_key, value) => { mirror = value; },
+      subscribe: () => () => {},
+    };
+    const drafts = new ComposerDraftStore(storage);
+    drafts.set("chat", { text: "new", attachments: [] });
+    expect(parseDrafts(mirror).chat?.text).toBe("new");
+    await drafts.load();
+    expect(drafts.get("chat")?.text).toBe("new");
+    await drafts.flush();
+    expect(parseDrafts(saved).chat?.text).toBe("new");
+  });
+
   it("never acknowledges dirty records excluded by the storage budget", async () => {
     const state = device();
     const value = "x".repeat(2_000_000);

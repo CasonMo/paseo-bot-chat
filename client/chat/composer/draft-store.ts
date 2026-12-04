@@ -32,10 +32,16 @@ export class ComposerDraftStore {
         if (draft) stored[key] = draft;
         else delete stored[key];
       }
+      // The synchronous mirror can be newer than the last device-settings save.
+      for (const [key, draft] of Object.entries(this.drafts)) {
+        if (this.touched.has(key)) continue;
+        const existing = stored[key];
+        if (!existing || draft.updatedAt > existing.updatedAt) stored[key] = draft;
+      }
       this.drafts = stored;
       this.loaded = true;
       for (const listener of this.listeners) listener();
-      if (this.touched.size) this.schedulePersist();
+      if (this.touched.size || JSON.stringify(stored) !== raw) this.schedulePersist();
     }).finally(() => { this.loading = null; });
     return this.loading;
   }
@@ -47,6 +53,8 @@ export class ComposerDraftStore {
     this.touched.add(key);
     if (isDraftEmpty(draft)) delete this.drafts[key];
     else this.drafts[key] = { text: draft!.text, attachments: draft!.attachments, updatedAt: Date.now() };
+    const light = Object.values(this.drafts).every((entry) => entry.attachments.every((attachment) => attachment.kind === "file" || (attachment.kind === "text" && attachment.text.length <= 100_000)));
+    if (light) this.storage.writeItemSync?.(DRAFTS_KEY, JSON.stringify(this.drafts));
     this.schedulePersist();
   }
 

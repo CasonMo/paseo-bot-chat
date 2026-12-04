@@ -18,6 +18,7 @@ import { GroupChatAvatar } from "./GroupChatAvatar";
 import { AttachmentPill, PendingAttachmentPill } from "./AttachmentPill";
 import { PermissionCard } from "./chat/Permission";
 import { enqueueGroupMessage, removeGroupQueuedMessage, requeueGroupMessage, takeGroupQueuedMessage, updateGroupQueuedMessage, useGroupQueue, type GroupQueuedMessage } from "./chat/group-queue";
+import { useDraftStore } from "./chat/composer/drafts";
 import { QuotePreview } from "./chat/QuotePreview";
 import { TaskStatusPill, TasksButton, TasksPanel, useGroupTasks } from "./GroupTasks";
 import { useAttachmentUpload } from "./chat/useAttachmentUpload";
@@ -40,6 +41,7 @@ import { domNode, listenForImagePaste, listenForQueueShortcut, pickFileHandles }
 
 type Colors = PluginTheme["colors"];
 type GroupSendMode = "queue" | "steer";
+const EMPTY_ATTACHMENTS: ComposerAttachment[] = [];
 
 interface MemberEntry {
   member: GroupChatThreadMember;
@@ -109,6 +111,8 @@ export function GroupChatPane({
   );
   const tokens = nativeTokens(colors);
   const toast = useToast();
+  const drafts = useDraftStore();
+  const draftKey = `group:${host.key}:${groupChat.id}:${thread.id}`;
   const ensureHome = useRpc(ensureBotHomeRpc);
   const compose = useRpc(systemPromptRpc);
   const mountServers = useRpc(mountRpc);
@@ -125,6 +129,48 @@ export function GroupChatPane({
   const editingTargets = useRef<string[] | undefined>(undefined);
   const editState = useRef({ draft, attachments, quoted, targets: editingTargets.current });
   editState.current = { draft, attachments, quoted, targets: editingTargets.current };
+  const toastRef = useRef(toast);
+  toastRef.current = toast;
+  const touchedDraft = useRef(false);
+  const setDraftValue = (text: string) => {
+    touchedDraft.current = true;
+    editState.current = { ...editState.current, draft: text };
+    setDraft(text);
+    drafts.set(draftKey, { text, attachments: editState.current.attachments });
+  };
+  const updateDraft = (update: (current: string) => string) => setDraftValue(update(editState.current.draft));
+  const setAttachmentsValue = (next: ComposerAttachment[]) => {
+    touchedDraft.current = true;
+    editState.current = { ...editState.current, attachments: next };
+    setAttachments(next);
+    drafts.set(draftKey, { text: editState.current.draft, attachments: next });
+  };
+  const updateAttachments = (update: (current: ComposerAttachment[]) => ComposerAttachment[]) => setAttachmentsValue(update(editState.current.attachments));
+  useEffect(() => {
+    let alive = true;
+    touchedDraft.current = false;
+    const hydrate = () => {
+      if (!alive || touchedDraft.current) return;
+      const stored = drafts.get(draftKey);
+      const text = stored?.text ?? "";
+      const files = stored?.attachments ?? EMPTY_ATTACHMENTS;
+      if (editState.current.draft === text && editState.current.attachments === files) return;
+      editState.current = { ...editState.current, draft: text, attachments: files };
+      setDraft(text);
+      setAttachments(files);
+    };
+    hydrate();
+    const remove = drafts.subscribe(hydrate);
+    void drafts.load().then(hydrate).catch((error) => { if (alive) toastRef.current.error(errorText(error)); });
+    return () => {
+      alive = false;
+      remove();
+      if (touchedDraft.current) {
+        drafts.set(draftKey, { text: editState.current.draft, attachments: editState.current.attachments });
+        void drafts.flush().catch(() => {});
+      }
+    };
+  }, [drafts, draftKey]);
   const adopted = useRef(new Set<string>());
   const reconciled = useRef<string | null>(null);
   const visibleQueued = queued.filter((item) => item.id !== editingId);
@@ -178,7 +224,7 @@ export function GroupChatPane({
   const { pending, addFiles, addFilesRef } = useAttachmentUpload({
     botId: entries[0]?.bot.id ?? null,
     canUpload: true,
-    onAdd: (attachment) => setAttachments((current) => [...current, attachment]),
+    onAdd: (attachment) => updateAttachments((current) => [...current, attachment]),
   });
 
   // A server-started member is labeled with its topic; adopt it if settings missed the id.
@@ -320,7 +366,7 @@ export function GroupChatPane({
           ...entries.map((entry) => ({ key: entry.bot.id, label: `@${entry.bot.name}`, names: [entry.bot.name], bot: entry.bot })),
         ].filter((option) => !query || option.names.some((name) => name.toLocaleLowerCase().includes(query.toLocaleLowerCase())));
   const insertMention = (label: string) =>
-    setDraft((current) => {
+    updateDraft((current) => {
       const at = current.lastIndexOf("@");
       return `${at >= 0 ? current.slice(0, at) : current}${label} `;
     });
@@ -405,8 +451,8 @@ export function GroupChatPane({
         editingTargets.current = undefined;
         setEditingId(null);
       }
-      setDraft("");
-      setAttachments([]);
+      setDraftValue("");
+      setAttachmentsValue([]);
       setQuoted(null);
     }
     setBusy(true);
@@ -456,8 +502,8 @@ export function GroupChatPane({
       if (failures.length) toast.error(t("Failed to send — {{failures}}", { failures: failures.join(t("list separator semicolon")) }));
       if (delivered === 0 && deferred.length === 0) {
         if (!payload) {
-          setDraft((current) => current || text);
-          setAttachments((current) => current.length ? current : files);
+          updateDraft((current) => current || text);
+          updateAttachments((current) => current.length ? current : files);
           setQuoted((current) => current ?? quote);
         }
         return { ok: false, failed: failedIds, deferred: [], messageId };
@@ -522,8 +568,8 @@ export function GroupChatPane({
     editingIdRef.current = item.id;
     editingTargets.current = item.targets;
     setEditingId(item.id);
-    setDraft(item.text);
-    setAttachments(item.attachments);
+    setDraftValue(item.text);
+    setAttachmentsValue(item.attachments);
     setQuoted(item.quote ?? null);
     inputRef.current?.focus();
   };
@@ -921,7 +967,7 @@ export function GroupChatPane({
                   attachment={attachment}
                   alwaysShowRemove={layout.compact}
                   disabled={busy}
-                  onRemove={() => setAttachments((current) => current.filter((entry) => entry.id !== attachment.id))}
+                  onRemove={() => updateAttachments((current) => current.filter((entry) => entry.id !== attachment.id))}
                 />
               ))}
               {pending.map((entry) => (
@@ -932,7 +978,7 @@ export function GroupChatPane({
           <TextInput
             ref={inputRef}
             value={draft}
-            onChangeText={setDraft}
+            onChangeText={setDraftValue}
             placeholder={entries.length ? t("Message the lead bot (@everyone for all)…") : t("No available members")}
             placeholderTextColor={colors.foregroundMuted}
             multiline

@@ -10,6 +10,8 @@ export interface DraftStorage {
   readItem(key: string): Promise<string | null>;
   readItemSync(key: string): string | null;
   writeItem(key: string, value: string): Promise<void>;
+  /** Optional synchronous mirror for surfaces that can unload before the async save lands. */
+  writeItemSync?(key: string, value: string): void;
   subscribe(listener: () => void): () => void;
   reportError?(error: unknown): void;
 }
@@ -26,7 +28,10 @@ export class DeviceStore implements DraftStorage {
   private error: string | null = null;
   private reportedError: string | null = null;
 
-  constructor(private readonly legacyRead: (key: string) => string | null = () => null) {}
+  constructor(
+    private readonly legacyRead: (key: string) => string | null = () => null,
+    private readonly legacyWrite: (key: string, value: string) => void = () => {},
+  ) {}
 
   update(state: DeviceSettingsSnapshot): void {
     this.state = state;
@@ -56,7 +61,7 @@ export class DeviceStore implements DraftStorage {
   }
 
   readItemSync(key: string): string | null {
-    return this.values[key]?.value ?? (this.revision === null ? this.legacyRead(key) : null);
+    return this.legacyRead(key) ?? this.values[key]?.value ?? null;
   }
 
   async readItem(key: string): Promise<string | null> {
@@ -87,6 +92,10 @@ export class DeviceStore implements DraftStorage {
     this.dirty.set(key, item);
     this.blockedRevision = null;
     return this.flush();
+  }
+
+  writeItemSync(key: string, value: string): void {
+    this.legacyWrite(key, value);
   }
 
   flush(): Promise<void> {

@@ -19,7 +19,7 @@ Synthetic UI renders with example data:
 
 ![Admin bot settings](assets/screenshots/admin-settings.png)
 
-- Private bot chats with attachments, images, drafts, queues, approvals and memory.
+- Private bot chats with attachments, images, drafts, queues, approvals and memory. Unsent drafts persist per device across chats, rooms and plugin switches.
 - While a bot is working, new messages queue on the host, so every connected device sees the same queue. Each queued message has a Steer action that sends only that message into the current turn; Stop cancels the turn.
 - Offline 32×32 pixel-animal bot avatars (12 species) and pixel crests for teams: seed-generated with palette variants; custom image URLs and uploads still work.
 - Quote messages into a reply (shown as a compact block above it) or save them for later in private chats and rooms.

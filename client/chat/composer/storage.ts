@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { AppState, NativeModules, Platform, TurboModuleRegistry } from "react-native";
 import { deviceStorage } from "../../../shared/device-storage";
 import { DeviceStore } from "../../device-store";
-import { readWebStorage } from "../../web";
+import { readWebStorage, writeWebStorage } from "../../web";
 import { DEFAULT_SEND_BEHAVIOR, parseSendBehavior, type SendBehavior } from "./logic";
 
 // The public plugin API retains one Paseo object per installation across surfaces.
@@ -17,7 +17,10 @@ export function useDeviceStorage(): DeviceStore {
   const toast = useToast();
   let store = stores.get(paseo);
   if (!store) {
-    store = new DeviceStore((key) => key.startsWith("@paseo-bot-chat:") ? readWebStorage(key) : null);
+    store = new DeviceStore(
+      (key) => key.startsWith("@paseo-bot-chat:") ? readWebStorage(key) : null,
+      (key, value) => { if (key.startsWith("@paseo-bot-chat:")) writeWebStorage(key, value); },
+    );
     stores.set(paseo, store);
   }
   const current = store;

@@ -164,12 +164,14 @@ function ChatComposer({ colors, bot, host, agentId, running, layout, keyboardOpe
     touched.current = true;
     latest.current = { ...latest.current, text: next };
     setText(next);
+    drafts.set(draftKey, latest.current);
   };
   const updateAttachments = (update: (current: ComposerAttachment[]) => ComposerAttachment[]) => {
     touched.current = true;
     const next = update(latest.current.attachments);
     latest.current = { ...latest.current, attachments: next };
     setAttachments(next);
+    drafts.set(draftKey, latest.current);
   };
 
   // Hydration uses the public device settings API. Edits and clears made while
@@ -188,7 +190,10 @@ function ChatComposer({ colors, bot, host, agentId, running, layout, keyboardOpe
     return () => {
       alive = false;
       remove();
-      if (touched.current) void drafts.flush().catch(() => {});
+      if (touched.current) {
+        drafts.set(draftKey, latest.current);
+        void drafts.flush().catch(() => {});
+      }
     };
   }, [drafts, draftKey]);
 
