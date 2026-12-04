@@ -100,11 +100,41 @@ describe("public device draft storage", () => {
     };
     const drafts = new ComposerDraftStore(storage);
     drafts.set("chat", { text: "new", attachments: [] });
-    expect(parseDrafts(mirror).chat?.text).toBe("new");
+    expect((JSON.parse(mirror!) as { drafts: Record<string, { text: string }> }).drafts.chat?.text).toBe("new");
     await drafts.load();
     expect(drafts.get("chat")?.text).toBe("new");
     await drafts.flush();
     expect(parseDrafts(saved).chat?.text).toBe("new");
+  });
+
+  it("keeps a deleted draft deleted when the mirror holds a tombstone", async () => {
+    let mirror: string | null = null;
+    let saved = serializeDrafts({ chat: { text: "keep out", attachments: [], updatedAt: 1 } });
+    const storage: DraftStorage = {
+      readItemSync: () => mirror,
+      readItem: async () => saved,
+      readItemUpdatedAt: () => 1,
+      writeItem: async (_key, value) => { saved = value; },
+      writeItemSync: (_key, value) => { mirror = value; },
+      subscribe: () => () => {},
+    };
+    const first = new ComposerDraftStore(storage);
+    first.set("chat", null);
+    const reopened = new ComposerDraftStore(storage);
+    await reopened.load();
+    expect(reopened.get("chat")).toBeNull();
+  });
+
+  it("refuses an oversized draft instead of silently dropping it", async () => {
+    const storage: DraftStorage = {
+      readItemSync: () => null,
+      readItem: async () => null,
+      writeItem: async () => {},
+      subscribe: () => () => {},
+    };
+    const drafts = new ComposerDraftStore(storage);
+    drafts.set("chat", { text: "x", attachments: [{ kind: "text", id: "file", name: "big.txt", size: 2_100_000, text: "x".repeat(2_100_000) }] });
+    await expect(drafts.flush()).rejects.toThrow("too large");
   });
 
   it("never acknowledges dirty records excluded by the storage budget", async () => {

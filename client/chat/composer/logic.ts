@@ -1,6 +1,7 @@
 // Pure composer logic, mirroring Paseo's composer (packages/app/src/composer). No React
 // Native imports here so it can be unit tested.
 import type { ComposerAttachment } from "../../../shared/attachments";
+import type { QuotedMessage } from "../quote";
 
 // ---------------------------------------------------------------- send behaviour
 
@@ -139,6 +140,7 @@ export function queueDrainAfterRunning(state: QueueDrainState, running: boolean)
 export interface ComposerDraft {
   text: string;
   attachments: ComposerAttachment[];
+  quote?: QuotedMessage | null;
   updatedAt: number;
 }
 
@@ -159,6 +161,12 @@ export function isDraftEmpty(draft: { text: string; attachments: readonly unknow
 
 const MAX_DRAFTS = 50;
 const MAX_DRAFT_BYTES = 2 * 1024 * 1024;
+
+/** Whether the whole draft map fits the document budget; oversized drafts are rejected, not trimmed. */
+export function draftsWithinLimits(drafts: Record<string, ComposerDraft>): boolean {
+  const entries = Object.entries(drafts).filter(([, draft]) => !isDraftEmpty(draft));
+  return entries.length <= MAX_DRAFTS && utf8Length(JSON.stringify(Object.fromEntries(entries))) <= MAX_DRAFT_BYTES;
+}
 
 function isAttachment(value: unknown): value is ComposerAttachment {
   if (!value || typeof value !== "object") return false;
@@ -182,7 +190,10 @@ export function parseDrafts(raw: string | null | undefined): Record<string, Comp
       const text = typeof entry.text === "string" ? entry.text : "";
       const attachments = Array.isArray(entry.attachments) ? entry.attachments.filter(isAttachment) : [];
       const updatedAt = typeof entry.updatedAt === "number" && Number.isFinite(entry.updatedAt) ? entry.updatedAt : 0;
-      if (!isDraftEmpty({ text, attachments })) drafts[key] = { text, attachments, updatedAt };
+      const quote = entry.quote && typeof entry.quote === "object" && typeof (entry.quote as QuotedMessage).text === "string" && ((entry.quote as QuotedMessage).role === "user" || (entry.quote as QuotedMessage).role === "assistant")
+        ? { text: (entry.quote as QuotedMessage).text, role: (entry.quote as QuotedMessage).role }
+        : null;
+      if (!isDraftEmpty({ text, attachments })) drafts[key] = { text, attachments, ...(quote ? { quote } : {}), updatedAt };
     }
     return drafts;
   } catch {

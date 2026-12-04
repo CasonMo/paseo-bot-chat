@@ -24,7 +24,7 @@ import { registerHandoffs } from "./server/handoffs";
 import { connectSchedulerHost } from "./server/connection";
 import { Relay } from "./server/relay";
 import { acceptProposal, dismissProposal, getProposal, prepareProposal, registerProposalNotifications } from "./server/proposals";
-import { clearRoomTasks, createGroupTask, deleteGroupTask, listGroupTasks, updateGroupTask } from "./server/group-tasks";
+import { clearRoomTasks, createGroupTask, deleteGroupTask, listGroupTasks, unassignBotTasks, updateGroupTask } from "./server/group-tasks";
 import { readChatQueue, subscribeChatQueue, writeChatQueue } from "./server/chat-queue";
 import { BOT_TOOLS } from "./server/tools";
 import { saveUpload } from "./server/uploads";
@@ -115,6 +115,10 @@ export default function contribute(server: PluginServerContext) {
     const previous = syncedBotConfig;
     syncedBotConfig = next;
     if (!previous) return;
+    for (const id of previous.keys()) {
+      if (next.has(id)) continue;
+      void unassignBotTasks(id).catch((error: unknown) => console.warn("paseo-bot-chat: couldn't unassign a deleted bot's tasks", error));
+    }
     for (const bot of state.values.bots) {
       const before = previous.get(bot.id);
       if (!before || before === next.get(bot.id) || bot.archived) continue;

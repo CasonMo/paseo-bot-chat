@@ -97,3 +97,17 @@ export function clearRoomTasks(roomId: string): Promise<boolean> {
     return { tasks: remaining, result: remaining.length !== tasks.length };
   });
 }
+
+/** A deleted bot leaves its tasks unassigned, without a dangling task topic. */
+export function unassignBotTasks(botId: string): Promise<number> {
+  return update((tasks) => {
+    const now = new Date().toISOString();
+    let changed = 0;
+    const next = tasks.map((task) => {
+      if (task.assigneeBotId !== botId) return task;
+      changed += 1;
+      return { ...task, assigneeBotId: null, threadId: null, updatedAt: now };
+    });
+    return { tasks: next, result: changed };
+  });
+}

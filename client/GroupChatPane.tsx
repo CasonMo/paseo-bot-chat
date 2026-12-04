@@ -136,16 +136,23 @@ export function GroupChatPane({
     touchedDraft.current = true;
     editState.current = { ...editState.current, draft: text };
     setDraft(text);
-    drafts.set(draftKey, { text, attachments: editState.current.attachments });
+    drafts.set(draftKey, { text, attachments: editState.current.attachments, quote: editState.current.quoted });
   };
   const updateDraft = (update: (current: string) => string) => setDraftValue(update(editState.current.draft));
   const setAttachmentsValue = (next: ComposerAttachment[]) => {
     touchedDraft.current = true;
     editState.current = { ...editState.current, attachments: next };
     setAttachments(next);
-    drafts.set(draftKey, { text: editState.current.draft, attachments: next });
+    drafts.set(draftKey, { text: editState.current.draft, attachments: next, quote: editState.current.quoted });
   };
   const updateAttachments = (update: (current: ComposerAttachment[]) => ComposerAttachment[]) => setAttachmentsValue(update(editState.current.attachments));
+  const setQuotedValue = (next: QuotedMessage | null) => {
+    touchedDraft.current = true;
+    editState.current = { ...editState.current, quoted: next };
+    setQuoted(next);
+    drafts.set(draftKey, { text: editState.current.draft, attachments: editState.current.attachments, quote: next });
+  };
+  const updateQuoted = (update: (current: QuotedMessage | null) => QuotedMessage | null) => setQuotedValue(update(editState.current.quoted));
   useEffect(() => {
     let alive = true;
     touchedDraft.current = false;
@@ -154,10 +161,12 @@ export function GroupChatPane({
       const stored = drafts.get(draftKey);
       const text = stored?.text ?? "";
       const files = stored?.attachments ?? EMPTY_ATTACHMENTS;
-      if (editState.current.draft === text && editState.current.attachments === files) return;
-      editState.current = { ...editState.current, draft: text, attachments: files };
+      const quote = stored?.quote ?? null;
+      if (editState.current.draft === text && editState.current.attachments === files && editState.current.quoted === quote) return;
+      editState.current = { ...editState.current, draft: text, attachments: files, quoted: quote };
       setDraft(text);
       setAttachments(files);
+      setQuoted(quote);
     };
     hydrate();
     const remove = drafts.subscribe(hydrate);
@@ -166,7 +175,7 @@ export function GroupChatPane({
       alive = false;
       remove();
       if (touchedDraft.current) {
-        drafts.set(draftKey, { text: editState.current.draft, attachments: editState.current.attachments });
+        drafts.set(draftKey, { text: editState.current.draft, attachments: editState.current.attachments, quote: editState.current.quoted });
         void drafts.flush().catch(() => {});
       }
     };
@@ -453,7 +462,7 @@ export function GroupChatPane({
       }
       setDraftValue("");
       setAttachmentsValue([]);
-      setQuoted(null);
+      setQuotedValue(null);
     }
     setBusy(true);
     try {
@@ -504,7 +513,7 @@ export function GroupChatPane({
         if (!payload) {
           updateDraft((current) => current || text);
           updateAttachments((current) => current.length ? current : files);
-          setQuoted((current) => current ?? quote);
+          updateQuoted((current) => current ?? quote);
         }
         return { ok: false, failed: failedIds, deferred: [], messageId };
       }
@@ -570,7 +579,7 @@ export function GroupChatPane({
     setEditingId(item.id);
     setDraftValue(item.text);
     setAttachmentsValue(item.attachments);
-    setQuoted(item.quote ?? null);
+    setQuotedValue(item.quote ?? null);
     inputRef.current?.focus();
   };
   // Keep the queued copy in sync so navigating away mid-edit doesn't lose the changes.
@@ -768,7 +777,7 @@ export function GroupChatPane({
               voice: item.member?.bot.voice.readReplies ? item.member.bot.voice.name : null,
               bookmarkedRows: saved ? new Set([item.row.key, item.bookmarkKey]) : undefined,
               quoteMessage: (row) => {
-                setQuoted({ text: row.text, role: row.kind });
+                setQuotedValue({ text: row.text, role: row.kind });
                 inputRef.current?.focus();
               },
               bookmarkMessage: bookmarkChatId
@@ -957,7 +966,7 @@ export function GroupChatPane({
           </View>
         ) : null}
         <View style={{ gap: 10, backgroundColor: colors.surface1, borderWidth: 1, borderColor: tokens.borderAccent, borderRadius: 16, paddingVertical: layout.compact ? 8 : 16, paddingHorizontal: layout.compact ? 12 : 16 }}>
-          {quoted ? <QuotePreview colors={colors} quoted={quoted} onClear={() => setQuoted(null)} /> : null}
+          {quoted ? <QuotePreview colors={colors} quoted={quoted} onClear={() => setQuotedValue(null)} /> : null}
           {attachments.length > 0 || pending.length > 0 ? (
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
               {attachments.map((attachment) => (

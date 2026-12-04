@@ -2,7 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { clearRoomTasks, createGroupTask, deleteGroupTask, listGroupTasks, updateGroupTask } from "../server/group-tasks";
+import { clearRoomTasks, createGroupTask, deleteGroupTask, listGroupTasks, unassignBotTasks, updateGroupTask } from "../server/group-tasks";
 import { newTaskThread } from "../shared/group-chat";
 import { openTaskCount } from "../shared/group-tasks";
 
@@ -44,6 +44,16 @@ describe("room task ledger", () => {
     const saved = (await listGroupTasks("room-1"))[0]!;
     expect(saved.notes).toHaveLength(20);
     expect(saved.notes.at(-1)?.text).toBe("note 24");
+  });
+
+  it("unassigns a deleted bot's tasks and clears their topics", async () => {
+    const task = await createGroupTask({ roomId: "room-1", title: "Fix", assigneeBotId: "bot-1", createdBy: "user" });
+    await updateGroupTask({ id: task.id, threadId: "thread-1", by: "user" });
+    expect(await unassignBotTasks("bot-1")).toBe(1);
+    const saved = (await listGroupTasks("room-1"))[0]!;
+    expect(saved.assigneeBotId).toBeNull();
+    expect(saved.threadId).toBeNull();
+    expect(await unassignBotTasks("bot-1")).toBe(0);
   });
 
   it("gives a task thread only its assignee and counts open work", async () => {

@@ -1,12 +1,43 @@
 import type { ComposerAttachment } from "../../../shared/attachments";
+import type { QuotedMessage } from "../quote";
 import type { DraftStorage } from "../../device-store";
-import { isDraftEmpty, parseDrafts, serializeDrafts, type ComposerDraft } from "./logic";
+import { draftsWithinLimits, isDraftEmpty, parseDrafts, type ComposerDraft } from "./logic";
 
 const DRAFTS_KEY = "@paseo-bot-chat:composer-drafts";
+const MAX_TOMBSTONES = 200;
+
+interface Mirror {
+  drafts: Record<string, ComposerDraft>;
+  deleted: Map<string, number>;
+  at: number;
+}
+
+function parseMirror(raw: string | null | undefined): Mirror {
+  if (!raw) return { drafts: {}, deleted: new Map(), at: 0 };
+  try {
+    const parsed = JSON.parse(raw) as { version?: unknown; drafts?: unknown; deleted?: unknown; updatedAt?: unknown } | null;
+    if (parsed && typeof parsed === "object" && parsed.version === 2 && parsed.drafts && typeof parsed.drafts === "object") {
+      const deleted = new Map<string, number>();
+      if (parsed.deleted && typeof parsed.deleted === "object" && !Array.isArray(parsed.deleted)) {
+        for (const [key, value] of Object.entries(parsed.deleted)) if (typeof value === "number" && Number.isFinite(value)) deleted.set(key, value);
+      }
+      return {
+        drafts: parseDrafts(JSON.stringify(parsed.drafts)),
+        deleted,
+        at: typeof parsed.updatedAt === "number" && Number.isFinite(parsed.updatedAt) ? parsed.updatedAt : 0,
+      };
+    }
+  } catch {
+    // Fall through to the legacy plain draft map.
+  }
+  return { drafts: parseDrafts(raw), deleted: new Map(), at: 0 };
+}
 
 /** Durable drafts with explicit pre-hydration deletions. */
 export class ComposerDraftStore {
   private drafts: Record<string, ComposerDraft>;
+  private deleted: Map<string, number>;
+  private mirrorAt: number;
   private touched = new Set<string>();
   private loaded = false;
   private loading: Promise<void> | null = null;
@@ -14,7 +45,10 @@ export class ComposerDraftStore {
   private listeners = new Set<() => void>();
 
   constructor(private readonly storage: DraftStorage) {
-    this.drafts = parseDrafts(storage.readItemSync(DRAFTS_KEY));
+    const mirror = parseMirror(storage.readItemSync(DRAFTS_KEY));
+    this.drafts = mirror.drafts;
+    this.deleted = mirror.deleted;
+    this.mirrorAt = mirror.at;
     storage.subscribe(() => { if (!this.loaded) void this.load().catch(() => {}); });
   }
 
@@ -26,17 +60,18 @@ export class ComposerDraftStore {
   load(): Promise<void> {
     if (this.loaded) return Promise.resolve();
     this.loading ??= this.storage.readItem(DRAFTS_KEY).then((raw) => {
-      const stored = parseDrafts(raw);
+      const device = parseDrafts(raw);
+      const deviceAt = this.storage.readItemUpdatedAt?.(DRAFTS_KEY) ?? 0;
+      const mirrorWins = this.mirrorAt > deviceAt || (raw === null && Object.keys(this.drafts).length > 0);
+      const stored: Record<string, ComposerDraft> = mirrorWins ? { ...device, ...this.drafts } : { ...device };
+      for (const [key, at] of this.deleted) {
+        const existing = stored[key];
+        if (existing && at >= existing.updatedAt && at > deviceAt) delete stored[key];
+      }
       for (const key of this.touched) {
         const draft = this.drafts[key];
         if (draft) stored[key] = draft;
         else delete stored[key];
-      }
-      // The synchronous mirror can be newer than the last device-settings save.
-      for (const [key, draft] of Object.entries(this.drafts)) {
-        if (this.touched.has(key)) continue;
-        const existing = stored[key];
-        if (!existing || draft.updatedAt > existing.updatedAt) stored[key] = draft;
       }
       this.drafts = stored;
       this.loaded = true;
@@ -48,14 +83,29 @@ export class ComposerDraftStore {
 
   get(key: string): ComposerDraft | null { return this.drafts[key] ?? null; }
 
-  set(key: string, draft: { text: string; attachments: ComposerAttachment[] } | null): void {
+  set(key: string, draft: { text: string; attachments: ComposerAttachment[]; quote?: QuotedMessage | null } | null): void {
     // Deleting a not-yet-loaded draft must leave a tombstone for hydration.
     this.touched.add(key);
-    if (isDraftEmpty(draft)) delete this.drafts[key];
-    else this.drafts[key] = { text: draft!.text, attachments: draft!.attachments, updatedAt: Date.now() };
-    const light = Object.values(this.drafts).every((entry) => entry.attachments.every((attachment) => attachment.kind === "file" || (attachment.kind === "text" && attachment.text.length <= 100_000)));
-    if (light) this.storage.writeItemSync?.(DRAFTS_KEY, JSON.stringify(this.drafts));
+    const now = Date.now();
+    if (isDraftEmpty(draft)) {
+      delete this.drafts[key];
+      this.deleted.set(key, now);
+    } else {
+      this.drafts[key] = { text: draft!.text, attachments: draft!.attachments, ...(draft!.quote ? { quote: draft!.quote } : {}), updatedAt: now };
+      this.deleted.delete(key);
+    }
+    if (draftsWithinLimits(this.drafts)) {
+      this.mirrorAt = now;
+      this.storage.writeItemSync?.(DRAFTS_KEY, this.mirrorJson());
+    }
+    if (this.deleted.size > MAX_TOMBSTONES) {
+      this.deleted = new Map([...this.deleted.entries()].sort((a, b) => a[1] - b[1]).slice(-MAX_TOMBSTONES));
+    }
     this.schedulePersist();
+  }
+
+  private mirrorJson(): string {
+    return JSON.stringify({ version: 2, updatedAt: this.mirrorAt, drafts: this.drafts, deleted: Object.fromEntries(this.deleted) });
   }
 
   private schedulePersist(): void {
@@ -67,12 +117,10 @@ export class ComposerDraftStore {
     if (this.timer) { clearTimeout(this.timer); this.timer = null; }
     try {
       await this.load();
-      const json = serializeDrafts(this.drafts);
-      const bounded = parseDrafts(json);
-      if (Object.entries(bounded).some(([key, draft]) => draft.text !== this.drafts[key]?.text)) {
+      if (!draftsWithinLimits(this.drafts)) {
         throw new Error("This draft is too large to save. Its full text is still here; shorten it or send it before leaving.");
       }
-      await this.storage.writeItem(DRAFTS_KEY, json);
+      await this.storage.writeItem(DRAFTS_KEY, JSON.stringify(this.drafts));
     } catch (error) {
       this.storage.reportError?.(error);
       throw error;

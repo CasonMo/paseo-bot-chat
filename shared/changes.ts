@@ -19,7 +19,7 @@ import {
   type McpServerConfig,
   type TeamLogo,
 } from "./bot";
-import { saveTeam, teamLogoOf, withoutBot } from "./groups";
+import { removeBotFromSettings, saveTeam, teamLogoOf } from "./groups";
 import { addMcpServers, forgetItem, mcpServerTested, setBotUses } from "./library";
 import { PALETTE_COUNT } from "./pixel";
 import { describeSchedule, ScheduleInput, scheduleFrom } from "./routines";
@@ -494,16 +494,7 @@ function applyChange(values: BotSettingsValues, change: Change, context: ApplyCo
     }
     case "delete_bot": {
       const bot = findBot(values, change.bot);
-      const ui = values.ui;
-      const { [bot.id]: _order, ...chatOrder } = ui?.chatOrder ?? {};
-      return {
-        ...values,
-        bots: values.bots.filter((entry) => entry.id !== bot.id),
-        history: values.history.filter((entry) => entry.botId !== bot.id),
-        bookmarks: values.bookmarks?.filter((entry) => entry.botId !== bot.id),
-        groups: withoutBot(groups, bot.id, context.now),
-        ui: ui && { ...ui, collapsed: ui.collapsed.filter((id) => id !== bot.id), pinnedChats: ui.pinnedChats.filter((pin) => pin.botId !== bot.id), chatOrder },
-      };
+      return removeBotFromSettings(values, bot.id, context.now);
     }
     case "add_routine": {
       const bot = findBot(values, change.bot);

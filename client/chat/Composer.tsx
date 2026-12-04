@@ -197,10 +197,6 @@ function ChatComposer({ colors, bot, host, agentId, running, layout, keyboardOpe
     };
   }, [drafts, draftKey]);
 
-  useEffect(() => {
-    if (touched.current) drafts.set(draftKey, latest.current);
-  }, [draftKey, text, attachments]);
-
   // ------------------------------------------------------------ input
 
   const minHeight = web ? MIN_INPUT_HEIGHT_WEB : MIN_INPUT_HEIGHT_NATIVE;

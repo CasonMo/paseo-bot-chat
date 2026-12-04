@@ -14,6 +14,7 @@ export function PaseoBotTeamSidebar({ currentScreen, openScreen, host, theme }: 
   const unread = useUnreadCounts({ id: host.id, label: host.label });
   const tokens = nativeTokens(theme.colors);
   const running = Object.keys(unread.runningBots).length > 0 || Object.keys(unread.runningRooms).length > 0;
+  const needsInput = unread.action > 0;
   const completed = Math.max(0, unread.total - unread.action);
   return (
     <AppI18n>
@@ -25,7 +26,7 @@ export function PaseoBotTeamSidebar({ currentScreen, openScreen, host, theme }: 
         trailing={running || completed > 0 ? (
           <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
             {running ? <ChatStatusSlot colors={theme.colors} tokens={tokens} bucket="running" /> : null}
-            {completed > 0 ? <ChatStatusSlot colors={theme.colors} tokens={tokens} bucket="attention" /> : null}
+            {needsInput ? <ChatStatusSlot colors={theme.colors} tokens={tokens} bucket="needs_input" /> : completed > 0 ? <ChatStatusSlot colors={theme.colors} tokens={tokens} bucket="attention" /> : null}
           </View>
         ) : null}
       />

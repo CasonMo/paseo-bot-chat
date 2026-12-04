@@ -9,6 +9,8 @@ export type DeviceSettingsSnapshot = ({ status: "ready"; revision: string; value
 export interface DraftStorage {
   readItem(key: string): Promise<string | null>;
   readItemSync(key: string): string | null;
+  /** When the device-settings copy was last written, if it is loaded. */
+  readItemUpdatedAt?(key: string): number | null;
   writeItem(key: string, value: string): Promise<void>;
   /** Optional synchronous mirror for surfaces that can unload before the async save lands. */
   writeItemSync?(key: string, value: string): void;
@@ -62,6 +64,10 @@ export class DeviceStore implements DraftStorage {
 
   readItemSync(key: string): string | null {
     return this.legacyRead(key) ?? this.values[key]?.value ?? null;
+  }
+
+  readItemUpdatedAt(key: string): number | null {
+    return this.revision === null ? null : this.values[key]?.updatedAt ?? null;
   }
 
   async readItem(key: string): Promise<string | null> {

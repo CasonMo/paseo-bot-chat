@@ -598,6 +598,8 @@ const zh: Record<string, string> = {
   "Set up connected apps": "设置已连接应用",
   "Pending": "等待中",
   "Failed": "失败",
+  "Needs input": "需要你处理",
+  "Ready to review": "待查看",
   "No matching apps": "没有匹配的应用",
   "Skill updated": "技能已更新",
   "SKILL.md changed since you reviewed it": "你审核后 SKILL.md 又变了",

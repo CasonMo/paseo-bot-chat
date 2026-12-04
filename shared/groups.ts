@@ -77,12 +77,32 @@ export function withoutBot(groups: readonly BotGroup[], botId: string, now: stri
 
 /** Remove a bot and everything that points at it; optional collections stay JSON-safe for settings saves. */
 export function removeBotFromSettings(values: BotSettingsValues, botId: string, now: string): BotSettingsValues {
+  const groupChats = (values.groupChats ?? []).map((room) => {
+    const members = room.members.filter((member) => member.botId !== botId);
+    const threads = room.threads.flatMap((thread) => {
+      const threadMembers = thread.members.filter((member) => member.botId !== botId);
+      if (thread.taskId && threadMembers.length === 0) return [];
+      if (threadMembers.length === thread.members.length) return [thread];
+      return [{ ...thread, members: threadMembers, updatedAt: now }];
+    });
+    const changed = members.length !== room.members.length || threads.length !== room.threads.length || threads.some((thread, index) => thread !== room.threads[index]);
+    return changed ? { ...room, members, threads, updatedAt: now } : room;
+  });
+  const ui = values.ui && {
+    ...values.ui,
+    collapsed: values.ui.collapsed.filter((id) => id !== botId),
+    expandedBots: values.ui.expandedBots.filter((id) => id !== botId),
+    pinnedChats: values.ui.pinnedChats.filter((pin) => pin.botId !== botId),
+    chatOrder: Object.fromEntries(Object.entries(values.ui.chatOrder).filter(([id]) => id !== botId)),
+  };
   return {
     ...values,
     bots: values.bots.filter((bot) => bot.id !== botId),
     history: values.history.filter((entry) => entry.botId !== botId),
     bookmarks: (values.bookmarks ?? []).filter((entry) => entry.botId !== botId),
     groups: withoutBot(values.groups ?? [], botId, now),
+    groupChats,
+    ...(ui ? { ui } : {}),
   };
 }
 
