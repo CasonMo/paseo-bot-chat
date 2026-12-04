@@ -334,6 +334,7 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
     flush,
     exportBot,
     importBot,
+    resolveHost,
     updateUi,
     openPanel,
     select,

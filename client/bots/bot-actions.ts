@@ -3,7 +3,9 @@ import { newBotId, type Bot, type BotGroup, type BotListUi, type BotSettingsValu
 import type { TeamTab } from "../../shared/groups";
 import { withoutBot } from "../../shared/groups";
 import { randomSeed } from "../../shared/random";
-import { confirmDialog } from "../native";
+import { listAllBotAgents } from "../chat-directory";
+import type { BotHost } from "../data";
+import { confirmDialog, errorText } from "../native";
 import { t } from "../i18n";
 import type { SectionId } from "../panel/BotPanel";
 import type { Selection } from "../sidebar/types";
@@ -20,6 +22,7 @@ interface BotActionsInput {
   flush: () => Promise<void>;
   exportBot: (input: { bot: Bot; includeMemory: boolean }) => Promise<{ json: string }>;
   importBot: (input: { botId: string; json: string }) => Promise<{ bot: Bot }>;
+  resolveHost: (hostId: string | null) => BotHost;
   updateUi: (mutate: (current: BotListUi) => BotListUi) => void;
   openPanel: (bot: Bot, section: SectionId | null, chatId?: string | null) => void;
   select: (next: Selection, nextPanel?: { open: boolean; section: SectionId | null }) => void;
@@ -29,7 +32,7 @@ interface BotActionsInput {
 }
 
 /** Create, duplicate, reorder and delete bots and teams. */
-export function createBotActions({ listed, openTab, selection, routed, commit, flush, exportBot, importBot, updateUi, openPanel, select, setPanel, setSelection, toast }: BotActionsInput) {
+export function createBotActions({ listed, openTab, selection, routed, commit, flush, exportBot, importBot, resolveHost, updateUi, openPanel, select, setPanel, setSelection, toast }: BotActionsInput) {
   /** Saves a new bot and opens it with its settings. */
   const addBot = async (bot: Bot, section: SectionId = "identity") => {
     const saved = await commit((values) => ({ ...values, bots: [...values.bots, bot] }));
@@ -63,6 +66,18 @@ export function createBotActions({ listed, openTab, selection, routed, commit, f
   const remove = async (bot: Bot) => {
     if (bot.isAdmin) {
       toast.error(t("The global admin can't be deleted."));
+      return;
+    }
+    const host = resolveHost(bot.hostId);
+    if (!host.api) {
+      toast.error(t("Host is not connected"));
+      return;
+    }
+    try {
+      const chats = await listAllBotAgents(host.api, bot.id);
+      await Promise.all(chats.map((chat) => host.api!.agents.ref(chat.id).archive()));
+    } catch (error) {
+      toast.error(t("Failed to archive the bot's chats: {{error}}", { error: errorText(error) }));
       return;
     }
     const ok = await commit((values) => ({

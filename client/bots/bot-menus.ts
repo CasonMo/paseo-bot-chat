@@ -81,7 +81,7 @@ export function createBotMenus(input: BotMenusInput) {
         onDelete: async () => {
           const confirmed = await confirmDialog({
             title: t("Delete bot?"),
-            message: t("Delete \"{{name}}\"?\n\nIts chats stay on the host and remain in Paseo's history.", { name: bot.name }),
+            message: t("Delete \"{{name}}\"?\n\nAll its chats are archived.", { name: bot.name }),
             confirmLabel: t("Delete"),
             cancelLabel: t("Cancel"),
             destructive: true,

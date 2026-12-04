@@ -1,5 +1,5 @@
 import type { LayoutRectangle } from "react-native";
-import { useRpc } from "@getpaseo/plugin/client";
+import { usePaseo, useRpc } from "@getpaseo/plugin/client";
 import type { useToast } from "@getpaseo/plugin/client/ui";
 import { newGroupThread } from "../../shared/group-chat";
 import type { BotSettingsValues, GroupChat, GroupChatThread } from "../../shared/bot";
@@ -30,8 +30,15 @@ interface RoomActionsInput {
 
 /** Create, rename and delete rooms and their topics. */
 export function useRoomActions({ groupChats, commit, toast, menu, openGroupChatId, openThreadId, setSelection, setTeamMap, setOpenGroupChatId, setOpenThreadId, setRenamingRoom, setEditingRoom, setRenamingTopic }: RoomActionsInput) {
+  const api = usePaseo();
   const clearRoomTasks = useRpc(groupTaskClearRoomRpc);
   const updateTask = useRpc(groupTaskUpdateRpc);
+  const archiveAgents = async (members: readonly { agentId: string | null }[]) => {
+    if (!api) return;
+    const results = await Promise.allSettled(members.flatMap((member) => (member.agentId ? [api.agents.ref(member.agentId).archive()] : [])));
+    const failed = results.filter((result) => result.status === "rejected").length;
+    if (failed) toast.error(t("{{count}} chats couldn't be archived.", { count: failed }));
+  };
   const addGroupThread = (chatId: string) => {
     const chat = groupChats.find((entry) => entry.id === chatId);
     if (!chat) return;
@@ -50,10 +57,11 @@ export function useRoomActions({ groupChats, commit, toast, menu, openGroupChatI
   };
 
   const deleteRoom = async (chat: GroupChat) => {
-    const confirmed = await confirmDialog({ title: t("Delete room?"), message: t("Delete \"{{name}}\" and its {{count}} topics? The bots stay.", { name: chat.name, count: chat.threads.length }), confirmLabel: t("Delete"), cancelLabel: t("Cancel"), destructive: true });
+    const confirmed = await confirmDialog({ title: t("Delete room?"), message: t("Delete \"{{name}}\" and its {{count}} topics? Member chats are archived.", { name: chat.name, count: chat.threads.length }), confirmLabel: t("Delete"), cancelLabel: t("Cancel"), destructive: true });
     if (!confirmed) return;
     const saved = await commit((values) => ({ ...values, groupChats: (values.groupChats ?? []).filter((entry) => entry.id !== chat.id) }));
     if (saved) void clearRoomTasks({ roomId: chat.id }).catch(() => {});
+    if (saved) await archiveAgents(chat.threads.flatMap((thread) => thread.members));
     if (saved && openGroupChatId === chat.id) {
       setOpenGroupChatId(null);
       setOpenThreadId(null);
@@ -66,13 +74,14 @@ export function useRoomActions({ groupChats, commit, toast, menu, openGroupChatI
       toast.error(t("Keep at least one topic in a room."));
       return;
     }
-    const confirmed = await confirmDialog({ title: t("Delete topic?"), message: t("Delete \"{{name}}\"? Its chat history stays in Paseo.", { name: thread.title || t("Untitled topic") }), confirmLabel: t("Delete"), cancelLabel: t("Cancel"), destructive: true });
+    const confirmed = await confirmDialog({ title: t("Delete topic?"), message: t("Delete \"{{name}}\"? Member chats are archived.", { name: thread.title || t("Untitled topic") }), confirmLabel: t("Delete"), cancelLabel: t("Cancel"), destructive: true });
     if (!confirmed) return;
     const saved = await commit((values) => ({
       ...values,
       groupChats: (values.groupChats ?? []).map((entry) => (entry.id === chat.id ? { ...entry, threads: remaining, updatedAt: new Date().toISOString() } : entry)),
     }));
     if (saved && thread.taskId) void updateTask({ id: thread.taskId, threadId: null }).catch(() => {});
+    if (saved) await archiveAgents(thread.members);
     if (saved && openGroupChatId === chat.id && openThreadId === thread.id) {
       setOpenThreadId(remaining[remaining.length - 1]!.id);
     }

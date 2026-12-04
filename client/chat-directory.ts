@@ -42,6 +42,12 @@ export async function listBotChats(api: PaseoApi, botId: string, signal?: AbortS
     .map((agent) => ({ ...agent, activityAt: observeChatActivity(host, agent) })), "activity");
 }
 
+/** Every live agent this bot owns, including group topics and delegated chats. */
+export async function listAllBotAgents(api: PaseoApi, botId: string, signal?: AbortSignal): Promise<PaseoAgent[]> {
+  const agents = await listLabeledAgents(api, [BOT_LABEL, LEGACY_BOT_LABEL, FORMER_BOT_LABEL].map((label) => ({ label, value: botId })), signal);
+  return [...agents.values()].filter((agent) => !agent.archivedAt);
+}
+
 /** Every group-topic agent in the given rooms, keyed by agent id. */
 export async function listRoomAgents(api: PaseoApi, roomIds: readonly string[], signal?: AbortSignal, host = "local"): Promise<Record<string, BotChat>> {
   const labels = roomIds.flatMap((value) => [GROUP_CHAT_LABEL, LEGACY_GROUP_LABEL, FORMER_GROUP_LABEL].map((label) => ({ label, value })));

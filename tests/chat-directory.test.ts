@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { listBotChats, listRoomAgents, listThreadAgents } from "../client/chat-directory";
+import { listAllBotAgents, listBotChats, listRoomAgents, listThreadAgents } from "../client/chat-directory";
 import { BOT_LABEL, GROUP_CHAT_LABEL, GROUP_THREAD_LABEL, LEGACY_BOT_LABEL, LEGACY_GROUP_LABEL } from "../shared/bot";
 import { ASKED_BY_LABEL } from "../shared/handoff";
 vi.mock("react-native", () => ({ Platform: { OS: "web" } }));
@@ -72,6 +72,23 @@ describe("bot chat directory", () => {
     });
     const result = await listBotChats({ agents: { list } } as never, "bot-x");
     expect(result.map((item) => item.id)).toEqual(["private"]);
+  });
+
+  it("lists every live chat of a bot for deletion, including rooms and delegations", async () => {
+    const list = vi.fn(async (options) => {
+      if (labelOf(options) === LEGACY_BOT_LABEL) return empty;
+      return {
+        entries: [
+          agent("private", "2026-11-16"),
+          agent("group", "2026-11-17", null, { [GROUP_CHAT_LABEL]: "room-1" }),
+          agent("delegated", "2026-11-18", null, { [ASKED_BY_LABEL]: "bot-y" }),
+          agent("archived", "2026-11-19", "2026-11-20"),
+        ],
+        pageInfo: { hasMore: false },
+      };
+    });
+    const result = await listAllBotAgents({ agents: { list } } as never, "bot-x");
+    expect(result.map((item) => item.id)).toEqual(["private", "group", "delegated"]);
   });
 
   it("finds every group-topic agent in a room", async () => {
