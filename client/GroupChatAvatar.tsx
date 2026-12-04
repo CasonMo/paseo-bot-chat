@@ -8,12 +8,12 @@ import { Avatar } from "./Avatar";
 type Colors = PluginTheme["colors"];
 
 /** A room's mark: its members' avatars in a grid of at most 3×3. */
-export function GroupChatAvatar({ colors, groupChat, bots, size }: { colors: Colors; groupChat: Pick<GroupChat, "members">; bots: readonly Bot[]; size: number }) {
+export function GroupChatAvatar({ colors, groupChat, bots, size, borderColor = colors.border }: { colors: Colors; groupChat: Pick<GroupChat, "members">; bots: readonly Bot[]; size: number; borderColor?: string }) {
   const members = groupChat.members.flatMap((member) => {
     const bot = bots.find((entry) => entry.id === member.botId);
     return bot ? [bot] : [];
   }).slice(0, 9);
-  const frame = { width: size, height: size, borderRadius: Math.round(size * 0.3), backgroundColor: colors.surface1, borderWidth: 1, borderColor: colors.border, overflow: "hidden" as const };
+  const frame = { width: size, height: size, borderRadius: Math.round(size * 0.3), backgroundColor: colors.surface1, borderWidth: 1, borderColor, overflow: "hidden" as const };
   if (members.length === 0) {
     return <View style={[frame, { alignItems: "center", justifyContent: "center" }]}><Icon name="MessagesSquare" size={Math.round(size * 0.45)} color={colors.accent} /></View>;
   }
