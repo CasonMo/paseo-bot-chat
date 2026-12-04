@@ -94,10 +94,6 @@ export class ComposerDraftStore {
       this.drafts[key] = { text: draft!.text, attachments: draft!.attachments, ...(draft!.quote ? { quote: draft!.quote } : {}), updatedAt: now };
       this.deleted.delete(key);
     }
-    if (draftsWithinLimits(this.drafts)) {
-      this.mirrorAt = now;
-      this.storage.writeItemSync?.(DRAFTS_KEY, this.mirrorJson());
-    }
     if (this.deleted.size > MAX_TOMBSTONES) {
       this.deleted = new Map([...this.deleted.entries()].sort((a, b) => a[1] - b[1]).slice(-MAX_TOMBSTONES));
     }
@@ -109,7 +105,7 @@ export class ComposerDraftStore {
   }
 
   private schedulePersist(): void {
-    if (this.timer) return;
+    if (this.timer) clearTimeout(this.timer);
     this.timer = setTimeout(() => { this.timer = null; void this.flush().catch(() => {}); }, 200);
   }
 
@@ -120,6 +116,8 @@ export class ComposerDraftStore {
       if (!draftsWithinLimits(this.drafts)) {
         throw new Error("This draft is too large to save. Its full text is still here; shorten it or send it before leaving.");
       }
+      this.mirrorAt = Date.now();
+      this.storage.writeItemSync?.(DRAFTS_KEY, this.mirrorJson());
       await this.storage.writeItem(DRAFTS_KEY, JSON.stringify(this.drafts));
     } catch (error) {
       this.storage.reportError?.(error);

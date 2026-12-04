@@ -100,10 +100,10 @@ describe("public device draft storage", () => {
     };
     const drafts = new ComposerDraftStore(storage);
     drafts.set("chat", { text: "new", attachments: [] });
-    expect((JSON.parse(mirror!) as { drafts: Record<string, { text: string }> }).drafts.chat?.text).toBe("new");
     await drafts.load();
     expect(drafts.get("chat")?.text).toBe("new");
     await drafts.flush();
+    expect((JSON.parse(mirror!) as { drafts: Record<string, { text: string }> }).drafts.chat?.text).toBe("new");
     expect(parseDrafts(saved).chat?.text).toBe("new");
   });
 
@@ -120,6 +120,7 @@ describe("public device draft storage", () => {
     };
     const first = new ComposerDraftStore(storage);
     first.set("chat", null);
+    await first.flush();
     const reopened = new ComposerDraftStore(storage);
     await reopened.load();
     expect(reopened.get("chat")).toBeNull();
