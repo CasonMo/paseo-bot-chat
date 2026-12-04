@@ -288,8 +288,8 @@ export const ChatRow = memo(function ChatRow({ colors, tokens, chat, bot, select
       </View>
       {showKebab ? (
         <View style={{ position: "absolute", top: 8, right: 12, flexDirection: "row" }}>
-          {touch ? null : <View pointerEvents="none" style={{ width: 16, backgroundColor: hovered ? colors.surface1 : "transparent" }} />}
-          <View style={{ backgroundColor: selected ? tokens.surfaceSidebarSelected : colors.surface1 }}>
+          {touch ? null : <View pointerEvents="none" style={{ width: 16, backgroundColor: background }} />}
+          <View style={{ backgroundColor: background }}>
             <KebabButton colors={colors} buttonRef={kebabRef} label={t("Chat actions")} onPress={() => void measureAnchor(kebabRef).then((anchor) => anchor && onMenu(anchor, "kebab"))} />
           </View>
         </View>
