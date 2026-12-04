@@ -1,7 +1,7 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { useRpc } from "@getpaseo/plugin/client";
 import { Icon, ScrollView, TextInput, useToast } from "@getpaseo/plugin/client/ui";
-import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { Pressable, Text, View, type ScrollView as NativeScrollView, type TextInput as NativeTextInput } from "react-native";
 import type { ComposerAttachment } from "../shared/attachments";
 import { newAttachmentId, toWire } from "../shared/attachments";
@@ -104,10 +104,13 @@ export function GroupChatPane({
   const host = useBotHost(null, localHost);
   const api = host.api;
   const { settings: botSettings, commit } = useBotSettings();
-  const savedBookmarks = new Set(
-    (botSettings.status === "ready" ? botSettings.values.bookmarks ?? [] : [])
-      .filter((bookmark) => bookmark.hostId === host.key)
-      .map((bookmark) => `${bookmark.botId}:${bookmark.chatId}:${bookmark.rowKey}`),
+  const savedBookmarks = useMemo(
+    () => new Set(
+      (botSettings.status === "ready" ? botSettings.values.bookmarks ?? [] : [])
+        .filter((bookmark) => bookmark.hostId === host.key)
+        .map((bookmark) => `${bookmark.botId}:${bookmark.chatId}:${bookmark.rowKey}`),
+    ),
+    [botSettings, host.key],
   );
   const tokens = nativeTokens(colors);
   const toast = useToast();
@@ -131,6 +134,8 @@ export function GroupChatPane({
   editState.current = { draft, attachments, quoted, targets: editingTargets.current };
   const toastRef = useRef(toast);
   toastRef.current = toast;
+  const commitRef = useRef(commit);
+  commitRef.current = commit;
   const touchedDraft = useRef(false);
   const setDraftValue = (text: string) => {
     touchedDraft.current = true;
@@ -146,12 +151,12 @@ export function GroupChatPane({
     drafts.set(draftKey, { text: editState.current.draft, attachments: next, quote: editState.current.quoted });
   };
   const updateAttachments = (update: (current: ComposerAttachment[]) => ComposerAttachment[]) => setAttachmentsValue(update(editState.current.attachments));
-  const setQuotedValue = (next: QuotedMessage | null) => {
+  const setQuotedValue = useCallback((next: QuotedMessage | null) => {
     touchedDraft.current = true;
     editState.current = { ...editState.current, quoted: next };
     setQuoted(next);
     drafts.set(draftKey, { text: editState.current.draft, attachments: editState.current.attachments, quote: next });
-  };
+  }, [drafts, draftKey]);
   const updateQuoted = (update: (current: QuotedMessage | null) => QuotedMessage | null) => setQuotedValue(update(editState.current.quoted));
   useEffect(() => {
     let alive = true;
@@ -325,12 +330,12 @@ export function GroupChatPane({
   }, [entries, chatSignature]);
 
   // A room handoff can start a member's topic agent on the server; take its id from the card.
-  const adoptRoomAgent = (botId: string, agentId: string) => {
+  const adoptRoomAgent = useCallback((botId: string, agentId: string) => {
     const member = thread.members.find((entry) => entry.botId === botId);
     if (!member || member.agentId || adopted.current.has(botId)) return;
     adopted.current.add(botId);
     void onThreads({ [botId]: agentId }).then((ok) => { if (!ok) adopted.current.delete(botId); });
-  };
+  }, [thread, onThreads]);
 
   const turnKeyOf = (item: GroupRow) => (item.member ? `${item.member.bot.id}:${item.row.turnId ?? "turn"}` : item.key);
   type DisplayRow = { kind: "row"; item: GroupRow } | { kind: "process"; turnKey: string; name: string; count: number; key: string };
@@ -357,13 +362,13 @@ export function GroupChatPane({
     }
     return next;
   }, [rows, expandedProcess]);
-  const toggleProcess = (turnKey: string) =>
+  const toggleProcess = useCallback((turnKey: string) =>
     setExpandedProcess((current) => {
       const next = new Set(current);
       if (next.has(turnKey)) next.delete(turnKey);
       else next.add(turnKey);
       return next;
-    });
+    }), []);
 
   const history: GroupHistoryMessage[] = useMemo(
     () => rows
@@ -442,15 +447,15 @@ export function GroupChatPane({
     });
   };
 
-  const stop = async (entry: MemberEntry) => {
+  const stop = useCallback(async (entry: MemberEntry) => {
     const agentId = threads.current[entry.bot.id] ?? entry.member.agentId;
     if (!agentId || !api) return;
     try {
       await stopAgent(api, agentId);
     } catch (error) {
-      toast.error(t("{{name}} failed to stop: {{error}}", { name: entry.bot.name, error: errorText(error) }));
+      toastRef.current.error(t("{{name}} failed to stop: {{error}}", { name: entry.bot.name, error: errorText(error) }));
     }
-  };
+  }, [api]);
 
   const isBotBusy = (botId: string) => {
     const index = entries.findIndex((entry) => entry.bot.id === botId);
@@ -682,6 +687,112 @@ export function GroupChatPane({
     fillViewport();
   };
 
+  // Keep row elements stable while the draft changes; only timeline or bookmark changes rebuild them.
+  const renderedRows = useMemo(() => displayRows.map((entry) => {
+    if (entry.kind === "process") {
+      const expanded = expandedProcess.has(entry.turnKey);
+      return (
+        <View key={entry.key} style={{ width: "100%", maxWidth: CONTENT_MAX_WIDTH, alignSelf: "center", paddingHorizontal: 16, paddingVertical: 4 }}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={expanded ? t("Collapse {{name}}'s execution process", { name: entry.name }) : t("Expand {{name}}'s execution process", { name: entry.name })}
+            onPress={() => toggleProcess(entry.turnKey)}
+            style={({ pressed }) => ({ alignSelf: "flex-start", flexDirection: "row", alignItems: "center", gap: 4, paddingVertical: 4, opacity: pressed ? 0.7 : 1 })}
+          >
+            <Icon name={expanded ? "ChevronDown" : "ChevronRight"} size={12} color={colors.foregroundMuted} />
+            <Icon name="ListChecks" size={13} color={colors.foregroundMuted} />
+            <Text style={{ fontSize: ui(12), color: colors.foregroundMuted }}>{t("{{name}} execution process · {{count}} steps", { name: entry.name, count: entry.count })}</Text>
+          </Pressable>
+        </View>
+      );
+    }
+    const item = entry.item;
+    const bookmarkChatId = item.owner.member.agentId ?? item.chat.agent?.id;
+    const saved = bookmarkChatId ? savedBookmarks.has(`${item.owner.bot.id}:${bookmarkChatId}:${item.bookmarkKey}`) : false;
+    const context: RowContext = {
+      colors,
+      compact: layout.compact,
+      cwd: item.chat.agent?.cwd,
+      attachmentsFor: (row) => sentAttachments(row),
+      agentId: item.member?.member.agentId ?? null,
+      botId: item.member?.bot.id ?? null,
+      voice: item.member?.bot.voice.readReplies ? item.member.bot.voice.name : null,
+      bookmarkedRows: saved ? new Set([item.row.key, item.bookmarkKey]) : undefined,
+      quoteMessage: (row) => {
+        setQuotedValue({ text: row.text, role: row.kind });
+        inputRef.current?.focus();
+      },
+      bookmarkMessage: bookmarkChatId
+        ? (row, save) => {
+            const bookmark = {
+              botId: item.owner.bot.id,
+              hostId: host.key,
+              chatId: bookmarkChatId,
+              rowKey: item.bookmarkKey,
+              role: row.kind,
+              chatTitle: `${groupChat.name} · ${thread.title || t("Untitled topic")}`.slice(0, 200),
+              messageAt: row.timestamp,
+              createdAt: new Date().toISOString(),
+            };
+            void commitRef.current((values) => ({ ...values, bookmarks: setMessageBookmark(values.bookmarks ?? [], bookmark, save) }))
+              .then((ok) => ok && toastRef.current.show(t(save ? "Message saved" : "Bookmark removed"), { variant: "success" }))
+              .catch((error) => toastRef.current.error(errorText(error)));
+          }
+        : undefined,
+      openBotChat: onOpenBotChat,
+      adoptRoomAgent,
+    };
+    if (item.process) {
+      return (
+        <View key={item.key} style={{ width: "100%", maxWidth: CONTENT_MAX_WIDTH, alignSelf: "center", paddingHorizontal: 8, marginBottom: 2 }}>
+          <View style={{ marginLeft: 34, paddingLeft: 14, borderLeftWidth: 1, borderLeftColor: colors.border }}>
+            <RowContent row={item.row} context={context} compactBottom={false} plainAssistant hideActions />
+          </View>
+        </View>
+      );
+    }
+    return (
+      item.member ? (
+        <View key={item.key} style={{ width: "100%", maxWidth: CONTENT_MAX_WIDTH, alignSelf: "center", paddingHorizontal: 8, marginBottom: 10 }}>
+          <View style={{ width: "100%", maxWidth: 760, alignSelf: "flex-start", flexDirection: "row", alignItems: "flex-start", gap: 10 }}>
+            <View style={{ paddingTop: 2 }}><Avatar avatar={item.member.bot.avatar} size={28} /></View>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 4, paddingBottom: 6 }}>
+                <Text style={{ flex: 1, minWidth: 0, fontSize: ui(12), fontWeight: "600", color: colors.foreground }}>{item.member.bot.name}</Text>
+                {item.chat.agent?.status === "running" || item.chat.agent?.status === "initializing" ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={t("Stop {{name}}", { name: item.member.bot.name })}
+                    onPress={() => void stop(item.member!)}
+                    style={({ pressed }) => ({ paddingHorizontal: 6, paddingVertical: 1, borderRadius: 6, backgroundColor: pressed ? colors.surface2 : "transparent" })}
+                  >
+                    <Text style={{ fontSize: ui(12), color: colors.statusDanger }}>{t("Stop")}</Text>
+                  </Pressable>
+                ) : null}
+              </View>
+              <View style={{ borderRadius: 14, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface1, overflow: "hidden" }}>
+                <RowFrame gapBelow={6}>
+                  <RowContent row={item.row} context={context} compactBottom={false} hideActions plainAssistant />
+                </RowFrame>
+              </View>
+              {item.row.kind === "assistant" && (context.quoteMessage || context.bookmarkMessage) ? (
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 4, marginTop: 4, marginLeft: 4 }}>
+                  <RowActions row={item.row} context={context} />
+                </View>
+              ) : null}
+            </View>
+          </View>
+        </View>
+      ) : (
+        <View key={item.key} style={{ width: "100%", maxWidth: CONTENT_MAX_WIDTH, alignSelf: "center" }}>
+          <RowFrame gapBelow={4}>
+            <RowContent row={item.row} context={context} compactBottom={false} plainAssistant />
+          </RowFrame>
+        </View>
+      )
+    );
+  }), [displayRows, expandedProcess, savedBookmarks, colors, layout.compact, host.key, groupChat, thread, onOpenBotChat, adoptRoomAgent, stop, setQuotedValue, toggleProcess]);
+
   return (
     <View style={{ flex: 1, backgroundColor: colors.surface0 }}>
       <View style={{ height: layout.compact ? 56 : 36, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: layout.compact ? 4 : 12, borderBottomWidth: 1, borderBottomColor: colors.border }}>
@@ -767,7 +878,7 @@ export function GroupChatPane({
             </View>
           ) : null}
           {loading ? <Text style={{ padding: 16, fontSize: ui(12), color: colors.foregroundMuted }}>{t("Loading…")}</Text> : null}
-          {displayRows.map((entry) => {
+          {false ? displayRows.map((entry) => {
             if (entry.kind === "process") {
               const expanded = expandedProcess.has(entry.turnKey);
               return (
@@ -870,7 +981,7 @@ export function GroupChatPane({
                 </View>
               )
             );
-          })}
+          }) : renderedRows}
           {runningNames.length ? (
             <Text style={{ width: "100%", maxWidth: CONTENT_MAX_WIDTH, alignSelf: "center", paddingHorizontal: 16, paddingVertical: 10, fontSize: ui(12), color: colors.foregroundMuted }}>
               {t("{{names}} are replying…", { names: runningNames.join(t("list separator")) })}
