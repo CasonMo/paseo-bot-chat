@@ -22,7 +22,7 @@ Synthetic UI renders with example data:
 - Private bot chats with attachments, images, drafts, queues, approvals and memory.
 - Offline 32×32 pixel-animal bot avatars (12 species) and pixel crests for teams: seed-generated with palette variants; custom image URLs and uploads still work.
 - Quote messages into a reply (shown as a compact block above it) or save them for later in private chats and rooms.
-- Room-style message blocks: your messages on the right, bot replies on the left, with quote and save actions outside the block.
+- Room-style message blocks: your messages on the right with a fixed pixel person avatar, bot replies on the left with the bot's avatar, and quote/save actions outside the block.
 - Sidebar: clicking a bot opens its latest chat and clicking a room opens its latest topic; the chevron expands the full chat or topic list.
 - English and Chinese UI that follows Paseo's app language.
 - Group rooms above the bot list, with collapsible sections.

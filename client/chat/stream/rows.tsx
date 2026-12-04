@@ -11,6 +11,7 @@ import { proposalIdOf } from "../../../shared/proposals";
 import { buildToolCallPresentation, type TaskActivity, type TaskEntry, type ToolCallDetail, type ToolCallStatus } from "../../../shared/tools";
 import { AttachmentPill } from "../../AttachmentPill";
 import { Avatar } from "../../Avatar";
+import { UserAvatar } from "../../UserAvatar";
 import { Markdown } from "../../Markdown";
 import { CONTENT_MAX_WIDTH, nativeTokens } from "../../native";
 import { canSpeak } from "../../speech";
@@ -146,9 +147,9 @@ const UserMessage = memo(function UserMessage({ colors, compact, text, cardReply
   const showTrailing = compact || !isWeb || hovered;
   const getText = useCallback(() => text, [text]);
   return (
-    <View style={{ flexDirection: "row", justifyContent: "flex-end", ...(isWeb ? ({ userSelect: "text" } as object) : {}) }}>
+    <View style={{ flexDirection: "row", alignItems: "flex-start", justifyContent: "flex-end", gap: 10, ...(isWeb ? ({ userSelect: "text" } as object) : {}) }}>
       {/* On web a Pressable tracks hover for the timestamp row; phones always show it. */}
-      <HoverArea onHover={setHovered} style={{ alignItems: "flex-end", maxWidth: "100%", cursor: "auto" }}>
+      <HoverArea onHover={setHovered} style={{ flex: 1, minWidth: 0, alignItems: "flex-end", cursor: "auto" }}>
         <View
           style={{
             backgroundColor: nativeTokens(colors).surface3,
@@ -197,6 +198,7 @@ const UserMessage = memo(function UserMessage({ colors, compact, text, cardReply
           </View>
         ) : null}
       </HoverArea>
+      <View style={{ paddingTop: 2 }}><UserAvatar size={28} /></View>
       {lightbox ? <Lightbox colors={colors} image={lightbox} onClose={() => setLightbox(null)} /> : null}
     </View>
   );
@@ -246,19 +248,21 @@ const AssistantMessage = memo(function AssistantMessage({ colors, text, phase, c
     </>
   );
   return (
-    <View style={{ alignItems: "flex-start", paddingTop: plain ? 12 : 8, paddingBottom: compactBottom ? 0 : 12, ...(isWeb ? ({ userSelect: "text" } as object) : {}) }}>
-      {!plain && author ? (
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 4, paddingBottom: 6 }}>
-          <Avatar avatar={author.avatar} size={18} />
-          <Text style={{ fontSize: ui(12), fontWeight: "600", color: colors.foreground }}>{author.name}</Text>
-        </View>
-      ) : null}
-      {plain ? body : (
-        <View style={{ maxWidth: "88%", backgroundColor: colors.surface1, borderWidth: 1, borderColor: colors.border, borderRadius: 14, paddingHorizontal: 14, paddingVertical: 12 }}>
-          {body}
-        </View>
-      )}
-      {actions ? <View style={{ flexDirection: "row", alignItems: "center", gap: 4, marginTop: 6, marginLeft: 4 }}>{actions}</View> : null}
+    <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 10, paddingTop: plain ? 12 : 8, paddingBottom: compactBottom ? 0 : 12, ...(isWeb ? ({ userSelect: "text" } as object) : {}) }}>
+      {!plain && author ? <View style={{ paddingTop: 2 }}><Avatar avatar={author.avatar} size={28} /></View> : null}
+      <View style={{ flex: 1, minWidth: 0, alignItems: "flex-start" }}>
+        {!plain && author ? (
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingBottom: 6 }}>
+            <Text style={{ fontSize: ui(12), fontWeight: "600", color: colors.foreground }}>{author.name}</Text>
+          </View>
+        ) : null}
+        {plain ? body : (
+          <View style={{ maxWidth: "88%", backgroundColor: colors.surface1, borderWidth: 1, borderColor: colors.border, borderRadius: 14, paddingHorizontal: 14, paddingVertical: 12 }}>
+            {body}
+          </View>
+        )}
+        {actions ? <View style={{ flexDirection: "row", alignItems: "center", gap: 4, marginTop: 6, marginLeft: 4 }}>{actions}</View> : null}
+      </View>
     </View>
   );
 });
