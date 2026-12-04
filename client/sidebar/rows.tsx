@@ -4,7 +4,7 @@ import { Animated, Platform, Pressable, Text, View, type LayoutRectangle } from 
 import type { PaseoAgent } from "../paseo";
 import type { Bot, BotListUi } from "../../shared/bot";
 import { displayTitle } from "../../shared/chat";
-import { aggregateBuckets, BUCKET_LABELS, chatBucket, orderChats, SIDEBAR_GROUP_LIMIT, type ChatBucket } from "../../shared/sidebar";
+import { aggregateBuckets, BUCKET_LABELS, displayBucket, orderChats, SIDEBAR_GROUP_LIMIT, type ChatBucket } from "../../shared/sidebar";
 import { Avatar, avatarRadius } from "../Avatar";
 import { useBotChats, useBotHost } from "../data";
 import { useHover, type NativeTokens } from "../native";
@@ -91,7 +91,7 @@ export function BotGroup(props: GroupProps) {
     void chats.refetch().then((result) => onSelect({ botId: bot.id, chatId: result.data?.[0]?.id ?? null }));
   };
   // Collapsed rows carry their chats' most urgent status; open ones leave it to the rows.
-  const aggregate = isOpen ? null : aggregateBuckets(unpinned.map(chatBucket));
+  const aggregate = isOpen ? null : aggregateBuckets(unpinned.map((chat) => displayBucket(chat, !!props.unread.chats[chat.id])));
 
   let children: ReactNode = null;
   if (isOpen) {
@@ -226,7 +226,7 @@ interface ChatRowProps {
 export const ChatRow = memo(function ChatRow({ colors, tokens, chat, bot, selected, unread, touch, hoisted, onPress, onMenu }: ChatRowProps) {
   const [hovered, setHovered] = useState(false);
   const kebabRef = useRef<View>(null);
-  const bucket = chatBucket(chat);
+  const bucket = displayBucket(chat, unread);
   const title = displayTitle(chat.title);
   const showKebab = hovered || touch;
   const background = selected ? tokens.surfaceSidebarSelected : hovered ? colors.surface1 : "transparent";

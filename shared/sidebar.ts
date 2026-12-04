@@ -22,6 +22,15 @@ export function chatBucket(agent: ChatBucketInput): ChatBucket {
 }
 
 /**
+ * Paseo clears attention when the workspace is viewed. The plugin only writes a
+ * read marker, so a read chat's attention dot would otherwise outlive the visit.
+ */
+export function displayBucket(agent: ChatBucketInput, unread: boolean): ChatBucket {
+  const bucket = chatBucket(agent);
+  return bucket === "attention" && !unread ? "done" : bucket;
+}
+
+/**
  * Collapsed-group priority (STATUS_BUCKET_PRIORITY): unlike the listing order,
  * running outranks attention so a working bot keeps its ring.
  */

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { darkBackground } from "../shared/pixel";
 import { botSettings, BotListUiSchema, DEFAULT_BOT_LIST_UI } from "../shared/bot";
-import { aggregateBuckets, applyStoredOrdering, chatBucket, moveKey, orderChats } from "../shared/sidebar";
+import { aggregateBuckets, applyStoredOrdering, chatBucket, displayBucket, moveKey, orderChats } from "../shared/sidebar";
 
 describe("chatBucket", () => {
   const base = { status: "idle", pendingPermissions: [], requiresAttention: false, attentionReason: null };
@@ -20,6 +20,17 @@ describe("chatBucket", () => {
 
   it("does not treat initializing as running", () => {
     expect(chatBucket({ ...base, status: "initializing" })).toBe("done");
+  });
+});
+
+describe("displayBucket", () => {
+  const base = { status: "idle", pendingPermissions: [], requiresAttention: true, attentionReason: null };
+
+  it("drops a read attention dot but keeps other statuses", () => {
+    expect(displayBucket(base, true)).toBe("attention");
+    expect(displayBucket(base, false)).toBe("done");
+    expect(displayBucket({ ...base, status: "running" }, false)).toBe("running");
+    expect(displayBucket({ ...base, pendingPermissions: [{}] }, false)).toBe("needs_input");
   });
 });
 
