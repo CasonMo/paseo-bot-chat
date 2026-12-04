@@ -1,6 +1,7 @@
 import type { PluginHandlerContext, PluginServerContext } from "@getpaseo/plugin/server";
 import { ensureBotHome, ensureBotsHome, migrateRenamedPluginData, migrateRenamedPluginSettings } from "./server/bot-home";
 import { setAgentMode } from "./server/agent-mode";
+import { syncBotAgentConfig } from "./server/agent-config";
 import { importFromPaseoBots } from "./server/legacy-import";
 import { turnEnded, turnStarted } from "./server/activity";
 import { CommandAllowlist } from "./server/commands";
@@ -26,7 +27,7 @@ import { acceptProposal, dismissProposal, getProposal, prepareProposal, register
 import { clearRoomTasks, createGroupTask, deleteGroupTask, listGroupTasks, updateGroupTask } from "./server/group-tasks";
 import { BOT_TOOLS } from "./server/tools";
 import { saveUpload } from "./server/uploads";
-import { botSettings, EMPTY_LIBRARY } from "./shared/bot";
+import { botSettings, EMPTY_LIBRARY, type Bot } from "./shared/bot";
 import { shellCommand } from "./shared/commands";
 import {
   commandAllowRpc,
@@ -98,6 +99,28 @@ export default function contribute(server: PluginServerContext) {
     .then(migrateBotSkills)
     .catch((error: unknown) => console.error("paseo-bot-chat: couldn't prepare the Bots folder", error));
   const settings = server.registerSettings(botSettings);
+  // Keep existing chats on the bot's current model. Same-provider changes apply in
+  // place; a provider change is left to new chats because the plugin SDK cannot switch it.
+  let syncedBotConfig: Map<string, string> | null = null;
+  const snapshotBotConfig = (bots: readonly Bot[]) => new Map(bots.map((bot) => [bot.id, `${bot.provider}|${bot.model ?? ""}|${bot.thinkingOptionId ?? ""}`]));
+  void settings.read().then((state) => {
+    if (state.status === "ready" && !syncedBotConfig) syncedBotConfig = snapshotBotConfig(state.values.bots);
+  });
+  const stopConfigSync = settings.subscribe((state) => {
+    if (state.status !== "ready") return;
+    const next = snapshotBotConfig(state.values.bots);
+    const previous = syncedBotConfig;
+    syncedBotConfig = next;
+    if (!previous) return;
+    for (const bot of state.values.bots) {
+      const before = previous.get(bot.id);
+      if (!before || before === next.get(bot.id) || bot.archived) continue;
+      void syncBotAgentConfig(bot).then((result) => {
+        if (result.error === "unexpected") console.warn("paseo-bot-chat: couldn't update existing chats after a model change", result.detail);
+        else if (result.failed) console.warn("paseo-bot-chat: some existing chats didn't switch model");
+      }).catch((error: unknown) => console.warn("paseo-bot-chat: couldn't update existing chats after a model change", error));
+    }
+  });
   const library = async () => {
     const state = await settings.read();
     return state.status === "ready" ? (state.values.library ?? EMPTY_LIBRARY) : EMPTY_LIBRARY;
@@ -252,6 +275,7 @@ export default function contribute(server: PluginServerContext) {
   });
 
   return async () => {
+    await stopConfigSync();
     oauthProxy.stop();
     await oauth.stop();
     cancelLogin();

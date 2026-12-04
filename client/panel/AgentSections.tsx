@@ -186,7 +186,7 @@ export function ModelSection({ colors, bot, localHost, onPatch }: PanelProps) {
 
   return (
     <>
-      <SettingsSection title={t("Agent")} info={t("The provider and model each new chat and routine run starts with.")}>
+      <SettingsSection title={t("Agent")} info={t("The provider and model each new chat starts with. Changing the model also updates existing chats on the same provider; changing the provider only affects new chats.")}>
         <SettingsCard>
           <SettingsSelect
             label={t("Provider")}

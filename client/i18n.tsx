@@ -356,7 +356,7 @@ const zh: Record<string, string> = {
   "Turning on...": "正在开启…",
   "Loading...": "加载中…",
   "Choose a provider": "选择服务商",
-  "The provider and model each new chat and routine run starts with.": "每个新聊天和定时任务使用的服务商和模型。",
+  "The provider and model each new chat starts with. Changing the model also updates existing chats on the same provider; changing the provider only affects new chats.": "每个新聊天使用的服务商和模型。改模型会同步更新同一服务商下的现有聊天；改服务商只影响新聊天。",
   "Choose a provider first": "请先选择服务商",
   "Where it runs": "运行位置",
   "The Paseo host the bot's chats start on, and an agent profile that fills in the settings above.": "bot 聊天启动所在的 Paseo 主机，以及会自动填入上方设置的 Agent 配置。",
