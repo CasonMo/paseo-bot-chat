@@ -1,6 +1,6 @@
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
-import { BOT_LABEL } from "./bot";
+import { BOT_LABEL, GROUP_CHAT_LABEL, GROUP_THREAD_LABEL } from "./bot";
 
 export const ASKED_BY_LABEL = "paseo-bot-team.asked-by";
 export const ASKED_IN_LABEL = "paseo-bot-team.asked-in";
@@ -20,6 +20,30 @@ export function handoffRequest(labels: Record<string, string> | undefined, metad
     return parsed.success && parsed.data.requesterBotId === labels[ASKED_BY_LABEL] ? parsed.data : null;
   }
   return labels[ASKED_IN_LABEL] ? { requesterBotId: labels[ASKED_BY_LABEL]!, requesterAgentId: labels[ASKED_IN_LABEL]!, notify: labels[ASK_NOTIFY_LABEL] === "true" } : null;
+}
+
+/** Marks a room member's turn as work requested by another member in the same topic. */
+export const GROUP_HANDOFF_METADATA = "paseo-bot-team.group-handoff";
+export const GroupHandoffRequestSchema = z.object({
+  requesterBotId: z.string().min(1).max(200),
+  requesterAgentId: z.string().min(1).max(200),
+  groupId: z.string().min(1).max(200),
+  threadId: z.string().min(1).max(200),
+  request: z.string().max(600),
+});
+export type GroupHandoffRequest = z.infer<typeof GroupHandoffRequestSchema>;
+
+export function groupHandoffRequest(labels: Record<string, string> | undefined, metadata?: Readonly<Record<string, unknown>>): GroupHandoffRequest | null {
+  const groupId = labels?.[GROUP_CHAT_LABEL];
+  const threadId = labels?.[GROUP_THREAD_LABEL];
+  if (!groupId || !threadId) return null;
+  const raw = metadata?.[GROUP_HANDOFF_METADATA];
+  let value: unknown = raw;
+  if (typeof raw === "string") {
+    try { value = JSON.parse(raw) as unknown; } catch { return null; }
+  }
+  const parsed = GroupHandoffRequestSchema.safeParse(value);
+  return parsed.success && parsed.data.groupId === groupId && parsed.data.threadId === threadId ? parsed.data : null;
 }
 
 export const HandoffStatusSchema = z.object({

@@ -124,6 +124,7 @@ export interface StartChatInput {
   /** Defaults to Paseo's own title derived from the prompt. */
   title?: string;
   labels?: Record<string, string>;
+  metadata?: Record<string, string>;
   images?: { data: string; mimeType: string }[];
   attachments?: WireAttachment[];
   clientMessageId?: string;
@@ -146,6 +147,7 @@ export async function startBotChat(api: ChatApi, input: StartChatInput): Promise
     ...(input.images?.length ? { images: input.images } : {}),
     ...(input.attachments?.length ? { attachments: input.attachments } : {}),
     ...(input.clientMessageId ? { clientMessageId: input.clientMessageId } : {}),
+    ...(input.metadata ? { metadata: input.metadata } : {}),
   });
   return agent.id;
 }

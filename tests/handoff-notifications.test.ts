@@ -3,8 +3,8 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { HandoffNotifications } from "../server/handoff-notifications";
-import { BOT_LABEL } from "../shared/bot";
-import { ASKED_BY_LABEL, ASKED_IN_LABEL, ASK_NOTIFY_LABEL, HANDOFF_REQUEST_METADATA } from "../shared/handoff";
+import { BOT_LABEL, GROUP_CHAT_LABEL, GROUP_THREAD_LABEL } from "../shared/bot";
+import { ASKED_BY_LABEL, ASKED_IN_LABEL, ASK_NOTIFY_LABEL, GROUP_HANDOFF_METADATA, HANDOFF_REQUEST_METADATA } from "../shared/handoff";
 import { fakeHost, makeBot } from "./helpers";
 
 let temporary: string;
@@ -23,6 +23,7 @@ function fixture(directory: string) {
     working: { labels: { [BOT_LABEL]: "worker", [ASKED_BY_LABEL]: "lead", [ASKED_IN_LABEL]: "asking", [ASK_NOTIFY_LABEL]: "true" } },
   };
   const send = vi.fn(async (_id: string, _text: string, _options: unknown) => {});
+  const setMetadata = vi.fn(async (_id: string, _patch: Record<string, unknown>) => {});
   const timeline = vi.fn(async () => ({ entries: [
     { seqEnd: 1, turnId: "old-turn", item: { type: "assistant_message", text: "Old answer, never quote this." } },
     { seqEnd: 2, turnId: "turn-1", item: { type: "assistant_message", text: "The worker finished its task." } },
@@ -30,12 +31,13 @@ function fixture(directory: string) {
   const refresh = vi.fn(async (id: string) => agents[id] ? { agent: { id, ...agents[id] } } : null);
   const paseo = { agents: { ref: (id: string) => ({
     refresh: () => refresh(id),
+    setMetadata: (patch: Record<string, unknown>) => setMetadata(id, patch),
     send: (text: string, options: unknown) => send(id, text, options), timeline: { refetch: timeline },
   }) } } as never;
   host.attach(paseo);
   const notifications = new HandoffNotifications(host, directory);
   const event = { agent: { id: "working" }, turnId: "turn-1", outcome: { kind: "completed" as const } };
-  return { bots, host, agents, refresh, send, timeline, paseo, notifications, event };
+  return { bots, host, agents, refresh, send, setMetadata, timeline, paseo, notifications, event };
 }
 
 describe("delegation completion notifications", () => {
@@ -209,6 +211,31 @@ describe("delegation completion notifications", () => {
     f.agents.working!.metadata = { [HANDOFF_REQUEST_METADATA]: { requesterBotId: "lead", requesterAgentId: "second", notify: true } };
     await f.notifications.finished(f.event, f.paseo);
     expect(f.send).toHaveBeenCalledWith("second", expect.any(String), expect.anything());
+    await f.notifications.stop();
+  });
+
+  it("wakes the asking room member after a room handoff finishes", async () => {
+    const f = fixture(join(temporary, "group-handoff"));
+    const at = "2026-12-05T00:00:00Z";
+    f.agents.working!.labels = { [BOT_LABEL]: "worker", [GROUP_CHAT_LABEL]: "room-1", [GROUP_THREAD_LABEL]: "thread-1" };
+    f.agents.working!.metadata = {
+      [GROUP_HANDOFF_METADATA]: JSON.stringify({ requesterBotId: "lead", requesterAgentId: "asking", groupId: "room-1", threadId: "thread-1", request: "review" }),
+    };
+    (await f.host.values())!.groupChats = [{
+      id: "room-1",
+      name: "Room",
+      groupId: null,
+      members: [{ botId: "lead" }, { botId: "worker" }],
+      threads: [{ id: "thread-1", title: "Topic", members: [{ botId: "lead", agentId: "asking" }, { botId: "worker", agentId: "working" }], createdAt: at, updatedAt: at }],
+      createdAt: at,
+      updatedAt: at,
+    }];
+    await f.notifications.finished(f.event, f.paseo);
+    expect(f.send).toHaveBeenCalledWith("asking", expect.stringContaining("群成员「Worker」"), {
+      sourceAgentId: "working", messageId: expect.stringMatching(/^bots-handoff-[a-f0-9]{64}$/), activeTurnBehavior: "steer",
+    });
+    expect(f.send.mock.calls[0]![1]).toContain("Worker finished");
+    expect(f.setMetadata).toHaveBeenCalledWith("working", { [GROUP_HANDOFF_METADATA]: null });
     await f.notifications.stop();
   });
 

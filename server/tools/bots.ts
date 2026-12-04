@@ -4,7 +4,7 @@ import { z } from "zod";
 import { foldText, lastTurn } from "../../shared/activity";
 import { BOT_LABEL, GROUP_CHAT_LABEL, GROUP_THREAD_LABEL, type BotSettingsValues, type GroupChat, type GroupChatThread } from "../../shared/bot";
 import { GROUP_MESSAGE_MARKER, GROUP_PEER_MARKER, groupPrompt, groupSystemPrompt } from "../../shared/group-chat";
-import { ASKED_BY_LABEL, ASKED_IN_LABEL, ASK_NOTIFY_LABEL, HANDOFF_REQUEST_METADATA, type HandoffCard } from "../../shared/handoff";
+import { ASKED_BY_LABEL, ASKED_IN_LABEL, ASK_NOTIFY_LABEL, GROUP_HANDOFF_METADATA, HANDOFF_REQUEST_METADATA, type HandoffCard } from "../../shared/handoff";
 import { startChat } from "../chats";
 import { publishHandoff } from "../handoffs";
 import { defineTool, type ToolCaller } from "./mcp";
@@ -179,13 +179,18 @@ export const askBot = defineTool({
       if (!roomMember.agentId && existingChatId) throw new Error("This member hasn't started in the topic yet; omit chat_id to start them in this room.");
       if (roomMember.agentId && existingChatId && existingChatId.trim() !== roomMember.agentId) throw new Error("In a room, ask_bot continues the member's conversation in this topic.");
       const peerText = groupPrompt({ chat: room.room, self: target, bots: room.values.bots, history: [], text: message, peer: bot.name });
+      const groupHandoff = { requesterBotId: bot.id, requesterAgentId: caller.agentId, groupId: room.room.id, threadId: room.thread.id, request: foldText(message, 600) };
       chatId = roomMember.agentId ?? await startChat(host, relay, target, {
         prompt: peerText,
         title: `${room.room.name} · ${room.thread.title || "Untitled topic"}`,
         labels: { [GROUP_CHAT_LABEL]: room.room.id, [GROUP_THREAD_LABEL]: room.thread.id },
+        metadata: { [GROUP_HANDOFF_METADATA]: JSON.stringify(groupHandoff) },
         systemPromptSuffix: groupSystemPrompt(room.room, target, room.values.bots),
       });
-      if (roomMember.agentId) await paseo.agents.ref(chatId).send(peerText, { messageId: `bots-group-${randomUUID()}`, activeTurnBehavior: "steer" });
+      if (roomMember.agentId) {
+        await paseo.agents.ref(chatId).setMetadata({ [GROUP_HANDOFF_METADATA]: JSON.stringify(groupHandoff) }).catch((error: unknown) => console.warn("paseo-bot-chat: couldn't mark a room handoff", error));
+        await paseo.agents.ref(chatId).send(peerText, { messageId: `bots-group-${randomUUID()}`, activeTurnBehavior: "steer" });
+      }
       group = { groupId: room.room.id, threadId: room.thread.id };
     } else {
       chatId = existingChatId?.trim() ?? await startChat(host, relay, target, { prompt: askPrompt(bot.name, message), title: `${bot.name}: ${foldText(message, 60)}`, labels: { [ASKED_BY_LABEL]: bot.id, [ASKED_IN_LABEL]: caller.agentId, [ASK_NOTIFY_LABEL]: String(notify) } });
