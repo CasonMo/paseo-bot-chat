@@ -2,7 +2,6 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { useMemo } from "react";
 import { Text, View } from "react-native";
 import { ANIMAL_SPRITE_SIZE, animalAvatar } from "../shared/animal-avatar";
-import { luminance, type PixelRun } from "../shared/pixel";
 import { PLUGIN_VERSION } from "../shared/version";
 import { PixelSprite } from "./Avatar";
 import { BotTeamMark } from "./Brand";
@@ -16,19 +15,12 @@ const AVATAR_SIZE = 48;
 const SPLASH_SEEDS = ["splash-cat", "splash-robot", "splash-slime", "splash-bunny", "splash-chick", "splash-ghost"];
 const SPLASH_PALETTES = [5, 3, 0, 2, 4, 9];
 
-function graySprite(sprite: { background: string; rows: PixelRun[][] }): { background: string; rows: PixelRun[][] } {
-  const gray = (hex: string) => {
-    const level = Math.round(luminance(hex) * 255).toString(16).padStart(2, "0");
-    return `#${level}${level}${level}`;
-  };
-  return { background: gray(sprite.background), rows: sprite.rows.map((runs) => runs.map((run) => (run.color ? { ...run, color: gray(run.color) } : run))) };
-}
-/** Shown in the chat pane before a bot is picked: six generated bots in grayscale over a small name and version footnote. */
+/** Shown in the chat pane before a bot is picked: six generated bots over a small name and version footnote. */
 export function Splash({ colors, background }: { colors: Colors; background?: string }) {
   const dark = nativeTokens(colors).dark;
   const lineup = useMemo(
     () =>
-      SPLASH_SEEDS.map((seed, index) => ({ key: seed, gray: graySprite(animalAvatar(seed, SPLASH_PALETTES[index], { dark })) })),
+      SPLASH_SEEDS.map((seed, index) => ({ key: seed, sprite: animalAvatar(seed, SPLASH_PALETTES[index], { dark }) })),
     [dark],
   );
 
@@ -41,7 +33,7 @@ export function Splash({ colors, background }: { colors: Colors; background?: st
       </View>
       <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "center", gap: 12, maxWidth: 6 * AVATAR_SIZE + 5 * 12 }}>
         {lineup.map((entry) => (
-          <PixelSprite key={entry.key} sprite={entry.gray} size={AVATAR_SIZE} grid={ANIMAL_SPRITE_SIZE} inset={false} />
+          <PixelSprite key={entry.key} sprite={entry.sprite} size={AVATAR_SIZE} grid={ANIMAL_SPRITE_SIZE} inset={false} />
         ))}
       </View>
       <View style={{ alignItems: "center", gap: 2 }}>
