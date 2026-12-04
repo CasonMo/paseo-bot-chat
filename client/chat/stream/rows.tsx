@@ -150,7 +150,7 @@ const UserMessage = memo(function UserMessage({ colors, compact, text, cardReply
   return (
     <View style={{ flexDirection: "row", alignItems: "flex-start", justifyContent: "flex-end", gap: 10, ...(isWeb ? ({ userSelect: "text" } as object) : {}) }}>
       {/* On web a Pressable tracks hover for the timestamp row; phones always show it. */}
-      <HoverArea onHover={setHovered} style={{ flex: 1, minWidth: 0, alignItems: "flex-end", cursor: "auto" }}>
+      <HoverArea onHover={setHovered} style={{ flex: 1, minWidth: 0, maxWidth: "88%", alignItems: "flex-end", cursor: "auto" }}>
         <View
           style={{
             backgroundColor: nativeTokens(colors).surface3,
