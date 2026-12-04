@@ -1,10 +1,13 @@
 import { randomUUID } from "node:crypto";
 import type { PluginHookEvents } from "@getpaseo/plugin/server";
 import { lastTurn, logLine } from "../shared/activity";
-import { groupPrompt, mentionedBotIds, mentionsEveryone } from "../shared/group-chat";
+import { GROUP_CHAT_LABEL, GROUP_THREAD_LABEL } from "../shared/bot";
+import { groupPrompt, groupSystemPrompt, mentionedBotIds, mentionsEveryone } from "../shared/group-chat";
+import { startChat } from "./chats";
 import type { BotsHost } from "./host";
 import type { MemoryJournal } from "./journal";
 import { appendDailyLog } from "./memory";
+import type { Relay } from "./relay";
 import type { RoutineScheduler } from "./scheduler";
 
 // What happens around each turn of a bot's chat: the journal notes memory
@@ -26,7 +29,7 @@ const relayDepth = new Map<string, number>();
  * as a peer message. Runs here rather than in the room, so it works with the
  * room closed; "steer" delivers it even while the other bot is still answering.
  */
-async function relayMentions(host: BotsHost, botId: string, agentId: string, reply: string): Promise<void> {
+async function relayMentions(host: BotsHost, relay: Relay | null, botId: string, agentId: string, reply: string): Promise<void> {
   const paseo = host.paseo;
   const values = await host.values().catch(() => null);
   if (!paseo || !values || !reply.trim()) return;
@@ -47,11 +50,17 @@ async function relayMentions(host: BotsHost, botId: string, agentId: string, rep
   for (const targetId of mentionedBotIds(reply, members).filter((id) => id !== botId).slice(0, MAX_RELAY_TARGETS)) {
     const member = thread.members.find((entry) => entry.botId === targetId);
     const target = values.bots.find((bot) => bot.id === targetId);
-    if (!member?.agentId || !target) continue;
+    if (!member || !target || (!member.agentId && !relay)) continue;
     const prompt = groupPrompt({ chat: room, self: target, bots: values.bots, history: [], text: reply, peer: source.name });
     try {
-      await paseo.agents.ref(member.agentId).send(prompt, { messageId: `bots-relay-${randomUUID()}`, activeTurnBehavior: "steer" });
-      relayDepth.set(member.agentId, depth + 1);
+      const chatId = member.agentId ?? await startChat(host, relay!, target, {
+        prompt,
+        title: `${room.name} · ${thread.title || "Untitled topic"}`,
+        labels: { [GROUP_CHAT_LABEL]: room.id, [GROUP_THREAD_LABEL]: thread.id },
+        systemPromptSuffix: groupSystemPrompt(room, target, values.bots),
+      });
+      if (member.agentId) await paseo.agents.ref(chatId).send(prompt, { messageId: `bots-relay-${randomUUID()}`, activeTurnBehavior: "steer" });
+      relayDepth.set(chatId, depth + 1);
     } catch (error) {
       console.warn(`[paseo-bot-chat] relay to ${target.name} failed:`, error);
     }
@@ -63,7 +72,7 @@ export async function turnStarted(host: BotsHost, journal: MemoryJournal, { agen
   if (botId) await journal.begin(botId);
 }
 
-export async function turnEnded(host: BotsHost, journal: MemoryJournal, scheduler: Pick<RoutineScheduler, "finished">, { agent, outcome }: { agent: Pick<PluginHookEvents["agent.turn.after"]["agent"], "id" | "title">; outcome: PluginHookEvents["agent.turn.after"]["outcome"]; turnId?: string | null; timeline?: unknown }): Promise<void> {
+export async function turnEnded(host: BotsHost, journal: MemoryJournal, scheduler: Pick<RoutineScheduler, "finished">, { agent, outcome }: { agent: Pick<PluginHookEvents["agent.turn.after"]["agent"], "id" | "title">; outcome: PluginHookEvents["agent.turn.after"]["outcome"]; turnId?: string | null; timeline?: unknown }, relay: Relay | null = null): Promise<void> {
   const chat = await host.chatOf(agent.id);
   if (!chat) return;
   const { botId } = chat;
@@ -77,7 +86,7 @@ export async function turnEnded(host: BotsHost, journal: MemoryJournal, schedule
   }
   const line = logLine({ at: new Date(), chat: title, reply, tools, failure: outcome.kind === "failed" ? outcome.error.message : null });
   if (line) await appendDailyLog(botId, line);
-  await relayMentions(host, botId, agent.id, reply).catch(() => {});
+  await relayMentions(host, relay, botId, agent.id, reply).catch(() => {});
 }
 
 /**

@@ -1,11 +1,15 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { journalSummary, lastTurn, logLine, matchesAll, parseLog, parseSince, recentWork, redactSecrets, searchWords, snippet } from "../shared/activity";
 import { lineDiff } from "../shared/diff";
 import { newUuid } from "../shared/uuid";
 import { fakeHost, makeBot } from "./helpers";
+
+vi.mock("../server/chats", () => ({
+  startChat: vi.fn(async (_host: unknown, _relay: unknown, bot: { id: string }) => `agent-${bot.id}`),
+}));
 
 const at = (day: number, hour: number, minute = 0) => new Date(2026, 8, day, hour, minute);
 
@@ -283,5 +287,52 @@ describe("memory journal, daily log and search_chats", () => {
     expect(sent[0]!.text).toContain("群成员「Alice」@ 了你");
     expect(sent[0]!.text).toContain("【群成员消息】");
     expect(sent[0]!.options.activeTurnBehavior).toBe("steer");
+  });
+
+  it("starts a member that hasn't run in the topic yet when a reply @mentions it", async () => {
+    const { turnEnded } = await import("../server/activity");
+    const { startChat } = await import("../server/chats");
+    const { MemoryJournal } = await import("../server/journal");
+    const me = makeBot({ id: "bot-me", name: "Alice" });
+    const tester = makeBot({ id: "bot-tester", name: "Tester" });
+    const host = fakeHost([me, tester]);
+    const values = (await host.values())!;
+    values.groupChats = [
+      {
+        id: "room-1",
+        name: "Example Team",
+        groupId: null,
+        members: [me, tester].map((bot) => ({ botId: bot.id })),
+        threads: [{ id: "thread-1", title: "主话题", members: [{ botId: me.id, agentId: "agent-me" }, { botId: tester.id, agentId: null }], createdAt: "2026-12-02T00:00:00.000Z", updatedAt: "2026-12-02T00:00:00.000Z" }],
+        createdAt: "2026-12-02T00:00:00.000Z",
+        updatedAt: "2026-12-02T00:00:00.000Z",
+      },
+    ];
+    host.chatOf = async (agentId: string) => (agentId === "agent-me" ? { botId: me.id, title: "Example Team", routineId: null, labels: {} } : null);
+    host.attach({
+      agents: {
+        ref: () => ({
+          send: async () => {
+            throw new Error("should not send to a member without a chat");
+          },
+          timeline: {
+            refetch: async () => ({
+              entries: [
+                { item: { type: "user_message", text: "开始" }, timestamp: new Date().toISOString() },
+                { item: { type: "assistant_message", text: "@Tester 帮忙看下" }, timestamp: new Date().toISOString() },
+              ],
+            }),
+          },
+        }),
+      },
+    } as never);
+    vi.mocked(startChat).mockClear();
+
+    await turnEnded(host, new MemoryJournal(), { finished: async () => {} }, { agent: { id: "agent-me", title: null }, outcome: { kind: "completed" } }, {} as never);
+
+    expect(startChat).toHaveBeenCalledWith(host, expect.anything(), tester, expect.objectContaining({
+      prompt: expect.stringContaining("群成员「Alice」@ 了你"),
+      labels: { "paseo-bot-team.group": "room-1", "paseo-bot-team.group-thread": "thread-1" },
+    }));
   });
 });

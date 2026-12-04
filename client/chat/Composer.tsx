@@ -18,7 +18,6 @@ import { content, ui } from "../typography";
 import type { ChatPaneProps, OutgoingMessage } from "../ChatPane";
 import { CommandMenu } from "./composer/CommandMenu";
 import { ContextMeter } from "./composer/ContextMeter";
-import { SendModePicker } from "./SendModePicker";
 import { queueMessage, requeueFront, takeQueuedMessage, useDraftAttachmentPending, useDraftCreationPending, useDraftStore, useQueue, useQueuePaused } from "./composer/drafts";
 import { listenForDraftMutation, mutateDraft } from "./composer/draft-mutations";
 import { beginDraftAttachments, draftCreationGuard, isDraftAttachmentPending, isDraftCreationPending } from "./composer/draft-creation";
@@ -26,11 +25,9 @@ import { setQueuePaused } from "./composer/queue-pause";
 import { useInputHeight } from "./composer/height";
 import {
   applyCommand,
-  alternateSendMode,
   commandQuery,
   composerDraftKey,
   contextUsage,
-  DEFAULT_SEND_MODE,
   filterCommands,
   isImeComposing,
   MIN_INPUT_HEIGHT_NATIVE,
@@ -48,7 +45,6 @@ import {
   type QueuedMessage,
   type QueueDrainState,
   type SendBehavior,
-  type SendMode,
   type SlashCommand,
   withPluginCommands,
 } from "./composer/logic";
@@ -140,12 +136,8 @@ function ChatComposer({ colors, bot, host, agentId, running, layout, keyboardOpe
     onStart: agentId === null ? () => beginDraftAttachments(drafts, draftKey) : undefined,
   });
 
-  const [sendMode, setSendMode] = useState<SendMode>(DEFAULT_SEND_MODE);
-  useEffect(() => {
-    if (running) setSendMode(DEFAULT_SEND_MODE);
-  }, [running]);
   const permissions: Permission[] = agent?.pendingPermissions ?? [];
-  const behavior = resolveActiveSendBehavior(sendMode, permissions.length > 0);
+  const behavior = resolveActiveSendBehavior("queue", permissions.length > 0);
   const queue = useQueue(draftKey);
   const canQueue = agentId !== null;
   const desktopWeb = layout.platform === "web" && !layout.compact;
@@ -349,14 +341,14 @@ function ChatComposer({ colors, bot, host, agentId, running, layout, keyboardOpe
     onClearQuote?.();
   };
 
-  const run = (mode: SendMode) => {
-    const effective = resolveActiveSendBehavior(mode, permissions.length > 0);
+  const queueOrSend = () => {
+    const effective = resolveActiveSendBehavior("queue", permissions.length > 0);
     const action = resolveDefaultAction({ behavior: effective, running, canQueue });
     if (action === "queue") enqueue();
     else if (action === "send") void send(effective);
   };
-  const defaultAction = () => run(sendMode);
-  const alternateAction = () => run(alternateSendMode(sendMode));
+  const defaultAction = queueOrSend;
+  const alternateAction = queueOrSend;
   const handledByKeyDown = useRef(false);
 
   // Queued messages go out one at a time whenever the agent is idle (Paseo drains on "stopped running").
@@ -398,7 +390,21 @@ function ChatComposer({ colors, bot, host, agentId, running, layout, keyboardOpe
     setQueuePaused(draftKey, false);
     setDrain("sending");
     try {
-      await deliver(item, "queue");
+      await deliver(item, running ? "interrupt" : "queue");
+      if (mounted.current) setDrain((current) => current === "stopped" ? current : "awaiting");
+    } catch (error) {
+      requeueFront(draftKey, item);
+      if (mounted.current) { setSendError(errorMessage(error)); setDrain((current) => current === "stopped" ? current : "paused"); }
+    }
+  };
+
+  const steerQueued = async (item: QueuedMessage) => {
+    if (processing || drain === "sending" || !host.api || !takeQueuedMessage(draftKey, item.id)) return;
+    setSendError(null);
+    setQueuePaused(draftKey, false);
+    setDrain("sending");
+    try {
+      await deliver(item, running ? "steer" : "queue");
       if (mounted.current) setDrain((current) => current === "stopped" ? current : "awaiting");
     } catch (error) {
       requeueFront(draftKey, item);
@@ -527,7 +533,7 @@ function ChatComposer({ colors, bot, host, agentId, running, layout, keyboardOpe
           <View style={{ gap: 8 }}>
             {drain === "stopped" ? <Text style={{ color: colors.foregroundMuted, fontSize: ui(12) }}>{t("Queue paused. Send a queued message now or send a new reply to resume.")}</Text> : null}
             {queue.map((item) => (
-              <QueuedRow key={item.id} colors={colors} item={item} onEdit={() => editQueued(item)} onSendNow={() => void sendQueuedNow(item)} />
+              <QueuedRow key={item.id} colors={colors} item={item} onEdit={() => editQueued(item)} onSteer={() => void steerQueued(item)} onSendNow={() => void sendQueuedNow(item)} />
             ))}
           </View>
         ) : null}
@@ -560,7 +566,6 @@ function ChatComposer({ colors, bot, host, agentId, running, layout, keyboardOpe
               paddingHorizontal: layout.compact ? 12 : 16,
             }}
           >
-            {running ? <SendModePicker colors={colors} mode={sendMode} onChange={setSendMode} /> : null}
             {quoted ? <QuotePreview colors={colors} quoted={quoted} onClear={() => onClearQuote?.()} /> : null}
             {attachments.length > 0 || pending.length > 0 ? (
               <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
@@ -690,8 +695,8 @@ function FilledSquare({ size }: { size: number }) {
   return <View style={{ width: side, height: side, borderRadius: (size * 2) / 24, backgroundColor: "#ffffff" }} />;
 }
 
-/** Paseo's queued message row: text over two lines, a pencil to edit and an accent arrow to send now. */
-function QueuedRow({ colors, item, onEdit, onSendNow }: { colors: Colors; item: QueuedMessage; onEdit(): void; onSendNow(): void }) {
+/** A queued message: edit, steer into the running turn, or send after the turn. */
+function QueuedRow({ colors, item, onEdit, onSteer, onSendNow }: { colors: Colors; item: QueuedMessage; onEdit(): void; onSteer(): void; onSendNow(): void }) {
   const label = item.text || item.attachments.map((attachment) => attachment.name).join(", ");
   return (
     <View
@@ -720,6 +725,16 @@ function QueuedRow({ colors, item, onEdit, onSendNow }: { colors: Colors; item: 
           style={{ width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center", backgroundColor: colors.surface2 }}
         >
           <Icon name="Pencil" size={14} color={colors.foreground} />
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={t("Steer queued message")}
+          {...tooltip(t("Steer queued message"))}
+          onPress={onSteer}
+          style={{ height: 32, paddingHorizontal: 8, borderRadius: 16, flexDirection: "row", alignItems: "center", gap: 4, backgroundColor: colors.surface2 }}
+        >
+          <Icon name="CornerUpLeft" size={12} color={colors.accent} />
+          <Text style={{ fontSize: ui(11), color: colors.accent }}>{t("Steer")}</Text>
         </Pressable>
         <Pressable
           accessibilityRole="button"

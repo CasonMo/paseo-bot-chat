@@ -3,7 +3,6 @@ import type { ComposerAttachment } from "../shared/attachments";
 import {
   activeTurnBehaviorFor,
   applyCommand,
-  alternateSendMode,
   commandQuery,
   composerDraftKey,
   contextUsage,
@@ -61,11 +60,6 @@ describe("send behaviour", () => {
     expect(resolveAlternateAction({ behavior: "steer", running: true, canQueue: true })).toBe("queue");
     expect(resolveAlternateAction({ behavior: "steer", running: false, canQueue: true })).toBe("queue");
     expect(resolveAlternateAction({ behavior: "queue", running: true, canQueue: true })).toBe("send");
-  });
-
-  it("toggles the two send modes", () => {
-    expect(alternateSendMode("queue")).toBe("steer");
-    expect(alternateSendMode("steer")).toBe("queue");
   });
 
   it("labels the submit button", () => {

@@ -271,7 +271,7 @@ export default function contribute(server: PluginServerContext) {
   });
   server.addHook("agent.turn.after", async (event, context) => {
     host.attach(context.paseo);
-    await turnEnded(host, journal, scheduler, event).catch((error: unknown) => console.error("paseo-bot-chat: couldn't record a turn", error));
+    await turnEnded(host, journal, scheduler, event, relay).catch((error: unknown) => console.error("paseo-bot-chat: couldn't record a turn", error));
   });
 
   return async () => {

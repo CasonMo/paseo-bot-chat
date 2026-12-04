@@ -354,7 +354,7 @@ describe("group chat pane", () => {
     expect(text).toContain("第二条排队");
   });
 
-  it("steers on Cmd/Ctrl+Enter while the bots are running", async () => {
+  it("steers one queued message without touching the others", async () => {
     uiState.running = true;
     const send = vi.fn(async (_prompt: string, _options: unknown) => undefined);
     uiState.api = { agents: { ref: () => ({ send }) } };
@@ -374,10 +374,18 @@ describe("group chat pane", () => {
     await act(async () => {
       root = create(<AppI18n><GroupChatPane {...props} /></AppI18n>);
     });
-    await act(async () => root!.root.findByType("TextInput" as never).props.onChangeText("引导一下"));
-    await act(async () => root!.root.findByType("TextInput" as never).props.onKeyPress({ nativeEvent: { key: "Enter", metaKey: true }, preventDefault: vi.fn() }));
+    await act(async () => root!.root.findByType("TextInput" as never).props.onChangeText("第一条引导"));
+    await act(async () => root!.root.findByType("TextInput" as never).props.onKeyPress({ nativeEvent: { key: "Enter" }, preventDefault: vi.fn() }));
+    await act(async () => root!.root.findByType("TextInput" as never).props.onChangeText("第二条保留"));
+    await act(async () => root!.root.findByType("TextInput" as never).props.onKeyPress({ nativeEvent: { key: "Enter" }, preventDefault: vi.fn() }));
+    expect(send).not.toHaveBeenCalled();
+    const steer = root!.root.findAll((node) => node.props.accessibilityLabel === "引导这条排队消息")[0];
+    await act(async () => steer!.props.onPress());
     expect(send).toHaveBeenCalled();
     expect(send.mock.calls.every((call) => (call[1] as { activeTurnBehavior?: string }).activeTurnBehavior === "steer")).toBe(true);
+    const text = root!.root.findAllByType("Text" as never).map((node) => node.props.children).flat().join(" ");
+    expect(text).toContain("第二条保留");
+    expect(text).not.toContain("第一条引导");
   });
 
   it("sends to idle bots and queues only the busy ones", async () => {
