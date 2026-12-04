@@ -11,8 +11,9 @@ import { ui } from "../typography";
 import { measureAnchor, useMenu, type MenuEntry } from "../ui/Menu";
 import { tooltip } from "../ui/Tooltip";
 import { t } from "../i18n";
-import { KebabButton, RunningDot, UnreadCount } from "./primitives";
+import { KebabButton, UnreadCount } from "./primitives";
 import { ChatRow, NewChatGhostRow } from "./rows";
+import { StatusBadge } from "./status";
 import { noSelect, type BotSidebarProps, type Colors, type Selection } from "./types";
 
 /** The installation's default admin, always at the top of the deck. */
@@ -64,13 +65,13 @@ export function AdminBar({ colors, bot, localHost, running, unread, unreadChats,
         style={({ pressed }) => ({ position: "absolute", top: 0, right: 0, bottom: 0, left: 0, borderRadius: 14, backgroundColor: pressed ? colors.surface2 : "transparent" })}
       />
       <View pointerEvents="none" style={{ flexDirection: "row", alignItems: "center", gap: 10, padding: 9, paddingRight: 64 }}>
-        <View style={{ width: 32, height: 32, borderRadius: avatarRadius(bot.avatar.shape, 30), alignItems: "center", justifyContent: "center", backgroundColor: colors.surface0, borderWidth: 1, borderColor: colors.accent }}>
+        <View style={{ position: "relative", width: 32, height: 32, borderRadius: avatarRadius(bot.avatar.shape, 30), alignItems: "center", justifyContent: "center", backgroundColor: colors.surface0, borderWidth: 1, borderColor: colors.accent }}>
           <Avatar avatar={bot.avatar} size={30} />
+          {running ? <StatusBadge colors={colors} tokens={tokens} bucket="running" backdrop={withAlpha(colors.accent, 0.08)} /> : null}
         </View>
         <View style={{ flex: 1, minWidth: 0 }}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
             <Text numberOfLines={1} style={{ minWidth: 0, flexShrink: 1, fontSize: ui(14), fontWeight: "600", color: colors.foreground }}>{bot.name}</Text>
-            {running ? <RunningDot tokens={tokens} /> : null}
             <UnreadCount colors={colors} count={unread} />
           </View>
           <Text numberOfLines={1} style={{ fontSize: ui(9), letterSpacing: 1, color: colors.accent }}>{t("GLOBAL ADMIN")}</Text>

@@ -10,6 +10,7 @@ import { contextMenuProps, measureAnchor } from "../ui/Menu";
 import { tooltip } from "../ui/Tooltip";
 import { t } from "../i18n";
 import { KebabButton, RunningDot, UnreadCount } from "./primitives";
+import { StatusBadge } from "./status";
 import { NewChatGhostRow } from "./rows";
 import { noSelect, type BotSidebarProps, type Colors, type MenuSource } from "./types";
 
@@ -145,13 +146,15 @@ function GroupChatRow({ colors, tokens, chat, bots, running, unreadCount, touch,
         {...contextMenuProps((anchor) => onMenu(anchor, "context"))}
         style={({ pressed }) => ({ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, borderRadius: 12, backgroundColor: pressed ? colors.surface2 : "transparent" })}
       />
-      <View pointerEvents="none" style={{ flexShrink: 0 }}><GroupChatAvatar colors={colors} groupChat={chat} bots={bots} size={30} /></View>
+      <View pointerEvents="none" style={{ position: "relative", width: 30, height: 30, flexShrink: 0 }}>
+        <GroupChatAvatar colors={colors} groupChat={chat} bots={bots} size={30} />
+        {running ? <StatusBadge colors={colors} tokens={tokens} bucket="running" backdrop={selected ? tokens.surfaceSidebarSelected : hovered ? colors.surface1 : tokens.surfaceSidebar} /> : null}
+      </View>
       <View pointerEvents="none" style={{ flex: 1, minWidth: 0 }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
           <Text numberOfLines={1} style={{ minWidth: 0, flexShrink: 1, fontSize: ui(14), fontWeight: "500", lineHeight: 20, color: colors.foreground, opacity: hovered || selected ? 1 : 0.86 }}>
             {chat.name}
           </Text>
-          {running ? <RunningDot tokens={tokens} /> : null}
           <UnreadCount colors={colors} count={unreadCount} />
         </View>
         <Text numberOfLines={1} style={{ fontSize: ui(12), lineHeight: 16, color: colors.foregroundMuted }}>

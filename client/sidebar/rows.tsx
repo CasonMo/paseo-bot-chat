@@ -11,7 +11,7 @@ import { useHover, type NativeTokens } from "../native";
 import { ui } from "../typography";
 import { contextMenuProps, measureAnchor } from "../ui/Menu";
 import { t } from "../i18n";
-import { KebabButton, RunningDot, UnreadCount } from "./primitives";
+import { KebabButton, UnreadCount } from "./primitives";
 import { ChatStatusSlot, StatusBadge } from "./status";
 import { noSelect, type BotSidebarProps, type Colors, type MenuSource } from "./types";
 
@@ -124,13 +124,13 @@ export function BotGroup(props: GroupProps) {
 
   return (
     <View testID={`bot-group-${bot.id}`} role="group" accessibilityLabel={bot.name} style={{ paddingBottom: children ? 12 : 0 }}>
-      <BotRow {...props} selected={botSelected} isOpen={isOpen} aggregate={aggregate} running={!!props.unread.runningBots[bot.id]} unreadCount={props.unread.bots[bot.id] ?? 0} hostLabel={host.online ? null : host.label} onOpenLatest={openLatest} />
+      <BotRow {...props} selected={botSelected} isOpen={isOpen} aggregate={aggregate} unreadCount={props.unread.bots[bot.id] ?? 0} hostLabel={host.online ? null : host.label} onOpenLatest={openLatest} />
       {children}
     </View>
   );
 }
 
-function BotRow({ colors, tokens, bot, lead, touch, selected, isOpen, aggregate, running, unreadCount, hostLabel, onToggle, onBotMenu, onOpenLatest }: GroupProps & { selected: boolean; isOpen: boolean; aggregate: ChatBucket | null; running: boolean; unreadCount: number; hostLabel: string | null; onOpenLatest(): void }) {
+function BotRow({ colors, tokens, bot, lead, touch, selected, isOpen, aggregate, unreadCount, hostLabel, onToggle, onBotMenu, onOpenLatest }: GroupProps & { selected: boolean; isOpen: boolean; aggregate: ChatBucket | null; unreadCount: number; hostLabel: string | null; onOpenLatest(): void }) {
   const [hovered, setHovered] = useState(false);
   const kebabRef = useRef<View>(null);
   const actionsVisible = hovered || touch;
@@ -177,7 +177,6 @@ function BotRow({ colors, tokens, bot, lead, touch, selected, isOpen, aggregate,
             <Text numberOfLines={1} style={{ minWidth: 0, flexShrink: 1, fontSize: ui(14), fontWeight: "500", color: colors.foreground, opacity: bot.archived ? 0.6 : 1 }}>
               {bot.name}
             </Text>
-            {running ? <RunningDot tokens={tokens} /> : null}
             <UnreadCount colors={colors} count={unreadCount} />
             {lead ? <Icon name="Crown" size={12} color={colors.accent} /> : null}
           </View>
