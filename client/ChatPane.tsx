@@ -71,11 +71,14 @@ export function ChatPane({ colors, bot, host, chat, chatId, panelOpen, layout, k
   const [findOpen, setFindOpen] = useState(false);
   const [quoted, setQuoted] = useState<QuotedMessage | null>(null);
   const [pending, setPending] = useState<PendingUserMessage[]>([]);
-  const onSent = (message: { messageId: string; text: string }) =>
+  const onSent = (message: { messageId: string; text: string }) => {
     setPending((current) => current.some((entry) => entry.messageId === message.messageId) ? current : [...current, { ...message, timestamp: Date.now() }]);
+    chat.retry();
+  };
   const draftStore = useDraftStore();
   useEffect(() => setFindOpen(false), [chatId]);
   useEffect(() => setQuoted(null), [chatId]);
+  useEffect(() => setPending([]), [chatId]);
   // ⌘F / Ctrl+F finds in the open chat on the desktop.
   useEffect(() => (canFind ? listenForFind(() => setFindOpen(true)) : undefined), [canFind]);
   const useDraft = async (text: string) => {
