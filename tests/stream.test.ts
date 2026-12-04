@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildRows, chatKeyboardDismissMode, deriveTurnTiming, findRows, gapBetween, layoutStream, mergeEntries, retainLayout, type StreamEntry, type StreamRow } from "../client/chat/stream/model";
+import { buildRows, chatKeyboardDismissMode, deriveTurnTiming, findRows, gapBetween, layoutStream, mergeEntries, retainLayout, withPendingUserRows, type StreamEntry, type StreamRow } from "../client/chat/stream/model";
 import {
   areQuestionsAnswered,
   buildQuestionFormAnswers,
@@ -101,6 +101,16 @@ describe("buildRows", () => {
     const b = { ...a, seqStart: a.seqStart + 100, seqEnd: a.seqEnd + 100 };
     const rows = buildRows([a, b], false);
     expect(new Set(rows.map((row) => row.key)).size).toBe(2);
+  });
+});
+
+describe("withPendingUserRows", () => {
+  it("shows a sent message until the timeline persists it", () => {
+    const pending = [{ messageId: "msg-1", text: "steer this", timestamp: 5 }];
+    const answer = buildRows([entry({ type: "assistant_message", text: "answer" }, { at: 10 })], false);
+    expect(withPendingUserRows(answer, pending)).toMatchObject([{ kind: "user", text: "steer this", messageId: "msg-1" }, { kind: "assistant", text: "answer" }]);
+    const persisted = buildRows([entry({ type: "user_message", text: "steer this", messageId: "msg-1" })], false);
+    expect(withPendingUserRows(persisted, pending)).toHaveLength(1);
   });
 });
 

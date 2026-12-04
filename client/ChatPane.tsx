@@ -9,6 +9,7 @@ import type { MessageBookmark } from "../shared/bookmarks";
 import { Avatar, avatarRadius } from "./Avatar";
 import { Composer } from "./chat/Composer";
 import { ChatStream } from "./chat/Stream";
+import type { PendingUserMessage } from "./chat/stream/model";
 import { BookmarksSheet, useMessageBookmarks } from "./chat/Bookmarks";
 import { pendingBookmarkReveal, requestBookmarkReveal, takeBookmarkReveal } from "./chat/bookmark-reveal";
 import { insertDraftText, useDraftStore } from "./chat/composer/drafts";
@@ -69,6 +70,9 @@ export function ChatPane({ colors, bot, host, chat, chatId, panelOpen, layout, k
   useEffect(() => { takeBookmarkReveal(host.key, bot.id, chatId); }, [host.key, bot.id, chatId]);
   const [findOpen, setFindOpen] = useState(false);
   const [quoted, setQuoted] = useState<QuotedMessage | null>(null);
+  const [pending, setPending] = useState<PendingUserMessage[]>([]);
+  const onSent = (message: { messageId: string; text: string }) =>
+    setPending((current) => current.some((entry) => entry.messageId === message.messageId) ? current : [...current, { ...message, timestamp: Date.now() }]);
   const draftStore = useDraftStore();
   useEffect(() => setFindOpen(false), [chatId]);
   useEffect(() => setQuoted(null), [chatId]);
@@ -116,14 +120,14 @@ export function ChatPane({ colors, bot, host, chat, chatId, panelOpen, layout, k
           </View>
         </View>
       ) : (
-        <ChatStream key={chatId} colors={colors} chat={chat} api={host.api} agentId={chatId} compact={layout.compact} platform={layout.platform} typeVersion={typeVersion} processExpanded={processExpanded} author={{ name: bot.name, avatar: bot.avatar }} onOpenChat={onOpenChat} onOpenBotChat={onOpenBotChat} voice={bot.voice} findOpen={findOpen} onCloseFind={() => setFindOpen(false)} onUseDraft={(text) => void useDraft(text)}
+        <ChatStream key={chatId} colors={colors} chat={chat} api={host.api} agentId={chatId} compact={layout.compact} platform={layout.platform} typeVersion={typeVersion} processExpanded={processExpanded} author={{ name: bot.name, avatar: bot.avatar }} pending={pending} onOpenChat={onOpenChat} onOpenBotChat={onOpenBotChat} voice={bot.voice} findOpen={findOpen} onCloseFind={() => setFindOpen(false)} onUseDraft={(text) => void useDraft(text)}
           onQuote={(row) => setQuoted({ text: row.text, role: row.kind })}
           bookmarkedRows={saved.savedRows}
           onBookmark={saved.ready ? (row, keep) => void saved.change({ botId: bot.id, hostId: host.key, chatId, rowKey: row.key, role: row.kind, chatTitle: title.slice(0, 200), messageAt: row.timestamp, createdAt: new Date().toISOString() }, keep) : undefined}
           revealBookmark={revealBookmark} onRevealComplete={() => setRevealBookmark(null)}
           {...(host.isLocal ? { botId: bot.id } : {})} />
       )}
-      <Composer colors={colors} bot={bot} host={host} agentId={chatId} agent={chat.agent} running={running} layout={layout} keyboardOpen={keyboardOpen} quoted={quoted} onClearQuote={() => setQuoted(null)} onStart={onStart} />
+      <Composer colors={colors} bot={bot} host={host} agentId={chatId} agent={chat.agent} running={running} layout={layout} keyboardOpen={keyboardOpen} quoted={quoted} onClearQuote={() => setQuoted(null)} onStart={onStart} onSent={onSent} />
       {bookmarksOpen ? <BookmarksSheet colors={colors} botName={bot.name} bookmarks={saved.bookmarks} onOpen={openBookmark} onRemove={(bookmark) => void saved.change(bookmark, false)} onClose={() => setBookmarksOpen(false)} /> : null}
     </View>
   );

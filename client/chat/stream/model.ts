@@ -265,6 +265,43 @@ export function buildRows(entries: readonly StreamEntry[], running: boolean): St
   return rows;
 }
 
+export interface PendingUserMessage {
+  messageId: string;
+  text: string;
+  timestamp: number;
+}
+
+/**
+ * A steered message can start or join a turn without the daemon writing a
+ * user_message row. Keep the sent text visible until that row arrives.
+ */
+export function withPendingUserRows(rows: readonly StreamRow[], pending: readonly PendingUserMessage[]): StreamRow[] {
+  if (pending.length === 0) return [...rows];
+  const shown = new Set<string>();
+  for (const row of rows) {
+    if (row.kind !== "user") continue;
+    if (row.messageId) shown.add(row.messageId);
+    if (row.clientMessageId) shown.add(row.clientMessageId);
+  }
+  const merged = [...rows];
+  for (const message of pending) {
+    if (shown.has(message.messageId)) continue;
+    const row: StreamRow = {
+      key: `pending:${message.messageId}`,
+      kind: "user",
+      timestamp: message.timestamp,
+      text: message.text,
+      messageId: message.messageId,
+      clientMessageId: message.messageId,
+    };
+    const index = merged.findIndex((existing) => existing.timestamp > message.timestamp);
+    if (index === -1) merged.push(row);
+    else merged.splice(index, 0, row);
+    shown.add(message.messageId);
+  }
+  return merged;
+}
+
 /** Fold only successful, consecutive background steps. Requests, sources and errors stay visible. */
 export function groupToolRows(rows: readonly StreamRow[]): StreamRow[] {
   const grouped: StreamRow[] = [];

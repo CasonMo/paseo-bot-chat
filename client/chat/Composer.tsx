@@ -80,6 +80,8 @@ interface ComposerProps {
   quoted?: QuotedMessage | null;
   onClearQuote?(): void;
   onStart(message: OutgoingMessage): Promise<void>;
+  /** Shows the sent text until the daemon writes it to the timeline. */
+  onSent?(message: { messageId: string; text: string }): void;
 }
 
 /** One composer per chat, so each chat keeps its own draft, height and queue. */
@@ -97,7 +99,7 @@ const commandCache = new Map<string, Promise<{ commands: SlashCommand[]; error: 
 // send error above a surface1 card with a borderAccent frame, radius 16; attachment tray,
 // auto-growing input, then a toolbar with "Add attachment" on the left and the context
 // meter and send/stop button on the right.
-function ChatComposer({ colors, bot, host, agentId, running, layout, keyboardOpen, agent, quoted, onClearQuote, onStart, draftKey }: ComposerProps & { draftKey: string }) {
+function ChatComposer({ colors, bot, host, agentId, running, layout, keyboardOpen, agent, quoted, onClearQuote, onStart, onSent, draftKey }: ComposerProps & { draftKey: string }) {
   const toast = useToast();
   const menu = useMenu();
   const tokens = nativeTokens(colors);
@@ -297,6 +299,7 @@ function ChatComposer({ colors, bot, host, agentId, running, layout, keyboardOpe
         ...(wire.attachments.length ? { attachments: wire.attachments } : {}),
       } as PaseoAgentSendOptions;
       await handle.send(outgoing, options);
+      onSent?.({ messageId, text: outgoing });
     } else {
       await onStart({ text: outgoing, messageId, ...wire });
     }

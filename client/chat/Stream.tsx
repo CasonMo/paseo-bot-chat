@@ -22,7 +22,7 @@ import { ui } from "../typography";
 import type { ChatState } from "../useChat";
 import { PermissionCard } from "./Permission";
 import { FindBar } from "./FindBar";
-import { buildRows, chatKeyboardDismissMode, findRows, foldProcessRows, groupToolRows, layoutStream, retainLayout, type StreamEntry, type StreamLayout, type StreamLayoutItem, type StreamRow } from "./stream/model";
+import { buildRows, chatKeyboardDismissMode, findRows, foldProcessRows, groupToolRows, layoutStream, retainLayout, withPendingUserRows, type PendingUserMessage, type StreamEntry, type StreamLayout, type StreamLayoutItem, type StreamRow } from "./stream/model";
 import { CompletedTurnFooter, RowContent, RowFrame, WorkingIndicator, type RowContext } from "./stream/rows";
 import { ScrollToBottomButton, SecondaryButton } from "./stream/ui";
 import { scrollWebListToEnd, watchWebListSize } from "../web";
@@ -39,6 +39,7 @@ const WEB_NEAR_BOTTOM = 64;
 const NATIVE_NEAR_BOTTOM = 32;
 const HISTORY_START_THRESHOLD = 96;
 const EMPTY_ATTACHMENTS: ComposerAttachment[] = [];
+const EMPTY_PENDING: readonly PendingUserMessage[] = [];
 
 export interface ChatStreamProps {
   colors: Colors;
@@ -61,6 +62,8 @@ export interface ChatStreamProps {
   processExpanded?: boolean;
   /** The bot's identity, shown above each reply in a private chat. */
   author?: { name: string; avatar: BotAvatar };
+  /** Messages sent here that the daemon has not written to the timeline yet. */
+  pending?: readonly PendingUserMessage[];
   onCloseFind?(): void;
   onUseDraft?(text: string): void;
   onQuote?(row: Extract<StreamRow, { kind: "user" | "assistant" }>): void;
@@ -75,7 +78,7 @@ function isTurnRunning(chat: ChatState): boolean {
   return chat.agent?.status === "running" || chat.agent?.status === "initializing";
 }
 
-export function ChatStream({ colors, chat, api, agentId, compact, platform, typeVersion, onOpenChat, onOpenBotChat, botId, voice, findOpen = false, processExpanded = false, author, onCloseFind, onUseDraft, onQuote, onBookmark, bookmarkedRows, revealBookmark, onRevealComplete }: ChatStreamProps) {
+export function ChatStream({ colors, chat, api, agentId, compact, platform, typeVersion, onOpenChat, onOpenBotChat, botId, voice, findOpen = false, processExpanded = false, author, pending = EMPTY_PENDING, onCloseFind, onUseDraft, onQuote, onBookmark, bookmarkedRows, revealBookmark, onRevealComplete }: ChatStreamProps) {
   const toast = useToast();
   const running = isTurnRunning(chat);
   const inverted = platform !== "web";
@@ -84,10 +87,11 @@ export function ChatStream({ colors, chat, api, agentId, compact, platform, type
   useEffect(() => () => { if (scrollRetry.current.timer) clearTimeout(scrollRetry.current.timer); }, []);
   const previousLayout = useRef<StreamLayout | null>(null);
   const layout = useMemo(() => {
-    const next = retainLayout(previousLayout.current, layoutStream(foldProcessRows(groupToolRows(buildRows(chat.entries as unknown as StreamEntry[], running))), running));
+    const rows = withPendingUserRows(buildRows(chat.entries as unknown as StreamEntry[], running), pending);
+    const next = retainLayout(previousLayout.current, layoutStream(foldProcessRows(groupToolRows(rows)), running));
     previousLayout.current = next;
     return next;
-  }, [chat.entries, running]);
+  }, [chat.entries, running, pending]);
   const data = useMemo(() => (inverted ? [...layout.items].reverse() : layout.items), [layout.items, inverted]);
   const permissions = chat.agent?.pendingPermissions ?? [];
   const cwd = chat.agent?.cwd;
