@@ -283,6 +283,12 @@ function ChatComposer({ colors, bot, host, agentId, running, layout, keyboardOpe
     const wire = toWire(message.attachments);
     rememberSent(messageId, outgoing, message.attachments);
     if (agentId && host.api) {
+      const handle = host.api.agents.ref(agentId);
+      const snapshot = await handle.refresh();
+      if (!snapshot) throw new Error(t("This chat is no longer available. Start a new chat."));
+      if (snapshot.agent.archivedAt) throw new Error(t("This chat is archived. Start a new chat."));
+      // A closed agent accepts new turns, but the open pane needs a fresh session and subscription.
+      if (snapshot.agent.status === "closed") await handle.reload();
       // `activeTurnBehavior` is forwarded to the daemon as-is (send_agent_message_request).
       const options = {
         messageId,
@@ -290,7 +296,7 @@ function ChatComposer({ colors, bot, host, agentId, running, layout, keyboardOpe
         ...(wire.images.length ? { images: wire.images } : {}),
         ...(wire.attachments.length ? { attachments: wire.attachments } : {}),
       } as PaseoAgentSendOptions;
-      await host.api.agents.ref(agentId).send(outgoing, options);
+      await handle.send(outgoing, options);
     } else {
       await onStart({ text: outgoing, messageId, ...wire });
     }

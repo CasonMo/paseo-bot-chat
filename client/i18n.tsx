@@ -1137,6 +1137,8 @@ const zh: Record<string, string> = {
   "This task already has a topic. Reassigning starts a new task topic; the old topic stays in the room.": "这个任务已经有话题。重新分配会新建一个任务话题，旧话题会保留在群里。",
   "Assign the task to an active member of this room first.": "先把任务分配给这个群里未归档的成员。",
   "Couldn't read tasks: {{error}}": "无法读取任务：{{error}}",
+  "This chat is archived. Start a new chat.": "这个聊天已归档，请新建一个聊天。",
+  "This chat is no longer available. Start a new chat.": "这个聊天已不存在，请新建一个聊天。",
 };
 
 /** Keys that are not written as English text need an English value too. */
