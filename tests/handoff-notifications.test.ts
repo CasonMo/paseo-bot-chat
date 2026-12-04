@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { HandoffNotifications } from "../server/handoff-notifications";
-import { BOT_LABEL, GROUP_CHAT_LABEL, GROUP_THREAD_LABEL } from "../shared/bot";
+import { BOT_LABEL, GROUP_CHAT_LABEL } from "../shared/bot";
 import { ASKED_BY_LABEL, ASKED_IN_LABEL, ASK_NOTIFY_LABEL, GROUP_HANDOFF_METADATA, HANDOFF_REQUEST_METADATA } from "../shared/handoff";
 import { fakeHost, makeBot } from "./helpers";
 
@@ -217,7 +217,8 @@ describe("delegation completion notifications", () => {
   it("wakes the asking room member after a room handoff finishes", async () => {
     const f = fixture(join(temporary, "group-handoff"));
     const at = "2026-12-05T00:00:00Z";
-    f.agents.working!.labels = { [BOT_LABEL]: "worker", [GROUP_CHAT_LABEL]: "room-1", [GROUP_THREAD_LABEL]: "thread-1" };
+    // Older room agents have the room label but no thread label; the room/thread members are authoritative.
+    f.agents.working!.labels = { [BOT_LABEL]: "worker", [GROUP_CHAT_LABEL]: "room-1" };
     f.agents.working!.metadata = {
       [GROUP_HANDOFF_METADATA]: JSON.stringify({ requesterBotId: "lead", requesterAgentId: "asking", groupId: "room-1", threadId: "thread-1", request: "review" }),
     };

@@ -135,7 +135,7 @@ export class HandoffNotifications {
         ? room.members.some((member) => member.botId === notice.requesterBotId)
           && thread.members.some((member) => member.botId === notice.targetBotId)
           && target.agent.labels?.[GROUP_CHAT_LABEL] === notice.groupId
-          && target.agent.labels?.[GROUP_THREAD_LABEL] === notice.threadId
+          && (!target.agent.labels?.[GROUP_THREAD_LABEL] || target.agent.labels[GROUP_THREAD_LABEL] === notice.threadId)
         : target.agent.labels?.[ASKED_BY_LABEL] === notice.requesterBotId);
     if (permitted) {
       // Steer can replace an active turn on providers that cannot steer. Wait until

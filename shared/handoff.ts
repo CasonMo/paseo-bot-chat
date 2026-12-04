@@ -1,6 +1,6 @@
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
-import { BOT_LABEL, GROUP_CHAT_LABEL, GROUP_THREAD_LABEL } from "./bot";
+import { BOT_LABEL, GROUP_CHAT_LABEL } from "./bot";
 
 export const ASKED_BY_LABEL = "paseo-bot-team.asked-by";
 export const ASKED_IN_LABEL = "paseo-bot-team.asked-in";
@@ -35,15 +35,14 @@ export type GroupHandoffRequest = z.infer<typeof GroupHandoffRequestSchema>;
 
 export function groupHandoffRequest(labels: Record<string, string> | undefined, metadata?: Readonly<Record<string, unknown>>): GroupHandoffRequest | null {
   const groupId = labels?.[GROUP_CHAT_LABEL];
-  const threadId = labels?.[GROUP_THREAD_LABEL];
-  if (!groupId || !threadId) return null;
+  if (!groupId) return null;
   const raw = metadata?.[GROUP_HANDOFF_METADATA];
   let value: unknown = raw;
   if (typeof raw === "string") {
     try { value = JSON.parse(raw) as unknown; } catch { return null; }
   }
   const parsed = GroupHandoffRequestSchema.safeParse(value);
-  return parsed.success && parsed.data.groupId === groupId && parsed.data.threadId === threadId ? parsed.data : null;
+  return parsed.success && parsed.data.groupId === groupId ? parsed.data : null;
 }
 
 export const HandoffStatusSchema = z.object({
