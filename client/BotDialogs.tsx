@@ -60,6 +60,7 @@ export function NewBotDialog({
     const preset = start.preset;
     const title = template ? t(template.title) : preset?.name ?? t("Blank bot");
     const description = template ? t(template.description) : preset?.title ?? preset?.description ?? t("Start from an empty bot and configure everything yourself.");
+    const createTemplate = template ? { ...template, name: t(template.name), title: t(template.title), description: t(template.description), soul: t(template.soul) } : undefined;
     const avatar = preset?.avatar ?? (template ? { seed: template.avatarSeed } : null);
     return (
       <Modal title={t("New bot")} open onOpenChange={(open) => !open && onClose()}>
@@ -87,7 +88,7 @@ export function NewBotDialog({
           </SettingsSection>
           <SheetActions>
             <Button colors={colors} variant="ghost" label={t("Back")} onPress={() => setStep("pick")} />
-            <Button colors={colors} variant="default" label={t("Create bot")} icon="Sparkles" onPress={() => onCreate(template || preset ? { template, preset } : undefined, defaultsRef.current)} />
+            <Button colors={colors} variant="default" label={t("Create bot")} icon="Sparkles" onPress={() => onCreate(createTemplate || preset ? { template: createTemplate, preset } : undefined, defaultsRef.current)} />
           </SheetActions>
         </Modal.Content>
       </Modal>
@@ -100,7 +101,7 @@ export function NewBotDialog({
           <SettingsCard>
             <StartRow colors={colors} label={t("Blank bot")} hint={t("Set everything up yourself in the settings panel.")} onPress={() => begin({})} />
             {BOT_TEMPLATES.map((template) => (
-              <StartRow key={template.id} colors={colors} label={template.title} hint={template.description} avatar={{ seed: template.avatarSeed }} onPress={() => begin({ template })} />
+              <StartRow key={template.id} colors={colors} label={t(template.title)} hint={t(template.description)} avatar={{ seed: template.avatarSeed }} onPress={() => begin({ template })} />
             ))}
           </SettingsCard>
         </SettingsSection>
