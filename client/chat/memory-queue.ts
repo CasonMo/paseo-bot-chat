@@ -25,6 +25,7 @@ export function createMemoryQueue<T extends QueueItemBase>() {
   return {
     subscribe,
     read,
+    clear(key: string) { write(key, []); },
     enqueue(key: string, message: T) { write(key, enqueue(read(key), message)); },
     take(key: string, id: string): T | null {
       const { item, rest } = takeQueued(read(key), id);

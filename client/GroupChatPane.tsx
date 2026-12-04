@@ -18,6 +18,8 @@ import { GroupChatAvatar } from "./GroupChatAvatar";
 import { AttachmentPill, PendingAttachmentPill } from "./AttachmentPill";
 import { PermissionCard } from "./chat/Permission";
 import { enqueueGroupMessage, removeGroupQueuedMessage, requeueGroupMessage, takeGroupQueuedMessage, updateGroupQueuedMessage, useGroupQueue } from "./chat/group-queue";
+import { alternateSendMode, DEFAULT_SEND_MODE, type SendMode } from "./chat/composer/logic";
+import { SendModePicker } from "./chat/SendModePicker";
 import { QuotePreview } from "./chat/QuotePreview";
 import { TaskStatusPill, TasksButton, TasksPanel, useGroupTasks } from "./GroupTasks";
 import { useAttachmentUpload } from "./chat/useAttachmentUpload";
@@ -115,6 +117,7 @@ export function GroupChatPane({
   const menu = useMenu();
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
+  const [sendMode, setSendMode] = useState<SendMode>(DEFAULT_SEND_MODE);
   const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
   const [quoted, setQuoted] = useState<QuotedMessage | null>(null);
   const queueKey = `${groupChat.id}:${thread.id}`;
@@ -298,6 +301,10 @@ export function GroupChatPane({
     const status = chats[index]?.agent?.status;
     return status === "running" || status === "initializing";
   }).map((entry) => entry.bot.name);
+  const anyRunning = runningNames.length > 0;
+  useEffect(() => {
+    if (anyRunning) setSendMode(DEFAULT_SEND_MODE);
+  }, [anyRunning]);
   // On remount the member chats start empty; don't drain a restored queue until their
   // real agent status is known, or a still-running bot looks idle for a moment.
   const chatsReady = chats.every((chat, index) => {
@@ -375,17 +382,28 @@ export function GroupChatPane({
     }
   };
 
-  const send = async (payload?: { text: string; attachments: ComposerAttachment[]; quote?: QuotedMessage | null; targets?: readonly string[] }): Promise<{ ok: boolean; failed: string[] }> => {
+  const isBotBusy = (botId: string) => {
+    const index = entries.findIndex((entry) => entry.bot.id === botId);
+    const entry = entries[index];
+    const chat = chats[index];
+    if (!entry?.member.agentId) return false;
+    if (!chat || chat.loading || (chat.agent === null && chat.error === null)) return true;
+    const agent = chat.agent;
+    return agent?.status === "running" || agent?.status === "initializing" || (agent?.pendingPermissions.length ?? 0) > 0;
+  };
+  const isEntryBusy = (entry: MemberEntry) => isBotBusy(entry.bot.id);
+
+  const send = async (payload?: { text: string; attachments: ComposerAttachment[]; quote?: QuotedMessage | null; targets?: readonly string[]; messageId?: string }, mode: SendMode = "queue"): Promise<{ ok: boolean; failed: string[]; deferred: string[]; messageId: string }> => {
     const files = payload?.attachments ?? attachments;
     const text = (payload?.text ?? draft).trim();
-    if ((!text && files.length === 0) || !api || busy || (!payload && pending.length > 0)) return { ok: false, failed: [] };
+    if ((!text && files.length === 0) || !api || busy || (!payload && pending.length > 0)) return { ok: false, failed: [], deferred: [], messageId: payload?.messageId ?? "" };
     const typed = text || t("See the attached files.");
     const quote = payload ? payload.quote ?? null : quoted;
     const outgoing = `${quote ? quotePrefix(quote) : ""}${typed}`;
     const members = entries.map((entry) => ({ botId: entry.bot.id, name: entry.bot.name }));
     const mentioned = mentionedBotIds(typed, members);
     const addressed = new Set(addressedBotIds(typed, members, roomLeadId ? [roomLeadId] : []));
-    if (!addressed.size) return { ok: false, failed: [] };
+    if (!addressed.size) return { ok: false, failed: [], deferred: [], messageId: payload?.messageId ?? "" };
     if (!payload) {
       if (editingIdRef.current) {
         removeGroupQueuedMessage(queueKey, editingIdRef.current);
@@ -399,7 +417,7 @@ export function GroupChatPane({
     }
     setBusy(true);
     try {
-      const messageId = newMessageId();
+      const messageId = payload?.messageId ?? newMessageId();
       const wire = toWire(files);
       rememberSent(messageId, outgoing, files);
       const created: Record<string, string> = {};
@@ -408,15 +426,20 @@ export function GroupChatPane({
       let delivered = 0;
       const targets = new Set(payload?.targets ?? []);
       const audience = entries.filter((entry) => addressed.has(entry.bot.id) && (!targets.size || targets.has(entry.bot.id)));
+      if (!audience.length) return { ok: true, failed: [], deferred: [], messageId };
+      const deferred = mode === "queue" ? audience.filter(isEntryBusy).map((entry) => entry.bot.id) : [];
+      const deferredSet = new Set(deferred);
+      const sending = mode === "queue" ? audience.filter((entry) => !deferredSet.has(entry.bot.id)) : audience;
       const recipients = mentioned.length ? entries.filter((entry) => addressed.has(entry.bot.id)).map((entry) => entry.bot.name) : undefined;
       await Promise.all(
-        audience.map(async (entry) => {
+        sending.map(async (entry) => {
           try {
             const prompt = groupPrompt({ chat: groupChat, self: entry.bot, bots, history, text: outgoing, recipients, router: !mentioned.length && entry.bot.id === roomLeadId, task: currentTask && history.length === 0 ? { title: currentTask.title, brief: currentTask.brief } : null });
             const agentId = threads.current[entry.bot.id] ?? entry.member.agentId;
             if (agentId) {
               await api.agents.ref(agentId).send(prompt, {
                 messageId,
+                ...(mode === "steer" && isEntryBusy(entry) ? { activeTurnBehavior: "steer" } : {}),
                 ...(wire.images.length ? { images: wire.images } : {}),
                 ...(wire.attachments.length ? { attachments: wire.attachments } : {}),
               });
@@ -437,15 +460,15 @@ export function GroupChatPane({
         }
       }
       if (failures.length) toast.error(t("Failed to send — {{failures}}", { failures: failures.join(t("list separator semicolon")) }));
-      if (delivered === 0) {
+      if (delivered === 0 && deferred.length === 0) {
         if (!payload) {
           setDraft((current) => current || text);
           setAttachments((current) => current.length ? current : files);
           setQuoted((current) => current ?? quote);
         }
-        return { ok: false, failed: failedIds };
+        return { ok: false, failed: failedIds, deferred: [], messageId };
       }
-      return { ok: true, failed: failedIds };
+      return { ok: true, failed: failedIds, deferred, messageId };
     } finally {
       setBusy(false);
     }
@@ -453,15 +476,17 @@ export function GroupChatPane({
 
   const sendRef = useRef(send);
   sendRef.current = send;
-  const queuedByKeyDown = useRef(false);
-  const enqueue = () => {
-    const text = draft.trim();
-    if ((!text && attachments.length === 0) || entries.length === 0) return;
-    enqueueGroupMessage(queueKey, { id: newAttachmentId(), text, attachments, quote: quoted });
-    setDraft("");
-    setAttachments([]);
-    setQuoted(null);
+  const submit = async (mode: SendMode = sendMode) => {
+    if (!api || busy || (!draft.trim() && attachments.length === 0)) return;
+    const text = draft;
+    const files = attachments;
+    const quote = quoted;
+    const result = await send(undefined, mode);
+    if (result.ok && result.deferred.length) {
+      enqueueGroupMessage(queueKey, { id: newAttachmentId(), messageId: result.messageId, text, attachments: files, quote, targets: result.deferred });
+    }
   };
+  const queuedByKeyDown = useRef(false);
   // Browsers don't fire keypress for Cmd/Ctrl+Enter, so the queue shortcut listens on keydown.
   useEffect(
     () =>
@@ -471,11 +496,11 @@ export function GroupChatPane({
         () => {
           // keypress may follow keydown; skip that second copy.
           queuedByKeyDown.current = true;
-          enqueue();
+          void submit(alternateSendMode(sendMode));
           setTimeout(() => { queuedByKeyDown.current = false; }, 0);
         },
       ),
-    [draft, attachments, quoted, pending.length, entries.length],
+    [draft, attachments, quoted, pending.length, entries.length, sendMode, api, busy],
   );
   const removeQueued = (id: string) => removeGroupQueuedMessage(queueKey, id);
   const syncEditing = () => {
@@ -488,7 +513,7 @@ export function GroupChatPane({
       setEditingId(null);
       return;
     }
-    updateGroupQueuedMessage(queueKey, { id, text: current.draft, attachments: current.attachments, quote: current.quoted, targets: current.targets });
+    updateGroupQueuedMessage(queueKey, { id, messageId: queued.find((entry) => entry.id === id)?.messageId, text: current.draft, attachments: current.attachments, quote: current.quoted, targets: current.targets });
   };
   const editQueued = (item: { id: string; text: string; attachments: ComposerAttachment[]; quote?: QuotedMessage | null; targets?: string[] }) => {
     if (!queued.some((entry) => entry.id === item.id)) return;
@@ -505,14 +530,18 @@ export function GroupChatPane({
   useEffect(() => {
     if (editingIdRef.current) syncEditing();
   }, [draft, attachments, quoted, queueKey]);
-  // One queued room message goes out at a time, once every bot is idle.
+  const firstQueued = queued[0];
+  const firstQueuedTargets = firstQueued?.targets ?? entries.map((entry) => entry.bot.id);
+  const firstQueuedReady = firstQueuedTargets.some((botId) => !isBotBusy(botId));
+  // One queued room message goes out at a time, to whichever targets are idle.
   useQueueDrain({
     queue: queued,
-    canDrain: !busy && chatsReady && !!api && runningNames.length === 0 && !editingId,
+    canDrain: !busy && chatsReady && !!api && !!firstQueued && firstQueuedReady && !editingId,
     take: (id) => takeGroupQueuedMessage(queueKey, id),
     send: async (next) => {
-      const result = await sendRef.current({ text: next.text, attachments: next.attachments, quote: next.quote, targets: next.targets });
-      if (result.ok && result.failed.length) requeueGroupMessage(queueKey, { ...next, targets: [...new Set(result.failed)] });
+      const result = await sendRef.current({ text: next.text, attachments: next.attachments, quote: next.quote, targets: next.targets, messageId: next.messageId }, "queue");
+      const remaining = [...new Set([...result.failed, ...result.deferred])];
+      if (result.ok && remaining.length) requeueGroupMessage(queueKey, { ...next, targets: remaining });
       return result.ok;
     },
     requeue: (next) => requeueGroupMessage(queueKey, next),
@@ -854,20 +883,29 @@ export function GroupChatPane({
         ) : null}
         {visibleQueued.length ? (
           <View style={{ gap: 6 }}>
-            {visibleQueued.map((item) => (
-              <View key={item.id} style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 10, backgroundColor: colors.surface1, borderWidth: 1, borderColor: colors.border }}>
-                <Icon name="Clock" size={14} color={colors.foregroundMuted} />
-                <Text numberOfLines={2} style={{ flex: 1, minWidth: 0, fontSize: ui(13), color: colors.foregroundMuted }}>{item.text || t("See the attached files.")}</Text>
-                <Pressable accessibilityRole="button" accessibilityLabel={t("Edit queued message")} onPress={() => editQueued(item)} style={{ padding: 2 }}>
-                  <Icon name="Pencil" size={14} color={colors.foregroundMuted} />
-                </Pressable>
-                <Pressable accessibilityRole="button" accessibilityLabel={t("Remove queued message")} onPress={() => removeQueued(item.id)} style={{ padding: 2 }}>
-                  <Icon name="X" size={14} color={colors.foregroundMuted} />
-                </Pressable>
-              </View>
-            ))}
+            {visibleQueued.map((item) => {
+              const waiting = item.targets?.flatMap((botId) => {
+                const name = entries.find((entry) => entry.bot.id === botId)?.bot.name;
+                return name ? [name] : [];
+              }) ?? [];
+              return (
+                <View key={item.id} style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 10, backgroundColor: colors.surface1, borderWidth: 1, borderColor: colors.border }}>
+                  <Icon name="Clock" size={14} color={colors.foregroundMuted} />
+                  <Text numberOfLines={2} style={{ flex: 1, minWidth: 0, fontSize: ui(13), color: colors.foregroundMuted }}>
+                    {item.text || t("See the attached files.")}{waiting.length ? ` · ${t("Waiting for {{names}}", { names: waiting.join(t("list separator")) })}` : ""}
+                  </Text>
+                  <Pressable accessibilityRole="button" accessibilityLabel={t("Edit queued message")} onPress={() => editQueued(item)} style={{ padding: 2 }}>
+                    <Icon name="Pencil" size={14} color={colors.foregroundMuted} />
+                  </Pressable>
+                  <Pressable accessibilityRole="button" accessibilityLabel={t("Remove queued message")} onPress={() => removeQueued(item.id)} style={{ padding: 2 }}>
+                    <Icon name="X" size={14} color={colors.foregroundMuted} />
+                  </Pressable>
+                </View>
+              );
+            })}
           </View>
         ) : null}
+        {runningNames.length ? <SendModePicker colors={colors} mode={sendMode} onChange={setSendMode} /> : null}
         <View style={{ gap: 10, backgroundColor: colors.surface1, borderWidth: 1, borderColor: tokens.borderAccent, borderRadius: 16, paddingVertical: layout.compact ? 8 : 16, paddingHorizontal: layout.compact ? 12 : 16 }}>
           {quoted ? <QuotePreview colors={colors} quoted={quoted} onClear={() => setQuoted(null)} /> : null}
           {attachments.length > 0 || pending.length > 0 ? (
@@ -908,12 +946,12 @@ export function GroupChatPane({
                 }
                 if (pending.length > 0) return;
                 event.preventDefault();
-                enqueue();
+                void submit(alternateSendMode(sendMode));
                 return;
               }
               if (busy || pending.length > 0 || !api) return;
               event.preventDefault();
-              void send();
+              void submit(sendMode);
             }}
             style={{ width: "100%", minHeight: 22, maxHeight: 140, padding: 0, color: colors.foreground, fontSize: content(), textAlignVertical: "top", outlineWidth: 0 }}
           />
@@ -927,7 +965,7 @@ export function GroupChatPane({
               accessibilityRole="button"
               accessibilityLabel={t("Send")}
               disabled={!canSend}
-              onPress={() => void send()}
+              onPress={() => void submit()}
               style={({ pressed }) => ({ width: 28, height: 28, borderRadius: 14, alignItems: "center", justifyContent: "center", backgroundColor: canSend ? colors.accent : colors.surface2, opacity: pressed ? 0.8 : 1 })}
             >
               <Icon name="ArrowUp" size={16} color={canSend ? colors.accentForeground : colors.foregroundMuted} />

@@ -3,10 +3,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { GroupChatPane } from "../client/GroupChatPane";
 import { AppI18n } from "../client/i18n";
 import { buildRows } from "../client/chat/stream/model";
+import { clearGroupQueue } from "../client/chat/group-queue";
 import type { Bot, GroupChat, GroupChatThread } from "../shared/bot";
 import { makeBot } from "./helpers";
 
-const uiState = vi.hoisted(() => ({ api: null as unknown, running: false, hasOlder: false, loadOlder: vi.fn(), scrollToEnd: vi.fn() }));
+const uiState = vi.hoisted(() => ({ api: null as unknown, running: false, busyAgents: [] as string[], unknownAgents: [] as string[], hasOlder: false, loadOlder: vi.fn(), scrollToEnd: vi.fn() }));
 
 vi.mock("@getpaseo/plugin/client", () => ({
   useRpc: () => vi.fn(),
@@ -27,7 +28,13 @@ vi.mock("@getpaseo/plugin/client/ui", async () => {
 });
 vi.mock("react-native", () => ({ Platform: { OS: "web", select: (options: Record<string, unknown>) => options.web ?? options.default }, Pressable: "Pressable", Text: "Text", View: "View" }));
 vi.mock("../client/data", () => ({ useBotHost: () => ({ api: uiState.api as never, key: "local", label: "Mac", isLocal: true, online: true }) }));
-vi.mock("../client/useChat", () => ({ useChat: () => ({ entries: [], agent: uiState.running ? { status: "running", pendingPermissions: [] } : null, loading: false, error: null, hasOlder: uiState.hasOlder, loadingOlder: false, retrying: false, loadOlder: uiState.loadOlder, retry: vi.fn() }) }));
+vi.mock("../client/useChat", () => ({
+  useChat: (_api: unknown, agentId: string | null) => {
+    const unknown = !!agentId && uiState.unknownAgents.includes(agentId);
+    const running = uiState.running || (!!agentId && uiState.busyAgents.includes(agentId));
+    return { entries: [], agent: unknown ? null : { status: running ? "running" : "idle", pendingPermissions: [] }, loading: false, error: null, hasOlder: uiState.hasOlder, loadingOlder: false, retrying: false, loadOlder: uiState.loadOlder, retry: vi.fn() };
+  },
+}));
 vi.mock("../client/useBotSettings", () => ({ useBotSettings: () => ({ settings: { status: "loading" }, commit: vi.fn() }) }));
 vi.mock("../client/chat/stream/model", () => ({ buildRows: vi.fn(() => []) }));
 vi.mock("../client/chat/stream/rows", () => ({ RowContent: "RowContent", RowFrame: "RowFrame", RowActions: "RowActions" }));
@@ -53,9 +60,12 @@ afterEach(async () => {
   vi.mocked(buildRows).mockReturnValue([]);
   uiState.api = null;
   uiState.running = false;
+  uiState.busyAgents = [];
+  uiState.unknownAgents = [];
   uiState.hasOlder = false;
   uiState.loadOlder.mockReset();
   uiState.scrollToEnd.mockReset();
+  clearGroupQueue("room-1:thread-1");
 });
 
 const me = makeBot({ id: "bot-1", name: "Alice" });
@@ -306,7 +316,7 @@ describe("group chat pane", () => {
     expect(send.mock.calls[0]![0]).toContain("你是主智能体");
   });
 
-  it("queues on Cmd/Ctrl+Enter while the bots are running", async () => {
+  it("queues on Enter while the bots are running", async () => {
     uiState.running = true;
     const send = vi.fn(async (_prompt: string, _options: unknown) => undefined);
     uiState.api = { agents: { ref: () => ({ send }) } };
@@ -335,17 +345,71 @@ describe("group chat pane", () => {
       return preventDefault;
     };
     await type("第一条排队");
-    expect(await press({ key: "Enter", metaKey: true })).toHaveBeenCalled();
+    expect(await press({ key: "Enter" })).toHaveBeenCalled();
     await type("第二条排队");
-    await press({ key: "Enter", ctrlKey: true });
+    await press({ key: "Enter" });
     expect(send).not.toHaveBeenCalled();
     const text = root!.root.findAllByType("Text" as never).map((node) => node.props.children).flat().join(" ");
     expect(text).toContain("第一条排队");
     expect(text).toContain("第二条排队");
   });
 
+  it("steers on Cmd/Ctrl+Enter while the bots are running", async () => {
+    uiState.running = true;
+    const send = vi.fn(async (_prompt: string, _options: unknown) => undefined);
+    uiState.api = { agents: { ref: () => ({ send }) } };
+    const active = { ...thread, members: [{ botId: me.id, agentId: "agent-1" }, { botId: tester.id, agentId: "agent-2" }] };
+    const props = {
+      colors: {} as never,
+      layout: { compact: false, platform: "web" as const },
+      groupChat: { ...chat, threads: [active] },
+      thread: active,
+      leadId: me.id,
+      bots: [me, tester] as readonly Bot[],
+      library: { skills: [], mcpServers: [] },
+      localHost: { id: "local", label: "Mac" },
+      bottomInset: 0,
+      onThreads: vi.fn(),
+    };
+    await act(async () => {
+      root = create(<AppI18n><GroupChatPane {...props} /></AppI18n>);
+    });
+    await act(async () => root!.root.findByType("TextInput" as never).props.onChangeText("引导一下"));
+    await act(async () => root!.root.findByType("TextInput" as never).props.onKeyPress({ nativeEvent: { key: "Enter", metaKey: true }, preventDefault: vi.fn() }));
+    expect(send).toHaveBeenCalled();
+    expect(send.mock.calls.every((call) => (call[1] as { activeTurnBehavior?: string }).activeTurnBehavior === "steer")).toBe(true);
+  });
+
+  it("sends to idle bots and queues only the busy ones", async () => {
+    uiState.busyAgents = ["agent-1"];
+    const send = vi.fn(async (_prompt: string, _options: unknown) => undefined);
+    uiState.api = { agents: { ref: () => ({ send }) } };
+    const active = { ...thread, members: [{ botId: me.id, agentId: "agent-1" }, { botId: tester.id, agentId: "agent-2" }] };
+    const props = {
+      colors: {} as never,
+      layout: { compact: false, platform: "web" as const },
+      groupChat: { ...chat, threads: [active] },
+      thread: active,
+      leadId: me.id,
+      bots: [me, tester] as readonly Bot[],
+      library: { skills: [], mcpServers: [] },
+      localHost: { id: "local", label: "Mac" },
+      bottomInset: 0,
+      onThreads: vi.fn(),
+    };
+    await act(async () => {
+      root = create(<AppI18n><GroupChatPane {...props} /></AppI18n>);
+    });
+    await act(async () => root!.root.findByType("TextInput" as never).props.onChangeText("@everyone 新任务"));
+    await act(async () => root!.root.findByType("TextInput" as never).props.onKeyPress({ nativeEvent: { key: "Enter" }, preventDefault: vi.fn() }));
+    expect(send).toHaveBeenCalledTimes(1);
+    const text = root!.root.findAllByType("Text" as never).map((node) => node.props.children).flat().join(" ");
+    expect(text).toContain("等 Alice");
+  });
+
   it("does not drain a restored queue before the agent status is known", async () => {
     uiState.running = false;
+    uiState.unknownAgents = ["agent-1", "agent-2"];
     const send = vi.fn(async (_prompt: string, _options: unknown) => undefined);
     uiState.api = { agents: { ref: () => ({ send }) } };
     const active = { ...thread, members: [{ botId: me.id, agentId: "agent-1" }, { botId: tester.id, agentId: "agent-2" }] };
@@ -365,7 +429,7 @@ describe("group chat pane", () => {
       root = create(<AppI18n><GroupChatPane {...props} /></AppI18n>);
     });
     await act(async () => root!.root.findByType("TextInput" as never).props.onChangeText("等状态"));
-    await act(async () => root!.root.findByType("TextInput" as never).props.onKeyPress({ nativeEvent: { key: "Enter", metaKey: true }, preventDefault: vi.fn() }));
+    await act(async () => root!.root.findByType("TextInput" as never).props.onKeyPress({ nativeEvent: { key: "Enter" }, preventDefault: vi.fn() }));
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 100));
     });

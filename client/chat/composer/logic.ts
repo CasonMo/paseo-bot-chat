@@ -8,6 +8,14 @@ import type { ComposerAttachment } from "../../../shared/attachments";
 export type SendBehavior = "interrupt" | "steer" | "queue";
 export const DEFAULT_SEND_BEHAVIOR: SendBehavior = "steer";
 
+/** The two actions offered while a bot is working: hold it, or guide the current turn. */
+export type SendMode = "queue" | "steer";
+export const DEFAULT_SEND_MODE: SendMode = "queue";
+
+export function alternateSendMode(mode: SendMode): SendMode {
+  return mode === "queue" ? "steer" : "queue";
+}
+
 /** Parses a saved send preference, falling back to "steer". */
 export function parseSendBehavior(raw: string | null | undefined): SendBehavior {
   if (!raw) return DEFAULT_SEND_BEHAVIOR;

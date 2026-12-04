@@ -4,6 +4,8 @@ import { createMemoryQueue, useMemoryQueue } from "./memory-queue";
 
 export interface GroupQueuedMessage {
   id: string;
+  /** Shared with the portion sent immediately so the room shows one user message. */
+  messageId?: string;
   text: string;
   attachments: ComposerAttachment[];
   quote?: QuotedMessage | null;
@@ -39,4 +41,8 @@ export function requeueGroupMessage(key: string, message: GroupQueuedMessage): v
 
 export function useGroupQueue(key: string): GroupQueuedMessage[] {
   return useMemoryQueue(queue, key);
+}
+
+export function clearGroupQueue(key: string): void {
+  queue.clear(key);
 }

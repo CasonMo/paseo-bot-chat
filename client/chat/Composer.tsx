@@ -18,23 +18,24 @@ import { content, ui } from "../typography";
 import type { ChatPaneProps, OutgoingMessage } from "../ChatPane";
 import { CommandMenu } from "./composer/CommandMenu";
 import { ContextMeter } from "./composer/ContextMeter";
+import { SendModePicker } from "./SendModePicker";
 import { queueMessage, requeueFront, takeQueuedMessage, useDraftAttachmentPending, useDraftCreationPending, useDraftStore, useQueue, useQueuePaused } from "./composer/drafts";
 import { listenForDraftMutation, mutateDraft } from "./composer/draft-mutations";
 import { beginDraftAttachments, draftCreationGuard, isDraftAttachmentPending, isDraftCreationPending } from "./composer/draft-creation";
 import { setQueuePaused } from "./composer/queue-pause";
 import { useInputHeight } from "./composer/height";
 import {
-  activeTurnBehaviorFor,
   applyCommand,
+  alternateSendMode,
   commandQuery,
   composerDraftKey,
   contextUsage,
+  DEFAULT_SEND_MODE,
   filterCommands,
   isImeComposing,
   MIN_INPUT_HEIGHT_NATIVE,
   MIN_INPUT_HEIGHT_WEB,
   resolveActiveSendBehavior,
-  resolveAlternateAction,
   resolveDefaultAction,
   resolveEnterKey,
   resolveMaxInputHeight,
@@ -46,11 +47,11 @@ import {
   type ComposerKeyEvent,
   type QueuedMessage,
   type QueueDrainState,
-  type SendAction,
+  type SendBehavior,
+  type SendMode,
   type SlashCommand,
   withPluginCommands,
 } from "./composer/logic";
-import { useSendBehavior } from "./composer/storage";
 import { tooltip } from "../ui/Tooltip";
 import { t } from "../i18n";
 import { QuotePreview } from "./QuotePreview";
@@ -139,9 +140,12 @@ function ChatComposer({ colors, bot, host, agentId, running, layout, keyboardOpe
     onStart: agentId === null ? () => beginDraftAttachments(drafts, draftKey) : undefined,
   });
 
-  const sendBehavior = useSendBehavior();
+  const [sendMode, setSendMode] = useState<SendMode>(DEFAULT_SEND_MODE);
+  useEffect(() => {
+    if (running) setSendMode(DEFAULT_SEND_MODE);
+  }, [running]);
   const permissions: Permission[] = agent?.pendingPermissions ?? [];
-  const behavior = resolveActiveSendBehavior(sendBehavior, permissions.length > 0);
+  const behavior = resolveActiveSendBehavior(sendMode, permissions.length > 0);
   const queue = useQueue(draftKey);
   const canQueue = agentId !== null;
   const desktopWeb = layout.platform === "web" && !layout.compact;
@@ -277,7 +281,7 @@ function ChatComposer({ colors, bot, host, agentId, running, layout, keyboardOpe
 
   // ------------------------------------------------------------ sending
 
-  const deliver = async (message: { text: string; attachments: ComposerAttachment[] }) => {
+  const deliver = async (message: { text: string; attachments: ComposerAttachment[] }, behavior: SendBehavior = "queue") => {
     const typed = message.text.trim();
     // /learn only works where the plugin's tools are mounted (bots on this host).
     const outgoing = (agentId && host.isLocal ? expandLearn(typed) : null) ?? (typed || t("See the attached files."));
@@ -294,7 +298,7 @@ function ChatComposer({ colors, bot, host, agentId, running, layout, keyboardOpe
       // `activeTurnBehavior` is forwarded to the daemon as-is (send_agent_message_request).
       const options = {
         messageId,
-        activeTurnBehavior: activeTurnBehaviorFor(sendBehavior),
+        ...(behavior === "steer" || behavior === "interrupt" ? { activeTurnBehavior: behavior } : {}),
         ...(wire.images.length ? { images: wire.images } : {}),
         ...(wire.attachments.length ? { attachments: wire.attachments } : {}),
       } as PaseoAgentSendOptions;
@@ -308,7 +312,7 @@ function ChatComposer({ colors, bot, host, agentId, running, layout, keyboardOpe
   const errorMessage = (error: unknown) => (error instanceof Error && error.message ? error.message : FAILED_TO_SEND);
 
   // composer/submit.ts: clear at once so typing can continue, put everything back on failure.
-  const send = async () => {
+  const send = async (behavior: SendBehavior = "queue") => {
     if (agentId === null && (isDraftCreationPending(drafts, draftKey) || isDraftAttachmentPending(drafts, draftKey))) return;
     const body = text.trim();
     const prefix = quoted ? quotePrefix(quoted) : "";
@@ -322,7 +326,7 @@ function ChatComposer({ colors, bot, host, agentId, running, layout, keyboardOpe
     setQueuePaused(draftKey, false);
     if (drain === "paused" || drain === "stopped") setDrain("idle");
     try {
-      await deliver(message);
+      await deliver(message, behavior);
       // Give the agent a moment to report the new turn before any queued message drains.
       if (agentId && mounted.current) setDrain((current) => (current === "idle" ? "awaiting" : current));
     } catch (error) {
@@ -345,12 +349,14 @@ function ChatComposer({ colors, bot, host, agentId, running, layout, keyboardOpe
     onClearQuote?.();
   };
 
-  const run = (action: SendAction) => {
+  const run = (mode: SendMode) => {
+    const effective = resolveActiveSendBehavior(mode, permissions.length > 0);
+    const action = resolveDefaultAction({ behavior: effective, running, canQueue });
     if (action === "queue") enqueue();
-    else if (action === "send") void send();
+    else if (action === "send") void send(effective);
   };
-  const defaultAction = () => run(resolveDefaultAction({ behavior, running, canQueue }));
-  const alternateAction = () => run(resolveAlternateAction({ behavior, running, canQueue }));
+  const defaultAction = () => run(sendMode);
+  const alternateAction = () => run(alternateSendMode(sendMode));
   const handledByKeyDown = useRef(false);
 
   // Queued messages go out one at a time whenever the agent is idle (Paseo drains on "stopped running").
@@ -372,7 +378,7 @@ function ChatComposer({ colors, bot, host, agentId, running, layout, keyboardOpe
     send: async (next) => {
       setDrain("sending");
       try {
-        await deliver(next);
+        await deliver(next, "queue");
         if (mounted.current) setDrain((current) => current === "stopped" ? current : "awaiting");
         return true;
       } catch (error) {
@@ -392,7 +398,7 @@ function ChatComposer({ colors, bot, host, agentId, running, layout, keyboardOpe
     setQueuePaused(draftKey, false);
     setDrain("sending");
     try {
-      await deliver(item);
+      await deliver(item, "queue");
       if (mounted.current) setDrain((current) => current === "stopped" ? current : "awaiting");
     } catch (error) {
       requeueFront(draftKey, item);
@@ -554,6 +560,7 @@ function ChatComposer({ colors, bot, host, agentId, running, layout, keyboardOpe
               paddingHorizontal: layout.compact ? 12 : 16,
             }}
           >
+            {running ? <SendModePicker colors={colors} mode={sendMode} onChange={setSendMode} /> : null}
             {quoted ? <QuotePreview colors={colors} quoted={quoted} onClear={() => onClearQuote?.()} /> : null}
             {attachments.length > 0 || pending.length > 0 ? (
               <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
