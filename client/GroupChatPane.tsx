@@ -727,31 +727,33 @@ export function GroupChatPane({
             return (
               item.member ? (
                 <View key={item.key} style={{ width: "100%", maxWidth: CONTENT_MAX_WIDTH, alignSelf: "center", paddingHorizontal: 8, marginBottom: 10 }}>
-                  <View style={{ width: "88%", maxWidth: 720, alignSelf: "flex-start" }}>
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 4, paddingBottom: 6 }}>
-                      <Avatar avatar={item.member.bot.avatar} size={18} />
-                      <Text style={{ flex: 1, minWidth: 0, fontSize: ui(12), fontWeight: "600", color: colors.foreground }}>{item.member.bot.name}</Text>
-                      {item.chat.agent?.status === "running" || item.chat.agent?.status === "initializing" ? (
-                        <Pressable
-                          accessibilityRole="button"
-                          accessibilityLabel={t("Stop {{name}}", { name: item.member.bot.name })}
-                          onPress={() => void stop(item.member!)}
-                          style={({ pressed }) => ({ paddingHorizontal: 6, paddingVertical: 1, borderRadius: 6, backgroundColor: pressed ? colors.surface2 : "transparent" })}
-                        >
-                          <Text style={{ fontSize: ui(12), color: colors.statusDanger }}>{t("Stop")}</Text>
-                        </Pressable>
+                  <View style={{ width: "100%", maxWidth: 760, alignSelf: "flex-start", flexDirection: "row", alignItems: "flex-start", gap: 10 }}>
+                    <View style={{ paddingTop: 2 }}><Avatar avatar={item.member.bot.avatar} size={28} /></View>
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 4, paddingBottom: 6 }}>
+                        <Text style={{ flex: 1, minWidth: 0, fontSize: ui(12), fontWeight: "600", color: colors.foreground }}>{item.member.bot.name}</Text>
+                        {item.chat.agent?.status === "running" || item.chat.agent?.status === "initializing" ? (
+                          <Pressable
+                            accessibilityRole="button"
+                            accessibilityLabel={t("Stop {{name}}", { name: item.member.bot.name })}
+                            onPress={() => void stop(item.member!)}
+                            style={({ pressed }) => ({ paddingHorizontal: 6, paddingVertical: 1, borderRadius: 6, backgroundColor: pressed ? colors.surface2 : "transparent" })}
+                          >
+                            <Text style={{ fontSize: ui(12), color: colors.statusDanger }}>{t("Stop")}</Text>
+                          </Pressable>
+                        ) : null}
+                      </View>
+                      <View style={{ borderRadius: 14, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface1, overflow: "hidden" }}>
+                        <RowFrame gapBelow={6}>
+                          <RowContent row={item.row} context={context} compactBottom={false} hideActions plainAssistant />
+                        </RowFrame>
+                      </View>
+                      {item.row.kind === "assistant" && (context.quoteMessage || context.bookmarkMessage) ? (
+                        <View style={{ flexDirection: "row", alignItems: "center", gap: 4, marginTop: 4, marginLeft: 4 }}>
+                          <RowActions row={item.row} context={context} />
+                        </View>
                       ) : null}
                     </View>
-                    <View style={{ borderRadius: 14, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface1, overflow: "hidden" }}>
-                      <RowFrame gapBelow={6}>
-                        <RowContent row={item.row} context={context} compactBottom={false} hideActions plainAssistant />
-                      </RowFrame>
-                    </View>
-                    {item.row.kind === "assistant" && (context.quoteMessage || context.bookmarkMessage) ? (
-                      <View style={{ flexDirection: "row", alignItems: "center", gap: 4, marginTop: 4, marginLeft: 4 }}>
-                        <RowActions row={item.row} context={context} />
-                      </View>
-                    ) : null}
                   </View>
                 </View>
               ) : (
