@@ -12,24 +12,28 @@ import { measureAnchor, useMenu, type MenuEntry } from "../ui/Menu";
 import { tooltip } from "../ui/Tooltip";
 import { t } from "../i18n";
 import { RunningDot, UnreadCount } from "./primitives";
-import { noSelect, type Colors } from "./types";
+import { ChatRow, NewChatGhostRow } from "./rows";
+import { noSelect, type BotSidebarProps, type Colors, type Selection } from "./types";
 
 /** The installation's default admin, always at the top of the deck. */
-export function AdminBar({ colors, bot, localHost, running, unread, onOpenChat, onOpenSettings }: { colors: Colors; bot: Bot; localHost: LocalHost; running: boolean; unread: number; onOpenChat(chatId: string | null): void; onOpenSettings(chatId: string | null): void }) {
+export function AdminBar({ colors, bot, localHost, running, unread, unreadChats, touch, selection, onOpenChat, onOpenSettings, onChatMenu }: { colors: Colors; bot: Bot; localHost: LocalHost; running: boolean; unread: number; unreadChats: Readonly<Record<string, boolean>>; touch: boolean; selection: Selection | null; onOpenChat(chatId: string | null): void; onOpenSettings(chatId: string | null): void; onChatMenu: BotSidebarProps["onChatMenu"] }) {
   const [hovered, setHovered] = useState(false);
+  const [chatsOpen, setChatsOpen] = useState(false);
   const host = useBotHost(bot.hostId, localHost);
   const chats = useBotChats(host, bot.id);
+  const tokens = nativeTokens(colors);
+  const recent = (chats.data ?? []).slice(0, 5);
+  const siblings = (chats.data ?? []).map((chat) => chat.id);
   const withLatest = (open: (chatId: string | null) => void) => {
     if (chats.data) return open(chats.data[0]?.id ?? null);
     void chats.refetch().then((result) => open(result.data?.[0]?.id ?? null));
   };
   return (
+    <View style={{ marginHorizontal: 8, marginTop: 8 }}>
     <View
       onPointerEnter={() => setHovered(true)}
       onPointerLeave={() => setHovered(false)}
       style={{
-        marginHorizontal: 8,
-        marginTop: 8,
         position: "relative",
         borderRadius: 14,
         borderWidth: 1,
@@ -43,14 +47,14 @@ export function AdminBar({ colors, bot, localHost, running, unread, onOpenChat, 
         onPress={() => withLatest(onOpenChat)}
         style={({ pressed }) => ({ position: "absolute", top: 0, right: 0, bottom: 0, left: 0, borderRadius: 14, backgroundColor: pressed ? colors.surface2 : "transparent" })}
       />
-      <View pointerEvents="none" style={{ flexDirection: "row", alignItems: "center", gap: 10, padding: 9, paddingRight: 38 }}>
+      <View pointerEvents="none" style={{ flexDirection: "row", alignItems: "center", gap: 10, padding: 9, paddingRight: 84 }}>
         <View style={{ width: 32, height: 32, borderRadius: avatarRadius(bot.avatar.shape, 30), alignItems: "center", justifyContent: "center", backgroundColor: colors.surface0, borderWidth: 1, borderColor: colors.accent }}>
           <Avatar avatar={bot.avatar} size={30} />
         </View>
         <View style={{ flex: 1, minWidth: 0 }}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
             <Text numberOfLines={1} style={{ minWidth: 0, flexShrink: 1, fontSize: ui(14), fontWeight: "600", color: colors.foreground }}>{bot.name}</Text>
-            {running ? <RunningDot tokens={nativeTokens(colors)} /> : null}
+            {running ? <RunningDot tokens={tokens} /> : null}
             <UnreadCount colors={colors} count={unread} />
           </View>
           <Text numberOfLines={1} style={{ fontSize: ui(9), letterSpacing: 1, color: colors.accent }}>{t("GLOBAL ADMIN")}</Text>
@@ -59,13 +63,51 @@ export function AdminBar({ colors, bot, localHost, running, unread, onOpenChat, 
       </View>
       <Pressable
         accessibilityRole="button"
+        accessibilityLabel={t("New chat")}
+        {...tooltip(t("New chat"), "bottom")}
+        onPress={() => onOpenChat(null)}
+        style={({ pressed }) => ({ position: "absolute", right: 56, top: 0, bottom: 0, width: 24, alignItems: "center", justifyContent: "center", borderRadius: 6, zIndex: 1, backgroundColor: pressed ? colors.surface2 : "transparent" })}
+      >
+        <Icon name="Plus" size={14} color={colors.foregroundMuted} />
+      </Pressable>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={chatsOpen ? t("Hide chats") : t("Show chats")}
+        accessibilityState={{ expanded: chatsOpen }}
+        onPress={() => setChatsOpen((open) => !open)}
+        style={({ pressed }) => ({ position: "absolute", right: 32, top: 0, bottom: 0, width: 24, alignItems: "center", justifyContent: "center", borderRadius: 6, zIndex: 1, backgroundColor: pressed ? colors.surface2 : "transparent", opacity: chats.data?.length ? 1 : 0.4 })}
+      >
+        <Icon name={chatsOpen ? "ChevronDown" : "ChevronRight"} size={14} color={colors.foregroundMuted} />
+      </Pressable>
+      <Pressable
+        accessibilityRole="button"
         accessibilityLabel={t("{{name}} settings", { name: bot.name })}
         {...tooltip(t("Bot settings"), "bottom")}
         onPress={() => onOpenSettings(chats.data?.[0]?.id ?? null)}
-        style={({ pressed }) => ({ position: "absolute", right: 8, top: 0, bottom: 0, width: 24, alignItems: "center", justifyContent: "center", borderRadius: 6, backgroundColor: pressed ? colors.surface2 : "transparent" })}
+        style={({ pressed }) => ({ position: "absolute", right: 8, top: 0, bottom: 0, width: 24, alignItems: "center", justifyContent: "center", borderRadius: 6, zIndex: 1, backgroundColor: pressed ? colors.surface2 : "transparent" })}
       >
         <Icon name="Settings2" size={14} color={colors.foregroundMuted} />
       </Pressable>
+    </View>
+      {chatsOpen ? (
+        <View style={{ paddingTop: 2 }}>
+          {recent.map((chat) => (
+            <ChatRow
+              key={chat.id}
+              colors={colors}
+              tokens={tokens}
+              chat={chat}
+              bot={bot}
+              selected={selection?.botId === bot.id && selection.chatId === chat.id}
+              unread={!!unreadChats[chat.id]}
+              touch={touch}
+              onPress={() => onOpenChat(chat.id)}
+              onMenu={(anchor, source) => onChatMenu(bot, chat, anchor, source, { siblings, pinned: false })}
+            />
+          ))}
+          <NewChatGhostRow colors={colors} tokens={tokens} indent={24} selected={selection?.botId === bot.id && selection.chatId === null} onPress={() => onOpenChat(null)} />
+        </View>
+      ) : null}
     </View>
   );
 }

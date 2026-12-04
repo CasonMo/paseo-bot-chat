@@ -10,8 +10,9 @@ Bot Chat: personal bots and group rooms for Paseo. Each bot has its own standing
 - Room tasks: a room-level ledger with todo, doing, review, done and blocked states. Each task names one bot and opens its own task topic with only that assignee; the room header shows the open count, and bots can create tasks or report status and notes with their task tools. A task created by a bot gets its topic the next time the room is opened.
 - Global admin: the first run creates a pinned AdminBot. It receives the full bot,
   team and room roster in its prompt, can propose changes to anything, and cannot
-  be deleted or archived. Its card always resumes the latest chat; the gear icon
-  opens its settings. Rename it or hide it from the sidebar if needed.
+  be deleted or archived. Its card always resumes the latest chat; its chevron lists
+  the admin's chats, + starts a new one, and the gear opens its settings. Rename it
+  or hide it from the sidebar if needed.
 - Skills and tools: one library of skills and MCP servers, switched on per bot. Skills can be imported from GitHub and MCP servers from Claude Code, Claude Desktop or Cursor. Send /learn after a task and the bot writes up what worked as a skill.
 - Connected apps: Gmail, Slack, Notion and other apps from Composio's catalog, with several named accounts per app and per-bot limits on which tools a bot may use.
 - Paseo tools: bots can start other agents, open workspaces and terminals, set up schedules and use the browser.

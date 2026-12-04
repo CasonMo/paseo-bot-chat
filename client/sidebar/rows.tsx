@@ -225,7 +225,7 @@ interface ChatRowProps {
 }
 
 /** Paseo's workspace row (sidebar-workspace-list.tsx workspaceRow + sidebar-workspace-row-content.tsx). */
-const ChatRow = memo(function ChatRow({ colors, tokens, chat, bot, selected, unread, touch, hoisted, onPress, onMenu }: ChatRowProps) {
+export const ChatRow = memo(function ChatRow({ colors, tokens, chat, bot, selected, unread, touch, hoisted, onPress, onMenu }: ChatRowProps) {
   const [hovered, setHovered] = useState(false);
   const kebabRef = useRef<View>(null);
   const bucket = chatBucket(chat);

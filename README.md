@@ -29,7 +29,7 @@ Synthetic UI renders with example data:
 - Room tasks: a shared ledger per room. Each task has a title, brief, assignee, status and its own task topic; bots can create tasks and report progress. Bot-created tasks get their topic when the room is next opened.
 - A default global **AdminBot**, pinned at the top: it knows the whole roster and
   manages bots, teams and rooms by proposal. It cannot be deleted.
-  Its card always resumes the latest chat; the gear icon opens its settings.
+  Its card always resumes the latest chat; the chevron lists its chats, + starts a new one, and the gear opens its settings.
 - Multiple topics (threads) per room, each with its own Paseo agents and history.
 - Room and topic menus for renaming and deleting without losing bot definitions.
 - Per-turn folding of thinking and tool activity; final answers stay visible.

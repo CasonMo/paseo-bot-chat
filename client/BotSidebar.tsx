@@ -59,7 +59,7 @@ export function BotSidebar(props: BotSidebarProps) {
         <BotTeamBrand colors={colors} />
       </View>
       {available.length || query ? <View style={{ paddingHorizontal: 8, paddingTop: 8, paddingBottom: 6 }}><SearchField colors={colors} value={query} onChangeText={setQuery} placeholder={t("Find bots…")} /></View> : null}
-      {props.adminBot ? <AdminBar colors={colors} bot={props.adminBot} localHost={props.localHost} running={!!props.unread.runningBots[props.adminBot.id]} unread={props.unread.bots[props.adminBot.id] ?? 0} onOpenChat={props.onOpenAdminChat} onOpenSettings={props.onOpenAdminSettings} /> : null}
+      {props.adminBot ? <AdminBar colors={colors} bot={props.adminBot} localHost={props.localHost} running={!!props.unread.runningBots[props.adminBot.id]} unread={props.unread.bots[props.adminBot.id] ?? 0} unreadChats={props.unread.chats} touch={props.touch} selection={props.selection} onOpenChat={props.onOpenAdminChat} onOpenSettings={props.onOpenAdminSettings} onChatMenu={props.onChatMenu} /> : null}
       <ScrollView
         ref={listRef}
         testID="bots-chat-list"
