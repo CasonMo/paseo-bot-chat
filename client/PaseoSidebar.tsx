@@ -3,7 +3,8 @@ import { SidebarRow } from "@getpaseo/plugin/client/ui";
 import { Text, View } from "react-native";
 import { BOT_TEAM_SIDEBAR_ICON } from "./brand-icon";
 import { AppI18n, t } from "./i18n";
-import { withAlpha } from "./native";
+import { nativeTokens, withAlpha } from "./native";
+import { ChatStatusSlot } from "./sidebar/status";
 import { ui } from "./typography";
 import { useUnreadCounts } from "./unread";
 
@@ -24,6 +25,9 @@ function UnreadBadge({ count, tone }: { count: number; tone: string }) {
 export function PaseoBotTeamSidebar({ currentScreen, openScreen, host, theme }: PluginSidebarItemProps) {
   const unread = useUnreadCounts({ id: host.id, label: host.label });
   const tone = unread.action > 0 ? theme.colors.statusDanger : theme.colors.accent;
+  const tokens = nativeTokens(theme.colors);
+  const running = Object.keys(unread.runningBots).length > 0 || Object.keys(unread.runningRooms).length > 0;
+  const completed = Math.max(0, unread.total - unread.action);
   return (
     <AppI18n>
       <SidebarRow
@@ -31,7 +35,13 @@ export function PaseoBotTeamSidebar({ currentScreen, openScreen, host, theme }: 
         label="Bot Chat"
         active={currentScreen?.screenId === "bots" || currentScreen?.screenId.startsWith("bot-")}
         onPress={() => openScreen({ screenId: "bots" })}
-        trailing={unread.total > 0 ? <UnreadBadge count={unread.total} tone={tone} /> : null}
+        trailing={running || completed > 0 || unread.total > 0 ? (
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+            {running ? <ChatStatusSlot colors={theme.colors} tokens={tokens} bucket="running" /> : null}
+            {completed > 0 ? <ChatStatusSlot colors={theme.colors} tokens={tokens} bucket="attention" /> : null}
+            {unread.total > 0 ? <UnreadBadge count={unread.total} tone={tone} /> : null}
+          </View>
+        ) : null}
       />
     </AppI18n>
   );

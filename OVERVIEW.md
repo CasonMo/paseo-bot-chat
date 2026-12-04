@@ -20,7 +20,7 @@ Bot Chat: personal bots and group rooms for Paseo. Each bot has its own standing
 - Language: the whole surface follows Paseo's app language, with English and Chinese (`zh`, `zh-CN`) resources; other locales fall back to English.
 - Avatars: built-in offline 32×32 pixel animals for bots (12 species, seed-derived expression and accessory variants) and pixel crests for teams, so the two never read as the same kind of mark. Customize the seed, palette and shape, use an image URL, or upload a picture on web clients. No image service or API key is needed.
 - Navigation: one Bots entry in Paseo's sidebar, with search and pinned bots inside the Bots list. Clicking a bot opens its latest chat and clicking a room opens its latest topic; the chevron expands the full chat or topic list. The Bots header has New bot and list options (Manage routines, display preferences); the footer switches teams, imports or exports a team file, and opens Skills & Tools and Bot Chat settings.
-- Unread: the Bots sidebar entry shows how many bot chats and group topics have a reply you haven't opened. Opening a chat or topic marks it read; permission requests and errors count too, and turn the badge red. A blue ring on a bot or room avatar, or a blue dot on a topic, marks an agent that is working.
+- Unread: the Bots sidebar entry shows how many bot chats and group topics have a reply you haven't opened. Opening a chat or topic marks it read; permission requests and errors count too, and turn the badge red. A blue ring on a bot or room avatar, or a blue dot on a topic, marks an agent that is working. Paseo's Bot Chat sidebar entry shows a blue ring while any chat is working and a green dot when a reply is ready.
 
 ## Architecture
 
