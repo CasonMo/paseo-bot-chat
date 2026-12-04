@@ -26,6 +26,7 @@ Synthetic UI renders with example data:
 - Room-style message blocks: your messages on the right with a fixed pixel person avatar, bot replies on the left with the bot's avatar, and quote/save actions outside the block.
 - Sidebar: clicking a bot opens its latest chat and clicking a room opens its latest topic; the chevron expands the full chat or topic list.
 - The Bot Chat entry in Paseo's sidebar shows a blue ring while a chat is working and a green dot when a reply is ready.
+- Status colors stay consistent across the sidebar, team map, tasks and routines: blue = working, green = done or ready, amber = needs input, red = failed, grey = idle or stopped.
 - English and Chinese UI that follows Paseo's app language.
 - Group rooms above the bot list, with collapsible sections.
 - In a room, busy bots queue a new message while idle bots process it immediately; the queue is shared across devices, and each queued message can be steered independently.

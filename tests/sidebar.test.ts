@@ -32,6 +32,11 @@ describe("displayBucket", () => {
     expect(displayBucket({ ...base, status: "running" }, false)).toBe("running");
     expect(displayBucket({ ...base, pendingPermissions: [{}] }, false)).toBe("needs_input");
   });
+
+  it("shows an ordinary unread reply as ready to review", () => {
+    expect(displayBucket({ ...base, requiresAttention: false }, true)).toBe("attention");
+    expect(displayBucket({ ...base, requiresAttention: false }, false)).toBe("done");
+  });
 });
 
 describe("aggregateBuckets", () => {

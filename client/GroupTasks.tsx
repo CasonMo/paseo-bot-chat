@@ -9,7 +9,7 @@ import { GROUP_TASK_STATUSES, openTaskCount, type GroupTask, type GroupTaskStatu
 import { groupTaskCreateRpc, groupTaskDeleteRpc, groupTaskUpdateRpc, groupTasksRpc } from "../shared/rpc";
 import { Avatar } from "./Avatar";
 import { Button, InputField, TextAreaField } from "./panel/controls";
-import { confirmDialog, errorText } from "./native";
+import { confirmDialog, errorText, nativeTokens } from "./native";
 import { ui } from "./typography";
 import { t } from "./i18n";
 
@@ -24,11 +24,12 @@ const STATUS_LABEL: Record<GroupTaskStatus, string> = {
 };
 
 function statusColor(colors: Colors, status: GroupTaskStatus): string {
+  const tokens = nativeTokens(colors);
   switch (status) {
-    case "doing": return colors.statusWarning;
-    case "review": return colors.accent;
-    case "done": return colors.statusSuccess;
-    case "blocked": return colors.statusDanger;
+    case "doing": return tokens.statusDotRunning;
+    case "review": return tokens.statusDotWarning;
+    case "done": return tokens.statusDotSuccess;
+    case "blocked": return tokens.statusDotDanger;
     case "todo": return colors.foregroundMuted;
   }
 }

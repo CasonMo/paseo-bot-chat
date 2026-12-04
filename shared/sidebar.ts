@@ -21,13 +21,11 @@ export function chatBucket(agent: ChatBucketInput): ChatBucket {
   return "done";
 }
 
-/**
- * Paseo clears attention when the workspace is viewed. The plugin only writes a
- * read marker, so a read chat's attention dot would otherwise outlive the visit.
- */
+/** A finished unread reply is ready to review; reading it falls back to done. */
 export function displayBucket(agent: ChatBucketInput, unread: boolean): ChatBucket {
   const bucket = chatBucket(agent);
-  return bucket === "attention" && !unread ? "done" : bucket;
+  if (bucket === "running" || bucket === "needs_input" || bucket === "failed") return bucket;
+  return unread ? "attention" : "done";
 }
 
 /**

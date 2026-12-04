@@ -277,7 +277,6 @@ export const ChatRow = memo(function ChatRow({ colors, tokens, chat, bot, select
             <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, fontSize: ui(13), fontWeight: selected ? "500" : "400", lineHeight: 20, color: colors.foreground, opacity: hovered || selected ? 1 : 0.78 }}>
               {title}
             </Text>
-            {unread ? <View accessibilityLabel={t("Unread")} style={{ width: 6, height: 6, borderRadius: 3, marginTop: 7, backgroundColor: colors.accent }} /> : null}
             {touch ? <View style={{ width: 18, height: 20 }} /> : null}
           </View>
           {hoisted ? (

@@ -10,7 +10,7 @@ import { CardButton } from "./ui";
 type Colors = PluginTheme["colors"];
 
 const STATUS: Record<RunCard["status"], { label: string; variant: BadgeVariant }> = {
-  running: { label: "Running", variant: "muted" },
+  running: { label: "Running", variant: "running" },
   succeeded: { label: "Done", variant: "success" },
   failed: { label: "Failed", variant: "error" },
   canceled: { label: "Stopped", variant: "muted" },

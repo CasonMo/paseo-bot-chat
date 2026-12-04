@@ -275,7 +275,8 @@ export function SearchField({ colors, value, onChangeText, placeholder }: { colo
 
 /** Paseo's Alert at size sm: 1px tinted border, transparent fill, 14pt icon, muted body. */
 export function Alert({ colors, variant = "default", title, description, actionLabel, onAction }: { colors: Colors; variant?: "default" | "warning" | "error"; title?: string; description?: string | string[]; actionLabel?: string; onAction?(): void }) {
-  const accent = variant === "warning" ? colors.statusWarning : variant === "error" ? colors.statusDanger : null;
+  const tokens = nativeTokens(colors);
+  const accent = variant === "warning" ? tokens.statusDotWarning : variant === "error" ? tokens.statusDotDanger : null;
   const icon = variant === "warning" ? "AlertTriangle" : variant === "error" ? "CircleX" : null;
   const lines = description === undefined ? [] : Array.isArray(description) ? description : [description];
   const body = lines.map((line, index) => (
@@ -299,12 +300,12 @@ export function Alert({ colors, variant = "default", title, description, actionL
   );
 }
 
-export type BadgeVariant = "success" | "warning" | "error" | "muted";
+export type BadgeVariant = "running" | "success" | "warning" | "error" | "muted";
 
 /** Paseo's StatusBadge: surface3 pill, or the status tint (12% light / 16% dark) with the status text. */
 export function StatusBadge({ colors, label, variant = "muted" }: { colors: Colors; label: string; variant?: BadgeVariant }) {
   const tokens = nativeTokens(colors);
-  const status = variant === "success" ? colors.statusSuccess : variant === "warning" ? colors.statusWarning : variant === "error" ? colors.statusDanger : null;
+  const status = variant === "running" ? tokens.statusDotRunning : variant === "success" ? tokens.statusDotSuccess : variant === "warning" ? tokens.statusDotWarning : variant === "error" ? tokens.statusDotDanger : null;
   return (
     <View
       style={{
@@ -511,6 +512,7 @@ export function SectionLink({ colors, label, icon = "Plus", onPress }: { colors:
 
 /** Muted 12pt text for a section header's trailing slot (counters, totals). */
 export function SectionMeta({ colors, text, tone }: { colors: Colors; text: string; tone?: "warning" | "danger" }) {
-  const color = tone === "danger" ? colors.statusDanger : tone === "warning" ? colors.statusWarning : colors.foregroundMuted;
+  const tokens = nativeTokens(colors);
+  const color = tone === "danger" ? tokens.statusDotDanger : tone === "warning" ? tokens.statusDotWarning : colors.foregroundMuted;
   return <Text style={{ fontSize: ui(12), color }}>{text}</Text>;
 }

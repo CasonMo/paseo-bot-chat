@@ -132,9 +132,9 @@ function Placeholder({ colors, text }: { colors: Colors; text: string }) {
 }
 
 const STATUS: Partial<Record<ReturnType<typeof chatBucket>, { label: string; color: (colors: Colors) => string }>> = {
-  running: { label: "Working", color: (colors) => colors.statusSuccess },
-  needs_input: { label: "Waiting for you", color: (colors) => colors.statusWarning },
-  failed: { label: "Failed", color: (colors) => colors.statusDanger },
+  running: { label: "Working", color: (colors) => nativeTokens(colors).statusDotRunning },
+  needs_input: { label: "Waiting for you", color: (colors) => nativeTokens(colors).statusDotWarning },
+  failed: { label: "Failed", color: (colors) => nativeTokens(colors).statusDotDanger },
 };
 
 function BotCard({ colors, bot, lead, localHost, onPress }: { colors: Colors; bot: Bot; lead: boolean; localHost: LocalHost; onPress(): void }) {
