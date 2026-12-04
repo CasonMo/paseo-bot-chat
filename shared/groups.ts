@@ -75,6 +75,17 @@ export function withoutBot(groups: readonly BotGroup[], botId: string, now: stri
   );
 }
 
+/** Remove a bot and everything that points at it; optional collections stay JSON-safe for settings saves. */
+export function removeBotFromSettings(values: BotSettingsValues, botId: string, now: string): BotSettingsValues {
+  return {
+    ...values,
+    bots: values.bots.filter((bot) => bot.id !== botId),
+    history: values.history.filter((entry) => entry.botId !== botId),
+    bookmarks: (values.bookmarks ?? []).filter((entry) => entry.botId !== botId),
+    groups: withoutBot(values.groups ?? [], botId, now),
+  };
+}
+
 // ------------------------------------------------------------------ tabs
 
 /** The tab of the bots that aren't on a team. */

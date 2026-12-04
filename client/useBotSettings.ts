@@ -23,6 +23,7 @@ export function useBotSettings() {
 
   const commit = (mutate: (values: BotSettingsValues) => BotSettingsValues): Promise<boolean> => {
     const run = async () => {
+      let lastError: string | null = null;
       for (let attempt = 0; attempt < 3; attempt++) {
         const current = latest.current;
         if (current.status !== "ready") return false;
@@ -31,10 +32,14 @@ export function useBotSettings() {
           await new Promise((resolve) => setTimeout(resolve, 0));
           return true;
         }
-        await current.reload();
+        // Let the mutation error land in state before reload clears it.
         await new Promise((resolve) => setTimeout(resolve, 50));
+        const failed = latest.current;
+        lastError = failed.status === "ready" ? failed.saveError : lastError;
+        await current.reload();
+        await new Promise((resolve) => setTimeout(resolve, 100));
       }
-      toast.error(latest.current.saveError ?? "Couldn't save bots. Try again.");
+      toast.error(lastError ?? latest.current.saveError ?? "Couldn't save bots. Try again.");
       return false;
     };
     const result = queue.current.then(run).catch((error: unknown) => {

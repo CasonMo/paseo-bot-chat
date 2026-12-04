@@ -1,7 +1,7 @@
 import { copyText, type useToast } from "@getpaseo/plugin/client/ui";
 import { newBotId, type Bot, type BotGroup, type BotListUi, type BotSettingsValues } from "../../shared/bot";
 import type { TeamTab } from "../../shared/groups";
-import { withoutBot } from "../../shared/groups";
+import { removeBotFromSettings } from "../../shared/groups";
 import { randomSeed } from "../../shared/random";
 import { listAllBotAgents } from "../chat-directory";
 import type { BotHost } from "../data";
@@ -80,13 +80,7 @@ export function createBotActions({ listed, openTab, selection, routed, commit, f
       toast.error(t("Failed to archive the bot's chats: {{error}}", { error: errorText(error) }));
       return;
     }
-    const ok = await commit((values) => ({
-      ...values,
-      bots: values.bots.filter((entry) => entry.id !== bot.id),
-      history: values.history.filter((entry) => entry.botId !== bot.id),
-      bookmarks: values.bookmarks?.filter((entry) => entry.botId !== bot.id),
-      groups: withoutBot(values.groups ?? [], bot.id, new Date().toISOString()),
-    }));
+    const ok = await commit((values) => removeBotFromSettings(values, bot.id, new Date().toISOString()));
     if (!ok) return;
     if (selection?.botId === bot.id) setSelection(null);
     updateUi((current) => {
