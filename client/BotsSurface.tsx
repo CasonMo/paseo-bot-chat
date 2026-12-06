@@ -183,6 +183,8 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
     openTab,
     updateUi,
   });
+  const selectionStateRef = useRef(selection);
+  selectionStateRef.current = selection;
 
   const roomActions = useRoomActions({
     groupChats,
@@ -464,7 +466,8 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
       onStarted={(chatId) => {
         rememberStartedChat(host.id, params.draftId, chatId);
         // Finish the originating draft without interrupting a different bot or chat.
-        if (selection.botId !== selectedBot.id || selection.chatId !== null) return;
+        const live = selectionStateRef.current;
+        if (!live || live.botId !== selectedBot.id || live.chatId !== null) return;
         const next = { botId: selectedBot.id, chatId };
         if (surfaceVisibility.isVisible()) select(next);
         else setSelection(next);
@@ -491,6 +494,7 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
       library={library}
       localHost={localHost}
       bottomInset={bottomInset}
+      typeVersion={typeVersion}
       onBack={layout.compact && !routed ? () => { setOpenGroupChatId(null); setOpenThreadId(null); } : undefined}
       onOpenBotChat={(botId, chatId) => select({ botId, chatId })}
       onOpenThread={(threadId) => setOpenThreadId(threadId)}

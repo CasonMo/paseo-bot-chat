@@ -1,7 +1,7 @@
 import type { ComposerAttachment } from "../../../shared/attachments";
 import type { QuotedMessage } from "../quote";
 import type { DraftStorage } from "../../device-store";
-import { draftsWithinLimits, isDraftEmpty, parseDrafts, type ComposerDraft } from "./logic";
+import { draftsJsonWithinLimits, isDraftEmpty, parseDrafts, type ComposerDraft } from "./logic";
 
 const DRAFTS_KEY = "@paseo-bot-chat:composer-drafts";
 const MAX_TOMBSTONES = 200;
@@ -42,6 +42,7 @@ export class ComposerDraftStore {
   private loaded = false;
   private loading: Promise<void> | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
+  private flushing: Promise<void> | null = null;
   private listeners = new Set<() => void>();
 
   constructor(private readonly storage: DraftStorage) {
@@ -100,8 +101,8 @@ export class ComposerDraftStore {
     this.schedulePersist();
   }
 
-  private mirrorJson(): string {
-    return JSON.stringify({ version: 2, updatedAt: this.mirrorAt, drafts: this.drafts, deleted: Object.fromEntries(this.deleted) });
+  private mirrorJson(draftsJson: string): string {
+    return `{"version":2,"updatedAt":${this.mirrorAt},"drafts":${draftsJson},"deleted":${JSON.stringify(Object.fromEntries(this.deleted))}}`;
   }
 
   private schedulePersist(): void {
@@ -110,15 +111,22 @@ export class ComposerDraftStore {
   }
 
   async flush(): Promise<void> {
+    if (this.flushing) return this.flushing;
+    this.flushing = this.flushOnce().finally(() => { this.flushing = null; });
+    return this.flushing;
+  }
+
+  private async flushOnce(): Promise<void> {
     if (this.timer) { clearTimeout(this.timer); this.timer = null; }
     try {
       await this.load();
-      if (!draftsWithinLimits(this.drafts)) {
+      const json = JSON.stringify(this.drafts);
+      if (!draftsJsonWithinLimits(json, Object.keys(this.drafts).length)) {
         throw new Error("This draft is too large to save. Its full text is still here; shorten it or send it before leaving.");
       }
       this.mirrorAt = Date.now();
-      this.storage.writeItemSync?.(DRAFTS_KEY, this.mirrorJson());
-      await this.storage.writeItem(DRAFTS_KEY, JSON.stringify(this.drafts));
+      this.storage.writeItemSync?.(DRAFTS_KEY, this.mirrorJson(json));
+      await this.storage.writeItem(DRAFTS_KEY, json);
     } catch (error) {
       this.storage.reportError?.(error);
       throw error;

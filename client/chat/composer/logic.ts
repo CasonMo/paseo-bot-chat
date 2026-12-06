@@ -162,10 +162,9 @@ export function isDraftEmpty(draft: { text: string; attachments: readonly unknow
 const MAX_DRAFTS = 50;
 const MAX_DRAFT_BYTES = 2 * 1024 * 1024;
 
-/** Whether the whole draft map fits the document budget; oversized drafts are rejected, not trimmed. */
-export function draftsWithinLimits(drafts: Record<string, ComposerDraft>): boolean {
-  const entries = Object.entries(drafts).filter(([, draft]) => !isDraftEmpty(draft));
-  return entries.length <= MAX_DRAFTS && utf8Length(JSON.stringify(Object.fromEntries(entries))) <= MAX_DRAFT_BYTES;
+/** Whether an already-serialized draft map fits the document budget; oversized drafts are rejected, not trimmed. */
+export function draftsJsonWithinLimits(json: string, count: number): boolean {
+  return count <= MAX_DRAFTS && utf8Length(json) <= MAX_DRAFT_BYTES;
 }
 
 function isAttachment(value: unknown): value is ComposerAttachment {

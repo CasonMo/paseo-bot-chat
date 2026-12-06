@@ -77,6 +77,7 @@ export function GroupChatPane({
   library,
   localHost,
   bottomInset,
+  typeVersion = 0,
   onBack,
   onOpenBotChat,
   onOpenThread,
@@ -93,6 +94,7 @@ export function GroupChatPane({
   library: Library;
   localHost: LocalHost;
   bottomInset: number;
+  typeVersion?: number;
   onBack?(): void;
   onOpenBotChat?(botId: string, chatId: string): void;
   onOpenThread?(threadId: string): void;
@@ -136,6 +138,11 @@ export function GroupChatPane({
   toastRef.current = toast;
   const commitRef = useRef(commit);
   commitRef.current = commit;
+  const onThreadsRef = useRef(onThreads);
+  onThreadsRef.current = onThreads;
+  const onOpenBotChatRef = useRef(onOpenBotChat);
+  onOpenBotChatRef.current = onOpenBotChat;
+  const openBotChat = useCallback((botId: string, chatId: string) => onOpenBotChatRef.current?.(botId, chatId), []);
   const touchedDraft = useRef(false);
   const setDraftValue = (text: string) => {
     touchedDraft.current = true;
@@ -334,8 +341,8 @@ export function GroupChatPane({
     const member = thread.members.find((entry) => entry.botId === botId);
     if (!member || member.agentId || adopted.current.has(botId)) return;
     adopted.current.add(botId);
-    void onThreads({ [botId]: agentId }).then((ok) => { if (!ok) adopted.current.delete(botId); });
-  }, [thread, onThreads]);
+    void onThreadsRef.current({ [botId]: agentId }).then((ok) => { if (!ok) adopted.current.delete(botId); });
+  }, [thread]);
 
   const turnKeyOf = (item: GroupRow) => (item.member ? `${item.member.bot.id}:${item.row.turnId ?? "turn"}` : item.key);
   type DisplayRow = { kind: "row"; item: GroupRow } | { kind: "process"; turnKey: string; name: string; count: number; key: string };
@@ -739,7 +746,7 @@ export function GroupChatPane({
               .catch((error) => toastRef.current.error(errorText(error)));
           }
         : undefined,
-      openBotChat: onOpenBotChat,
+      openBotChat,
       adoptRoomAgent,
     };
     if (item.process) {
@@ -791,7 +798,7 @@ export function GroupChatPane({
         </View>
       )
     );
-  }), [displayRows, expandedProcess, savedBookmarks, colors, layout.compact, host.key, groupChat, thread, onOpenBotChat, adoptRoomAgent, stop, setQuotedValue, toggleProcess]);
+  }), [displayRows, expandedProcess, savedBookmarks, colors, layout.compact, host.key, groupChat, thread, typeVersion, openBotChat, adoptRoomAgent, stop, setQuotedValue, toggleProcess]);
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.surface0 }}>

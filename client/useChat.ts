@@ -32,6 +32,8 @@ export interface ChatState {
 
 /** Paseo's TIMELINE_FETCH_PAGE_SIZE (timeline/timeline-fetch-policy.ts). */
 const TIMELINE_PAGE_SIZE = 40;
+/** Coalesce visibility/focus refreshes; a room mounts one useChat per member. */
+const visibleRefreshes = new Map<string, number>();
 
 /** A chat's whole timeline, oldest first, page by page (a transcript needs all of it). */
 export async function fullTimeline(api: PaseoApi, agentId: string): Promise<ChatEntry[]> {
@@ -234,7 +236,11 @@ export function useChat(api: PaseoApi | null, agentId: string | null, restoreCar
     const doc = (globalThis as { document?: VisibilityTarget }).document;
     const win = (globalThis as { window?: VisibilityTarget }).window;
     const refreshWhenVisible = () => {
-      if (!doc || doc.visibilityState === "visible") void sync("tail");
+      if (doc && doc.visibilityState !== "visible") return;
+      const now = Date.now();
+      if (now - (visibleRefreshes.get(agentId) ?? 0) < 500) return;
+      visibleRefreshes.set(agentId, now);
+      void sync("tail");
     };
     doc?.addEventListener("visibilitychange", refreshWhenVisible);
     win?.addEventListener("focus", refreshWhenVisible);

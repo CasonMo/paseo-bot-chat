@@ -23,7 +23,7 @@ export function PaseoBotTeamSidebar({ currentScreen, openScreen, host, theme }: 
         label="Bot Chat"
         active={currentScreen?.screenId === "bots" || currentScreen?.screenId.startsWith("bot-")}
         onPress={() => openScreen({ screenId: "bots" })}
-        trailing={running || completed > 0 ? (
+        trailing={running || needsInput || completed > 0 ? (
           <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
             {running ? <ChatStatusSlot colors={theme.colors} tokens={tokens} bucket="running" /> : null}
             {needsInput ? <ChatStatusSlot colors={theme.colors} tokens={tokens} bucket="needs_input" /> : completed > 0 ? <ChatStatusSlot colors={theme.colors} tokens={tokens} bucket="attention" /> : null}
