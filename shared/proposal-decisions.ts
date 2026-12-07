@@ -11,7 +11,7 @@ export interface PreparedProposalDecision {
 }
 
 /** The decision and its settings changes share one compare-and-swap write. */
-export function applyProposalDecision(current: BotSettingsValues, prepared: PreparedProposalDecision, status: ProposalDecision, now = new Date().toISOString()): BotSettingsValues {
+export function applyProposalDecision(current: BotSettingsValues, prepared: PreparedProposalDecision, status: ProposalDecision, now = new Date().toISOString(), mainTopicTitle = "Main topic"): BotSettingsValues {
   const { proposal, skill } = prepared;
   const receipts = current.proposalDecisions ?? [];
   const existing = receipts.find((entry) => entry.id === proposal.id);
@@ -27,7 +27,7 @@ export function applyProposalDecision(current: BotSettingsValues, prepared: Prep
   let values = current;
   if (status === "accepted") {
     if (proposal.kind === "changes") {
-      values = applyChanges(current, proposal.data.changes, { now, provider: proposal.data.provider });
+      values = applyChanges(current, proposal.data.changes, { now, provider: proposal.data.provider, mainTopicTitle });
     } else {
       const bot = current.bots.find((entry) => entry.id === proposal.botId);
       if (!bot) throw new Error("The bot that proposed this no longer exists.");

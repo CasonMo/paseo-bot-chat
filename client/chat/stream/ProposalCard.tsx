@@ -1,14 +1,14 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import { useRpc } from "@getpaseo/plugin/client";
+import { usePaseo, useRpc } from "@getpaseo/plugin/client";
 import { useToast } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { Text, View } from "react-native";
-import type { Bot } from "../../../shared/bot";
+import type { Bot, BotSettingsValues } from "../../../shared/bot";
 import { changeWarnings, describeChange } from "../../../shared/changes";
 import type { Proposal, ProposalDecision } from "../../../shared/proposals";
 import { upcomingRuns } from "../../../shared/routines";
-import { proposalAcceptRpc, proposalDismissRpc, proposalGetRpc, proposalPrepareRpc } from "../../../shared/rpc";
+import { groupTaskClearRoomRpc, groupTaskUpdateRpc, groupTasksRpc, proposalAcceptRpc, proposalDismissRpc, proposalGetRpc, proposalPrepareRpc } from "../../../shared/rpc";
 import { scanSkillText, skillBody } from "../../../shared/skills";
 import { skillQueryKey } from "../../library/SkillPage";
 import { errorText } from "../../native";
@@ -38,6 +38,10 @@ export function ProposalCard({ colors, compact, proposalId }: { colors: Colors; 
   const accept = useRpc(proposalAcceptRpc);
   const prepare = useRpc(proposalPrepareRpc);
   const dismiss = useRpc(proposalDismissRpc);
+  const clearRoomTasks = useRpc(groupTaskClearRoomRpc);
+  const listTasks = useRpc(groupTasksRpc);
+  const updateTask = useRpc(groupTaskUpdateRpc);
+  const api = usePaseo();
   const queryClient = useQueryClient();
   const toast = useToast();
   const { settings, latest, commit } = useBotSettings();
@@ -68,6 +72,38 @@ export function ProposalCard({ colors, compact, proposalId }: { colors: Colors; 
         ? routineView(proposal, bot)
         : changesView(proposal);
 
+  const cleanupAcceptedChanges = async (accepted: Proposal, before: BotSettingsValues) => {
+    if (accepted.kind !== "changes") return;
+    const findRoom = (ref: string) => (before.groupChats ?? []).find((room) => room.id === ref || room.name.trim().toLowerCase() === ref.trim().toLowerCase());
+    const botId = (ref: string) => before.bots.find((entry) => entry.id === ref || entry.name.trim().toLowerCase() === ref.trim().toLowerCase())?.id;
+    for (const change of accepted.data.changes) {
+      if (change.type === "delete_room") {
+        const room = findRoom(change.room);
+        if (!room) continue;
+        await clearRoomTasks({ roomId: room.id }).catch((error: unknown) => toast.error(t("Couldn't clear room tasks: {{error}}", { error: errorText(error) })));
+        const agentIds = room.threads.flatMap((thread) => thread.members.flatMap((member) => (member.agentId ? [member.agentId] : [])));
+        if (api && agentIds.length) {
+          const results = await Promise.allSettled(agentIds.map((agentId) => api.agents.ref(agentId).archive()));
+          const failed = results.filter((result) => result.status === "rejected").length;
+          if (failed) toast.error(t("{{count}} chats couldn't be archived.", { count: failed }));
+        }
+      }
+      if (change.type === "update_room" && change.remove_members?.length) {
+        const room = findRoom(change.room);
+        const removed = new Set(change.remove_members.map(botId).filter((id): id is string => !!id));
+        if (!room || !removed.size) continue;
+        try {
+          const { tasks } = await listTasks({ roomId: room.id });
+          for (const task of tasks) {
+            if (task.assigneeBotId && removed.has(task.assigneeBotId)) await updateTask({ id: task.id, assigneeBotId: null, threadId: null });
+          }
+        } catch (error) {
+          toast.error(t("Couldn't clear removed members' tasks: {{error}}", { error: errorText(error) }));
+        }
+      }
+    }
+  };
+
   const decide = async (status: ProposalDecision) => {
     if (decisionLock.current) return;
     decisionLock.current = true;
@@ -77,6 +113,7 @@ export function ProposalCard({ colors, compact, proposalId }: { colors: Colors; 
         values: () => latest.current.status === "ready" ? latest.current.values : null,
         prepare,
         commit,
+        afterApply: cleanupAcceptedChanges,
         complete: async (id, decision) => (await (decision === "accepted" ? accept({ id }) : dismiss({ id }))).proposal,
       });
       if (!saved) return;

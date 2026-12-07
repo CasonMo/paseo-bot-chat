@@ -164,7 +164,7 @@ const DeleteTeam = z.object({ type: z.literal("delete_team"), team: Ref("The tea
 
 const CreateRoom = z.object({
   type: z.literal("create_room"),
-  name: z.string().min(1).max(60),
+  name: z.string().trim().min(1).max(60),
   team: Ref("A team to create the room from").optional(),
   members: z.array(Ref("A bot")).max(50).optional().describe("Bots in the room; defaults to the team's members."),
 });
@@ -172,7 +172,7 @@ const CreateRoom = z.object({
 const UpdateRoom = z.object({
   type: z.literal("update_room"),
   room: Ref("The room"),
-  name: z.string().min(1).max(60).optional(),
+  name: z.string().trim().min(1).max(60).optional(),
   add_members: z.array(Ref("A bot")).max(50).optional(),
   remove_members: z.array(Ref("A bot")).max(50).optional(),
 });
@@ -292,6 +292,8 @@ export interface ApplyContext {
   providers?: readonly ProviderInfo[] | null;
   /** Resolves app account names when known. */
   accounts?: readonly AppAccountInfo[] | null;
+  /** Localized title for the first topic of a room created by a change. */
+  mainTopicTitle?: string;
 }
 
 function byRef<T>(items: readonly T[], ref: string, id: (item: T) => string, name: (item: T) => string, what: string): T {
@@ -311,6 +313,19 @@ const findTeam = (values: BotSettingsValues, ref: string) => byRef(values.groups
 const findRoom = (values: BotSettingsValues, ref: string) => byRef(values.groupChats ?? [], ref, (room) => room.id, (room) => room.name, "room");
 const findSkill = (library: Library, ref: string) => byRef(library.skills, ref, (skill) => skill.id, (skill) => skill.id, "skill");
 const findServer = (library: Library, ref: string) => byRef(library.mcpServers, ref, (server) => server.id, (server) => server.name, "MCP server");
+
+function activeBot(values: BotSettingsValues, ref: string): Bot {
+  const bot = findBot(values, ref);
+  if (bot.archived) throw new Error(`${bot.name} is archived. Unarchive it before adding it to a room.`);
+  return bot;
+}
+
+function roomName(values: BotSettingsValues, name: string, except?: string): string {
+  const trimmed = oneLine(name);
+  if (!trimmed) throw new Error("A room needs a name.");
+  if ((values.groupChats ?? []).some((room) => room.id !== except && room.name.trim().toLowerCase() === trimmed.toLowerCase())) throw new Error(`There's already a room called "${trimmed}".`);
+  return trimmed;
+}
 
 function checkAgent(context: ApplyContext, fields: { provider: string; model: string | null; modeId: string | null; thinkingOptionId: string | null }): void {
   const providers = context.providers;
@@ -569,29 +584,39 @@ function applyChange(values: BotSettingsValues, change: Change, context: ApplyCo
     }
     case "create_room": {
       const team = change.team ? findTeam(values, change.team) : null;
-      const refs = change.members?.length ? change.members : team ? teamMembers(team) : [];
-      if (!refs.length) throw new Error("Give a team or at least one member.");
-      const members = withAdminMember([...new Set(refs.map((ref) => findBot(values, ref).id))], values.bots.find((bot) => bot.isAdmin)?.id ?? null);
+      const refs = change.members?.length
+        ? change.members
+        : team
+          ? teamMembers(team).filter((id) => values.bots.some((bot) => bot.id === id && !bot.archived))
+          : [];
+      const bots = refs.map((ref) => activeBot(values, ref));
+      const adminId = values.bots.find((bot) => bot.isAdmin && !bot.archived)?.id ?? null;
+      const members = withAdminMember([...new Set(bots.map((bot) => bot.id))], adminId);
+      if (!members.length) throw new Error("Give a team with active members or at least one active bot.");
       const room: GroupChat = {
         id: newUuid(),
-        name: oneLine(change.name),
+        name: roomName(values, change.name),
         groupId: team?.id ?? null,
         members: members.map((botId) => ({ botId })),
         threads: [],
         createdAt: context.now,
         updatedAt: context.now,
       };
-      room.threads = [newGroupThread(room, newUuid(), "Main topic", context.now)];
+      room.threads = [newGroupThread(room, newUuid(), context.mainTopicTitle ?? "Main topic", context.now)];
       return { ...values, groupChats: [...(values.groupChats ?? []), room] };
     }
     case "update_room": {
       const room = findRoom(values, change.room);
       const removed = new Set((change.remove_members ?? []).map((ref) => findBot(values, ref).id));
-      const members = [...new Set([...room.members.map((member) => member.botId), ...(change.add_members ?? []).map((ref) => findBot(values, ref).id)])].filter((id) => !removed.has(id));
-      if (!members.length) throw new Error("A room needs at least one bot.");
+      const added = (change.add_members ?? []).map((ref) => activeBot(values, ref).id);
+      const adminId = values.bots.find((bot) => bot.isAdmin && !bot.archived)?.id ?? null;
+      const members = withAdminMember([...new Set([...room.members.map((member) => member.botId), ...added])].filter((id) => !removed.has(id)), adminId);
+      if (!members.length) throw new Error("A room needs at least one active bot.");
+      const current = withRoomMembers(room, members, context.now);
       const next = {
-        ...withRoomMembers(room, withAdminMember(members, values.bots.find((bot) => bot.isAdmin)?.id ?? null), context.now),
-        ...(change.name !== undefined ? { name: oneLine(change.name) } : {}),
+        ...current,
+        threads: current.threads.filter((thread) => !thread.taskId || !thread.members.some((member) => removed.has(member.botId))),
+        ...(change.name !== undefined ? { name: roomName(values, change.name, room.id) } : {}),
       };
       return { ...values, groupChats: (values.groupChats ?? []).map((entry) => (entry.id === room.id ? next : entry)) };
     }

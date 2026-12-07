@@ -43,7 +43,7 @@ export const getSetup = defineTool({
 export const proposeChanges = defineTool({
   name: "propose_changes",
   description:
-    "Propose changes to the bot setup: create, edit or delete bots (name, instructions, model, approval mode, avatar, skills, MCP servers, connected apps, tool grants, playbooks, routines), teams (members, Chief of Staff, shared instructions, logo), group chat rooms (name, team, members; update members or delete), library skills and MCP servers, what new bots start with, and presets. Put every change for one request in one call, in order; later changes can refer to bots, teams and rooms created earlier by name. The user reviews them together on a card in this chat and applies or dismisses them. Read get_setup first for the current setup and valid ids.",
+    "Propose changes to the bot setup: create, edit or delete bots (name, instructions, model, approval mode, avatar, skills, MCP servers, connected apps, tool grants, playbooks, routines), teams (members, Chief of Staff, shared instructions, logo), group chat rooms (create from a team or members, rename, update members, or delete), library skills and MCP servers, what new bots start with, and presets. Put every change for one request in one call, in order; later changes can refer to bots, teams and rooms created earlier by name. The user reviews them together on a card in this chat and applies or dismisses them. Read get_setup first for the current setup and valid ids.",
   input: z.object({
     summary: z.string().min(1).max(300).describe("One line saying what the changes do, shown on the card."),
     changes: ChangesSchema,

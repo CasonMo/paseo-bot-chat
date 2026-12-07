@@ -117,7 +117,36 @@ describe("setup changes", () => {
 
     const deleted = apply([{ type: "delete_room", room: "Studio" }], updated);
     expect(deleted.groupChats!.some((entry) => entry.name === "Studio")).toBe(false);
-    expect(() => apply([{ type: "create_room", name: "Empty" }])).toThrow("Give a team or at least one member");
+    expect(() => apply([{ type: "create_room", name: "Empty" }])).toThrow("Give a team with active members or at least one active bot");
+  });
+
+  it("keeps admin-only rooms, rejects archived/duplicate/blank names, and drops removed task threads", () => {
+    const adminSetup = setup({
+      bots: [makeBot({ id: "chief", name: "Chief", isAdmin: true }), makeBot({ id: "scout", name: "Scout", archived: true })],
+      groups: [],
+      groupChats: [],
+    });
+    const created = apply([{ type: "create_room", name: "Solo room" }], adminSetup);
+    const solo = created.groupChats![0]!;
+    expect(solo.members).toEqual([{ botId: "chief" }]);
+    expect(solo.threads[0]!.members).toEqual([{ botId: "chief", agentId: null }]);
+    expect(() => apply([{ type: "create_room", name: "Solo room" }], created)).toThrow("already a room");
+    expect(() => apply([{ type: "create_room", name: "  ", team: "Ops" }], adminSetup)).toThrow();
+    expect(() => apply([{ type: "create_room", name: "Archived", members: ["Scout"] }], adminSetup)).toThrow("archived");
+
+    const adminKept = apply([{ type: "update_room", room: "Solo room", remove_members: ["Chief"] }], created);
+    expect(adminKept.groupChats![0]!.members).toEqual([{ botId: "chief" }]);
+
+    const withTask = setup({
+      groupChats: [room({
+        members: [{ botId: "chief" }, { botId: "scout" }],
+        threads: [
+          { id: "task-thread", taskId: "task-1", title: "Task", members: [{ botId: "chief", agentId: "a-chief" }], createdAt: NOW, updatedAt: NOW },
+        ],
+      })],
+    });
+    const cleaned = apply([{ type: "update_room", room: "Room", remove_members: ["Chief"] }], withTask);
+    expect(cleaned.groupChats![0]!.threads).toEqual([]);
   });
 
   it("sets defaults and presets", () => {

@@ -143,6 +143,8 @@ const zh: Record<string, string> = {
   "Delete topic?": "删除话题？",
   "Delete \"{{name}}\"? Member chats are archived.": "删除「{{name}}」？它的成员会话会被归档，历史仍保留在 Paseo。",
   "{{count}} chats couldn't be archived.": "{{count}} 个会话归档失败。",
+  "Couldn't clear room tasks: {{error}}": "清理房间任务失败：{{error}}",
+  "Couldn't clear removed members' tasks: {{error}}": "清理被移除成员的任务失败：{{error}}",
   "Bot ID copied": "Bot ID 已复制",
   "Saved {{name}} as a preset. It's under New bot.": "已将 {{name}} 保存为预设，可在「新建 Bot」里找到。",
   "Delete bot?": "删除 bot？",
