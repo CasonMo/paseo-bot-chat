@@ -242,8 +242,8 @@ export function useChat(api: PaseoApi | null, agentId: string | null, restoreCar
       visibleRefreshes.set(agentId, now);
       void sync("tail");
     };
-    doc?.addEventListener("visibilitychange", refreshWhenVisible);
-    win?.addEventListener("focus", refreshWhenVisible);
+    if (doc && typeof doc.addEventListener === "function") doc.addEventListener("visibilitychange", refreshWhenVisible);
+    if (win && typeof win.addEventListener === "function") win.addEventListener("focus", refreshWhenVisible);
 
     const timeline = handle.timeline.subscribe((event) => {
       const kind = (event as { event?: { type?: string } }).event?.type;
@@ -265,8 +265,8 @@ export function useChat(api: PaseoApi | null, agentId: string | null, restoreCar
     return () => {
       disposed = true;
       if (timer) clearTimeout(timer);
-      doc?.removeEventListener("visibilitychange", refreshWhenVisible);
-      win?.removeEventListener("focus", refreshWhenVisible);
+      if (doc && typeof doc.removeEventListener === "function") doc.removeEventListener("visibilitychange", refreshWhenVisible);
+      if (win && typeof win.removeEventListener === "function") win.removeEventListener("focus", refreshWhenVisible);
       timeline();
       unsubscribeAgent();
     };
