@@ -33,7 +33,8 @@ Synthetic UI renders with example data:
 - When a room member hands work to another member with `ask_bot`, the requesting bot is woken with the result when that turn finishes; if the requester is busy, the update waits until it is idle.
 - Room tasks: a shared ledger per room. Each task has a title, brief, assignee, status and its own task topic; bots can create tasks and report progress. Bot-created tasks get their topic when the room is next opened.
 - A default global **AdminBot**, pinned at the top: it knows the whole roster and
-  manages bots, teams and rooms by proposal. It cannot be deleted.
+  manages bots, teams and rooms by proposal, including creating, renaming,
+  changing members of and deleting rooms. It cannot be deleted.
   Its card always resumes the latest chat; the chevron lists its chats, and its 3-dot menu starts a new chat or opens its settings.
 - Changing a bot's model or thinking applies to its existing private and group chats on the same provider; changing the provider affects new chats.
 - Multiple topics (threads) per room, each with its own Paseo agents and history.
