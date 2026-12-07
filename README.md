@@ -35,6 +35,8 @@ Synthetic UI renders with example data:
 - A default global **AdminBot**, pinned at the top: it knows the whole roster and
   manages bots, teams and rooms by proposal, including creating, renaming,
   changing members of and deleting rooms. It cannot be deleted.
+- Accepted room proposals clean up tasks and archive member chats; if the host is
+  briefly unavailable, that cleanup is retried the next time Bot Chat opens.
   Its card always resumes the latest chat; the chevron lists its chats, and its 3-dot menu starts a new chat or opens its settings.
 - Changing a bot's model or thinking applies to its existing private and group chats on the same provider; changing the provider affects new chats.
 - Multiple topics (threads) per room, each with its own Paseo agents and history.

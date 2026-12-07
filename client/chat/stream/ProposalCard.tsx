@@ -7,6 +7,7 @@ import { Text, View } from "react-native";
 import type { Bot, BotSettingsValues } from "../../../shared/bot";
 import { changeWarnings, describeChange } from "../../../shared/changes";
 import type { Proposal, ProposalDecision } from "../../../shared/proposals";
+import { flushRoomCleanups, roomCleanupJobs } from "../../../shared/room-cleanup";
 import { upcomingRuns } from "../../../shared/routines";
 import { groupTaskClearRoomRpc, groupTaskUpdateRpc, groupTasksRpc, proposalAcceptRpc, proposalDismissRpc, proposalGetRpc, proposalPrepareRpc } from "../../../shared/rpc";
 import { scanSkillText, skillBody } from "../../../shared/skills";
@@ -15,7 +16,9 @@ import { errorText } from "../../native";
 import { Alert } from "../../panel/controls";
 import { ui } from "../../typography";
 import { useBotSettings } from "../../useBotSettings";
+import { useDeviceStorage } from "../composer/storage";
 import { decideProposal } from "../proposal-decision";
+import { roomCleanupDeps } from "../room-cleanup";
 import { PlanCard } from "./PlanCard";
 import { CardButton } from "./ui";
 import { describeScheduleText, t } from "../../i18n";
@@ -45,6 +48,7 @@ export function ProposalCard({ colors, compact, proposalId }: { colors: Colors; 
   const queryClient = useQueryClient();
   const toast = useToast();
   const { settings, latest, commit } = useBotSettings();
+  const storage = useDeviceStorage();
   const decisionLock = useRef(false);
   const [busy, setBusy] = useState<"save" | "dismiss" | null>(null);
   const query = useQuery({
@@ -73,34 +77,19 @@ export function ProposalCard({ colors, compact, proposalId }: { colors: Colors; 
         : changesView(proposal);
 
   const cleanupAcceptedChanges = async (accepted: Proposal, before: BotSettingsValues) => {
-    if (accepted.kind !== "changes") return;
-    const findRoom = (ref: string) => (before.groupChats ?? []).find((room) => room.id === ref || room.name.trim().toLowerCase() === ref.trim().toLowerCase());
-    const botId = (ref: string) => before.bots.find((entry) => entry.id === ref || entry.name.trim().toLowerCase() === ref.trim().toLowerCase())?.id;
-    for (const change of accepted.data.changes) {
-      if (change.type === "delete_room") {
-        const room = findRoom(change.room);
-        if (!room) continue;
-        await clearRoomTasks({ roomId: room.id }).catch((error: unknown) => toast.error(t("Couldn't clear room tasks: {{error}}", { error: errorText(error) })));
-        const agentIds = room.threads.flatMap((thread) => thread.members.flatMap((member) => (member.agentId ? [member.agentId] : [])));
-        if (api && agentIds.length) {
-          const results = await Promise.allSettled(agentIds.map((agentId) => api.agents.ref(agentId).archive()));
-          const failed = results.filter((result) => result.status === "rejected").length;
-          if (failed) toast.error(t("{{count}} chats couldn't be archived.", { count: failed }));
-        }
-      }
-      if (change.type === "update_room" && change.remove_members?.length) {
-        const room = findRoom(change.room);
-        const removed = new Set(change.remove_members.map(botId).filter((id): id is string => !!id));
-        if (!room || !removed.size) continue;
-        try {
-          const { tasks } = await listTasks({ roomId: room.id });
-          for (const task of tasks) {
-            if (task.assigneeBotId && removed.has(task.assigneeBotId)) await updateTask({ id: task.id, assigneeBotId: null, threadId: null });
-          }
-        } catch (error) {
-          toast.error(t("Couldn't clear removed members' tasks: {{error}}", { error: errorText(error) }));
-        }
-      }
+    const jobs = roomCleanupJobs(accepted, before);
+    if (!jobs.length) return;
+    const deps = roomCleanupDeps({
+      clearRoomTasks,
+      listTasks,
+      updateTask,
+      archiveAgent: (agentId) => api ? api.agents.ref(agentId).archive() : Promise.reject(new Error("Host offline")),
+    });
+    try {
+      const failed = await flushRoomCleanups(storage, deps, jobs);
+      if (failed) toast.error(t("Room cleanup didn't finish. Bot Chat will retry it next time it opens."));
+    } catch (error) {
+      toast.error(t("Couldn't save room cleanup: {{error}}", { error: errorText(error) }));
     }
   };
 

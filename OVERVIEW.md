@@ -12,9 +12,10 @@ Bot Chat: personal bots and group rooms for Paseo. Each bot has its own standing
   team and room roster in its prompt, can propose changes to anything, and cannot
   be deleted or archived. Room proposals can create, rename, change members of and
   delete rooms, with the same task cleanup and member-agent archiving as the room
-  menu. Its card always resumes the latest chat; its chevron lists the admin's chats,
-  and its 3-dot menu starts a new chat or opens its settings. Rename it or hide it
-  from the sidebar if needed.
+  menu. That cleanup is saved on the device and retried the next time Bot Chat opens
+  if the host is briefly unavailable. Its card always resumes the latest chat; its
+  chevron lists the admin's chats, and its 3-dot menu starts a new chat or opens its
+  settings. Rename it or hide it from the sidebar if needed.
 - Skills and tools: one library of skills and MCP servers, switched on per bot. Skills can be imported from GitHub and MCP servers from Claude Code, Claude Desktop or Cursor. Send /learn after a task and the bot writes up what worked as a skill.
 - Connected apps: Gmail, Slack, Notion and other apps from Composio's catalog, with several named accounts per app and per-bot limits on which tools a bot may use.
 - Paseo tools: bots can start other agents, open workspaces and terminals, set up schedules and use the browser.

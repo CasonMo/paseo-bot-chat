@@ -50,6 +50,7 @@ import { useSurfaceVisibility } from "./useSurfaceVisibility";
 import { useDraftStore } from "./chat/composer/drafts";
 import { composerDraftKey } from "./chat/composer/logic";
 import { beginDraftCreation } from "./chat/composer/draft-creation";
+import { useRoomCleanupRetry } from "./chat/room-cleanup";
 import { useBotDrafts } from "./bots/useBotDrafts";
 import { useRoomActions } from "./bots/useRoomActions";
 import { createBotMenus } from "./bots/bot-menus";
@@ -88,8 +89,9 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
   const { settings, latest, commit } = useBotSettings();
   const { drafts, flush, patchBot, updateBot } = useBotDrafts({ latest, commit });
   const toast = useToast();
-  const menu = useMenu();
   const surfaceVisibility = useSurfaceVisibility();
+  useRoomCleanupRetry(surfaceVisibility.visible);
+  const menu = useMenu();
   const localHost: LocalHost = { id: host.id, label: host.label };
   const unread = useUnreadCounts(localHost);
   const queryClient = useQueryClient();
