@@ -14,16 +14,19 @@ import {
   type BotAvatar,
   type BotDefaults,
   type BotGroup,
+  type GroupChat,
   type BotSettingsValues,
   type Library,
   type McpServerConfig,
   type TeamLogo,
 } from "./bot";
+import { newGroupThread, withAdminMember, withRoomMembers } from "./group-chat";
 import { removeBotFromSettings, saveTeam, teamLogoOf } from "./groups";
 import { addMcpServers, forgetItem, mcpServerTested, setBotUses } from "./library";
 import { PALETTE_COUNT } from "./pixel";
 import { describeSchedule, ScheduleInput, scheduleFrom } from "./routines";
 import { BOT_TEMPLATES, newBot } from "./templates";
+import { newUuid } from "./uuid";
 
 // Changes a bot proposes to the setup (bots, teams, the library, defaults and
 // presets) with propose_changes. They wait on a card in its chat, and the app
@@ -159,6 +162,23 @@ const UpdateTeam = z.object({
 
 const DeleteTeam = z.object({ type: z.literal("delete_team"), team: Ref("The team") });
 
+const CreateRoom = z.object({
+  type: z.literal("create_room"),
+  name: z.string().min(1).max(60),
+  team: Ref("A team to create the room from").optional(),
+  members: z.array(Ref("A bot")).max(50).optional().describe("Bots in the room; defaults to the team's members."),
+});
+
+const UpdateRoom = z.object({
+  type: z.literal("update_room"),
+  room: Ref("The room"),
+  name: z.string().min(1).max(60).optional(),
+  add_members: z.array(Ref("A bot")).max(50).optional(),
+  remove_members: z.array(Ref("A bot")).max(50).optional(),
+});
+
+const DeleteRoom = z.object({ type: z.literal("delete_room"), room: Ref("The room") });
+
 const SetSkill = z.object({
   type: z.literal("set_skill"),
   skill: Ref("The library skill"),
@@ -202,6 +222,9 @@ export const ChangeSchema = z.discriminatedUnion("type", [
   CreateTeam,
   UpdateTeam,
   DeleteTeam,
+  CreateRoom,
+  UpdateRoom,
+  DeleteRoom,
   SetSkill,
   AddMcpServer,
   SetMcpServer,
@@ -285,6 +308,7 @@ function byRef<T>(items: readonly T[], ref: string, id: (item: T) => string, nam
 
 const findBot = (values: BotSettingsValues, ref: string) => byRef(values.bots, ref, (bot) => bot.id, (bot) => bot.name, "bot");
 const findTeam = (values: BotSettingsValues, ref: string) => byRef(values.groups ?? [], ref, (group) => group.id, (group) => group.name, "team");
+const findRoom = (values: BotSettingsValues, ref: string) => byRef(values.groupChats ?? [], ref, (room) => room.id, (room) => room.name, "room");
 const findSkill = (library: Library, ref: string) => byRef(library.skills, ref, (skill) => skill.id, (skill) => skill.id, "skill");
 const findServer = (library: Library, ref: string) => byRef(library.mcpServers, ref, (server) => server.id, (server) => server.name, "MCP server");
 
@@ -543,6 +567,38 @@ function applyChange(values: BotSettingsValues, change: Change, context: ApplyCo
       const group = findTeam(values, change.team);
       return { ...values, groups: groups.filter((entry) => entry.id !== group.id) };
     }
+    case "create_room": {
+      const team = change.team ? findTeam(values, change.team) : null;
+      const refs = change.members?.length ? change.members : team ? teamMembers(team) : [];
+      if (!refs.length) throw new Error("Give a team or at least one member.");
+      const members = withAdminMember([...new Set(refs.map((ref) => findBot(values, ref).id))], values.bots.find((bot) => bot.isAdmin)?.id ?? null);
+      const room: GroupChat = {
+        id: newUuid(),
+        name: oneLine(change.name),
+        groupId: team?.id ?? null,
+        members: members.map((botId) => ({ botId })),
+        threads: [],
+        createdAt: context.now,
+        updatedAt: context.now,
+      };
+      room.threads = [newGroupThread(room, newUuid(), "Main topic", context.now)];
+      return { ...values, groupChats: [...(values.groupChats ?? []), room] };
+    }
+    case "update_room": {
+      const room = findRoom(values, change.room);
+      const removed = new Set((change.remove_members ?? []).map((ref) => findBot(values, ref).id));
+      const members = [...new Set([...room.members.map((member) => member.botId), ...(change.add_members ?? []).map((ref) => findBot(values, ref).id)])].filter((id) => !removed.has(id));
+      if (!members.length) throw new Error("A room needs at least one bot.");
+      const next = {
+        ...withRoomMembers(room, withAdminMember(members, values.bots.find((bot) => bot.isAdmin)?.id ?? null), context.now),
+        ...(change.name !== undefined ? { name: oneLine(change.name) } : {}),
+      };
+      return { ...values, groupChats: (values.groupChats ?? []).map((entry) => (entry.id === room.id ? next : entry)) };
+    }
+    case "delete_room": {
+      const room = findRoom(values, change.room);
+      return { ...values, groupChats: (values.groupChats ?? []).filter((entry) => entry.id !== room.id) };
+    }
     case "set_skill": {
       const skill = findSkill(library, change.skill);
       if (change.enabled && skill.reviewedSha === null) throw new Error(`${skill.id} needs a review before it can be on. The user reviews it in Skills & Tools.`);
@@ -725,6 +781,23 @@ export function describeChange(change: Change): string {
     }
     case "delete_team":
       return `**Delete team ${change.team}**; its bots stay, without a team`;
+    case "create_room": {
+      const parts = [
+        ...(change.team ? [`from team ${change.team}`] : []),
+        ...(change.members?.length ? [`with ${list(change.members)}`] : []),
+      ];
+      return `**New room ${oneLine(change.name)}**${parts.length ? `: ${parts.join("; ")}` : ""}`;
+    }
+    case "update_room": {
+      const parts = [
+        ...(change.name !== undefined ? [`renamed to ${oneLine(change.name)}`] : []),
+        ...(change.add_members?.length ? [`adds ${list(change.add_members)}`] : []),
+        ...(change.remove_members?.length ? [`removes ${list(change.remove_members)}`] : []),
+      ];
+      return `**Room ${change.room}**: ${parts.join("; ") || "no changes"}`;
+    }
+    case "delete_room":
+      return `**Delete room ${change.room}**; its chats stay in Paseo's history`;
     case "set_skill":
       return `**Skill ${change.skill}**: ${change.enabled ? "on" : "off"} for every bot that uses it`;
     case "add_mcp_server":
@@ -758,6 +831,7 @@ export function changeWarnings(changes: readonly Change[]): string[] {
     if (change.type === "add_mcp_server" && change.command) warnings.push(`The ${change.name} MCP server runs a program on this computer once it's on.`);
     if (change.type === "delete_bot") warnings.push(`Deletes the bot ${change.bot}.`);
     if (change.type === "delete_team") warnings.push(`Deletes the team ${change.team}.`);
+    if (change.type === "delete_room") warnings.push(`Deletes the room ${change.room}.`);
     if (change.type === "remove_mcp_server") warnings.push(`Removes the MCP server ${change.server}.`);
   }
   return warnings;
@@ -788,6 +862,7 @@ export function setupOverview(values: BotSettingsValues, providers: readonly Pro
   const groups = values.groups ?? [];
   const defaults = values.defaults ?? DEFAULT_BOT_DEFAULTS;
   const byId = new Map(values.bots.map((bot) => [bot.id, bot.name]));
+  const rooms = values.groupChats ?? [];
   const sections = [
     `Bots (${values.bots.length}):\n${values.bots.map((bot) => botLine(bot, values)).join("\n") || "- none"}`,
     `Teams (${groups.length}):\n${
@@ -795,6 +870,15 @@ export function setupOverview(values: BotSettingsValues, providers: readonly Pro
         .map((group) => {
           const members = teamMembers(group).filter((id) => id !== group.leadId).map((id) => byId.get(id) ?? id);
           return `- ${group.name} (id ${group.id}): Chief of Staff ${group.leadId ? (byId.get(group.leadId) ?? group.leadId) : "none"}; members ${list(members) || "none"}${group.instructions.trim() ? "; has shared instructions" : ""}.`;
+        })
+        .join("\n") || "- none"
+    }`,
+    `Rooms (${rooms.length}):\n${
+      rooms
+        .map((room) => {
+          const members = room.members.map((member) => byId.get(member.botId) ?? member.botId);
+          const team = room.groupId ? groups.find((group) => group.id === room.groupId)?.name : null;
+          return `- ${room.name} (id ${room.id}): members ${list(members) || "none"}${team ? `; team ${team}` : ""}.`;
         })
         .join("\n") || "- none"
     }`,

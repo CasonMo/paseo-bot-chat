@@ -30,7 +30,7 @@ async function readValues(host: BotsHost) {
 export const getSetup = defineTool({
   name: "get_setup",
   description:
-    "Read the bot setup on this Paseo: the bots, teams, the library of skills and MCP servers, connected apps, what new bots start with, presets, and the providers with their models and approval modes. Name a bot to get everything about it, including its instructions, playbooks and routines. Read it before propose_changes.",
+    "Read the bot setup on this Paseo: the bots, teams, group chat rooms, the library of skills and MCP servers, connected apps, what new bots start with, presets, and the providers with their models and approval modes. Name a bot to get everything about it, including its instructions, playbooks and routines. Read it before propose_changes.",
   input: z.object({ bot: z.string().max(100).optional().describe("A bot's name or id, for its full details.") }),
   async run({ bot }, { host }) {
     const values = await readValues(host);
@@ -43,7 +43,7 @@ export const getSetup = defineTool({
 export const proposeChanges = defineTool({
   name: "propose_changes",
   description:
-    "Propose changes to the bot setup: create, edit or delete bots (name, instructions, model, approval mode, avatar, skills, MCP servers, connected apps, tool grants, playbooks, routines), teams (members, Chief of Staff, shared instructions, logo), library skills and MCP servers, what new bots start with, and presets. Put every change for one request in one call, in order; later changes can refer to bots and teams created earlier by name. The user reviews them together on a card in this chat and applies or dismisses them. Read get_setup first for the current setup and valid ids.",
+    "Propose changes to the bot setup: create, edit or delete bots (name, instructions, model, approval mode, avatar, skills, MCP servers, connected apps, tool grants, playbooks, routines), teams (members, Chief of Staff, shared instructions, logo), group chat rooms (name, team, members; update members or delete), library skills and MCP servers, what new bots start with, and presets. Put every change for one request in one call, in order; later changes can refer to bots, teams and rooms created earlier by name. The user reviews them together on a card in this chat and applies or dismisses them. Read get_setup first for the current setup and valid ids.",
   input: z.object({
     summary: z.string().min(1).max(300).describe("One line saying what the changes do, shown on the card."),
     changes: ChangesSchema,

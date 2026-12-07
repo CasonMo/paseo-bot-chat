@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { BotGroup, BotSettingsValues } from "../shared/bot";
+import type { BotGroup, BotSettingsValues, GroupChat } from "../shared/bot";
 import { applyChanges, botDetails, changeWarnings, ChangesSchema, describeChange, providerInfo, readyProvider, resolveChanges, setupOverview, type ApplyContext, type Change, type ProviderInfo } from "../shared/changes";
 import { makeBot, NOW } from "./helpers";
 
@@ -9,6 +9,16 @@ const PROVIDERS: ProviderInfo[] = [
 ];
 const context: ApplyContext = { now: NOW, provider: "claude", providers: PROVIDERS };
 const team = (patch: Partial<BotGroup> = {}): BotGroup => ({ id: "t1", name: "Ops", logo: null, leadId: "chief", memberIds: ["chief", "scout"], instructions: "", createdAt: NOW, updatedAt: NOW, ...patch });
+const room = (patch: Partial<GroupChat> = {}): GroupChat => ({
+  id: "r1",
+  name: "Room",
+  groupId: null,
+  members: [{ botId: "chief" }, { botId: "scout" }],
+  threads: [{ id: "th1", title: "Main topic", members: [{ botId: "chief", agentId: null }, { botId: "scout", agentId: null }], createdAt: NOW, updatedAt: NOW }],
+  createdAt: NOW,
+  updatedAt: NOW,
+  ...patch,
+});
 
 function setup(patch: Partial<BotSettingsValues> = {}): BotSettingsValues {
   return {
@@ -22,6 +32,7 @@ function setup(patch: Partial<BotSettingsValues> = {}): BotSettingsValues {
       mcpServers: [{ id: "mcp-1", name: "github", description: "", enabled: false, config: { type: "http", url: "https://example.com/mcp", headers: {} }, tools: null, checkedAt: null, checkError: null, createdAt: NOW, updatedAt: NOW }],
     },
     groups: [team()],
+    groupChats: [room()],
     ...patch,
   };
 }
@@ -91,6 +102,24 @@ describe("setup changes", () => {
     expect(apply([{ type: "delete_team", team: "t1" }]).groups).toEqual([]);
   });
 
+  it("creates, updates and deletes rooms", () => {
+    const created = apply([{ type: "create_room", name: "Studio room", team: "Ops" }]);
+    const studio = created.groupChats!.find((entry) => entry.name === "Studio room")!;
+    expect(studio).toMatchObject({ groupId: "t1", name: "Studio room" });
+    expect(studio.members.map((member) => member.botId)).toEqual(["chief", "scout"]);
+    expect(studio.threads).toHaveLength(1);
+    expect(studio.threads[0]!.members.map((member) => member.botId)).toEqual(["chief", "scout"]);
+
+    const updated = apply([{ type: "update_room", room: "Studio room", name: "Studio", add_members: ["Solo"], remove_members: ["Chief"] }], created);
+    const studioNext = updated.groupChats!.find((entry) => entry.name === "Studio")!;
+    expect(studioNext.members.map((member) => member.botId)).toEqual(["scout", "solo"]);
+    expect(studioNext.threads[0]!.members.map((member) => member.botId)).toEqual(["scout", "solo"]);
+
+    const deleted = apply([{ type: "delete_room", room: "Studio" }], updated);
+    expect(deleted.groupChats!.some((entry) => entry.name === "Studio")).toBe(false);
+    expect(() => apply([{ type: "create_room", name: "Empty" }])).toThrow("Give a team or at least one member");
+  });
+
   it("sets defaults and presets", () => {
     const next = apply([{ type: "set_defaults", provider: "codex", contact_bots: "off" }, { type: "save_preset", bot: "Scout" }]);
     expect(next.defaults).toEqual({ provider: "codex", model: null, modeId: null, thinkingOptionId: null, contactBots: "off" });
@@ -139,6 +168,7 @@ describe("setup changes", () => {
     expect(text).toContain("- Chief (id chief). claude · default model; team Ops (Chief of Staff); contact other bots: ask.");
     expect(text).toContain("- fetched: From GitHub [needs review]");
     expect(text).toContain("- github [off, untested]");
+    expect(text).toContain("- Room (id r1): members Chief, Scout.");
     expect(text).toContain("- claude: models opus (default) [thinking: low, high], haiku; modes default (default), plan");
     expect(text).toContain("Connected apps: not set up.");
     expect(botDetails(setup(), "scout")).toContain("Instructions (Soul):\n(none)");
