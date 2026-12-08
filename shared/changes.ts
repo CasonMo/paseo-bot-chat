@@ -10,6 +10,7 @@ import {
   presetFromBot,
   pushHistory,
   RESERVED_MCP_NAMES,
+  SOUL_MAX_BYTES,
   type Bot,
   type BotAvatar,
   type BotDefaults,
@@ -19,6 +20,7 @@ import {
   type Library,
   type McpServerConfig,
   type TeamLogo,
+  utf8Bytes,
 } from "./bot";
 import { newGroupThread, withAdminMember, withRoomMembers } from "./group-chat";
 import { removeBotFromSettings, saveTeam, teamLogoOf } from "./groups";
@@ -385,7 +387,11 @@ function withFields(bot: Bot, fields: BotFieldValues, context: ApplyContext): Bo
   const next: Bot = withAgent({ ...bot, avatar: withAvatar(bot.avatar, fields.avatar) }, fields, context);
   if (fields.title !== undefined) next.title = oneLine(fields.title);
   if (fields.description !== undefined) next.description = fields.description.trim();
-  if (fields.instructions !== undefined) next.soul = fields.instructions.trim();
+  if (fields.instructions !== undefined) {
+    const soul = fields.instructions.trim();
+    if (utf8Bytes(soul) > SOUL_MAX_BYTES) throw new Error(`Standing instructions are over ${SOUL_MAX_BYTES / 1000} KB.`);
+    next.soul = soul;
+  }
   if (fields.contact_bots !== undefined) next.contactBots = fields.contact_bots;
   if (fields.working_folder !== undefined) {
     const folder = fields.working_folder?.trim() || null;
@@ -734,7 +740,11 @@ function fieldsText(fields: BotFieldValues): string[] {
   const parts: string[] = [];
   if (fields.title !== undefined) parts.push(`title "${oneLine(fields.title)}"`);
   if (fields.description !== undefined) parts.push("a new blurb");
-  if (fields.instructions !== undefined) parts.push("new instructions");
+  if (fields.instructions !== undefined) {
+    const text = fields.instructions.trim();
+    const preview = text.length > 1200 ? `${text.slice(0, 1200)}…` : text;
+    parts.push(`new instructions "${oneLine(preview)}"`);
+  }
   parts.push(...agentText(fields));
   if (fields.contact_bots !== undefined) parts.push({ ask: "asks before contacting other bots", allow: "contacts other bots freely", off: "doesn't contact other bots" }[fields.contact_bots]);
   if (fields.avatar) parts.push(fields.avatar.image_url ? "a picture" : fields.avatar.image_url === null ? "the pixel face back" : "a different face");
@@ -956,6 +966,7 @@ export function botDetails(values: BotSettingsValues, ref: string): string {
   const library = values.library ?? EMPTY_LIBRARY;
   const block = (title: string, text: string) => `${title}:\n${text.trim() || "(none)"}`;
   return [
+    SETUP_GUIDE,
     botLine(bot, values),
     block("Blurb", bot.description),
     block("Instructions (Soul)", bot.soul),

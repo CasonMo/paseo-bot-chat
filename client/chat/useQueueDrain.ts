@@ -13,7 +13,7 @@ export interface QueueDrainOptions<T extends { id: string }> {
   awaitRunning?: boolean;
   running?: boolean;
   awaitTimeoutMs?: number;
-  onSent?: (ok: boolean) => void;
+  onSent?: (ok: boolean, item: T) => void;
 }
 
 /** Send queued messages one at a time, putting a failed send back at the front. */
@@ -58,11 +58,11 @@ export function useQueueDrain<T extends { id: string }>({ queue, canDrain, take,
           if (awaitTimer.current) clearTimeout(awaitTimer.current);
           awaitTimer.current = setTimeout(() => { awaitTimer.current = null; if (mounted.current) setAwaiting(false); }, awaitTimeoutMs);
         }
-        current.onSent?.(ok);
+        current.onSent?.(ok, next);
       })
       .catch(() => {
         current.requeue(next);
-        current.onSent?.(false);
+        current.onSent?.(false, next);
       })
       .finally(() => {
         setTimeout(() => {

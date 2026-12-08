@@ -18,6 +18,7 @@ import { ExportDialog, NewBotDialog, RenameDialog } from "./BotDialogs";
 import { BotSidebar, type ChatMenuContext, type MenuSource, type Selection } from "./BotSidebar";
 import { ChatPane, type OutgoingMessage } from "./ChatPane";
 import { GroupChatPane } from "./GroupChatPane";
+import { movePendingMessages } from "./chat/pending-store";
 import { GroupChatsDialog } from "./GroupChatsDialog";
 import { ImportAgentsDialog } from "./ImportAgentsDialog";
 import { useBotHost, useHostResolver, useProviders, type LocalHost } from "./data";
@@ -546,6 +547,8 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
       onBotMenu={(anchor) => (anchor ? botMenus.openBotMenu(selectedBot, anchor, "kebab") : openBotMenuFromPane(selectedBot))}
       onTogglePanel={() => routed ? openPanel(selectedBot, null) : setPanel({ open: !panel.open, section: panel.section })}
       onStarted={(chatId) => {
+        const hostKey = selectedBot.hostId ?? localHost.id;
+        movePendingMessages(`${hostKey}:${selectedBot.id}:new`, `${hostKey}:${selectedBot.id}:${chatId}`);
         rememberStartedChat(host.id, params.draftId, chatId);
         // Finish the originating draft without interrupting a different bot or chat.
         const live = selectionStateRef.current;
@@ -578,9 +581,13 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
       bottomInset={bottomInset}
       typeVersion={typeVersion}
       seed={pendingSeed}
-      onSeedSent={(id) => {
+      onSeedSent={async (id) => {
+        try {
+          await deviceStorage.writeItem(PENDING_SEED_KEY, "null");
+        } catch {
+          return;
+        }
         setPendingSeed((current) => (current?.id === id ? null : current));
-        void deviceStorage.writeItem(PENDING_SEED_KEY, "null").catch(() => {});
       }}
       onBack={layout.compact && !routed ? () => { setOpenGroupChatId(null); setOpenThreadId(null); } : undefined}
       onOpenBotChat={(botId, chatId) => select({ botId, chatId })}

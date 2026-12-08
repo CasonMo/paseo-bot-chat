@@ -7,7 +7,7 @@ import { Avatar, avatarRadius } from "../Avatar";
 import type { PanelProps } from "./BotPanel";
 import { errorText, nativeTokens } from "../native";
 import { canSpeak, speak, useVoices } from "../speech";
-import { canPickFiles } from "../web";
+import { canPickImages } from "../web";
 import { ui } from "../typography";
 import { Button, DrillRow, InputField, SheetActions, TextAreaField } from "./controls";
 import { ColourRow, pickPicture, PictureSource } from "./picture";
@@ -108,7 +108,7 @@ function AvatarEditor({ colors, bot, setAvatar, onClose }: { colors: PanelProps[
             <Avatar avatar={bot.avatar} size={56} dark={nativeTokens(colors).dark} />
           </SettingsRow>
           <SettingsAction label={t("New face")} hint={t("Draws a different one")} actionLabel={t("Reroll")} onPress={() => setAvatar({ seed: randomSeed(), imageUrl: null })} />
-          {canPickFiles ? <SettingsAction label={t("Upload a picture")} hint={t("Cropped to a square")} actionLabel={uploading ? t("Loading…") : t("Upload")} disabled={uploading} onPress={() => void upload()} /> : null}
+          {canPickImages() ? <SettingsAction label={t("Upload a picture")} hint={t("Cropped to a square")} actionLabel={uploading ? t("Loading…") : t("Upload")} disabled={uploading} onPress={() => void upload()} /> : null}
           {!bot.avatar.imageUrl ? <>
             <ColourRow colors={colors} value={bot.avatar.palette} onChange={(palette) => setAvatar({ palette })} />
             <AvatarSeed seed={bot.avatar.seed} onChange={(seed) => setAvatar({ seed })} />

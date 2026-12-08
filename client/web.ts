@@ -303,6 +303,11 @@ export function canAttachFiles(): boolean {
   return hasPicker && !!expoModule<ExpoFileSystemModule>("FileSystem")?.FileSystemFile;
 }
 
+/** Whether the client can pick an image, on the web or through the app's native pickers. */
+export function canPickImages(): boolean {
+  return canAttachFiles();
+}
+
 /** Native presenters must wait for the menu sheet to finish dismissing on iOS. */
 export function afterMenuDismiss(action: () => void): void {
   if (web) action();
@@ -314,8 +319,11 @@ const IMAGE_MIME: Record<string, string> = { png: "image/png", jpg: "image/jpeg"
 function fileHandleFromUri(fileSystem: ExpoFileSystemModule, uri: string, name: string, mimeType: string | undefined, size: number | undefined): FileHandle {
   const file = new fileSystem.FileSystemFile(uri);
   const extension = name.includes(".") ? name.split(".").pop()!.toLowerCase() : "";
-  let bytes = size ?? 0;
-  try { bytes = size ?? file.info().size ?? bytes; } catch {}
+  let bytes = size;
+  if (bytes === undefined) {
+    try { bytes = file.info().size; } catch {}
+  }
+  if (bytes === undefined || !Number.isFinite(bytes) || bytes < 0) throw new Error("Couldn't read that file's size. Pick it again or use the browser.");
   return { name, mimeType: mimeType || IMAGE_MIME[extension] || "application/octet-stream", size: bytes, readBase64: () => file.base64() };
 }
 
@@ -327,7 +335,7 @@ async function pickNativeImageHandles(options: { accept?: string; multiple?: boo
   const picker = expoModule<ExpoImagePickerModule>("ExponentImagePicker");
   if (!picker) return null;
   const permission = await picker.requestMediaLibraryPermissionsAsync?.(false).catch(() => null);
-  if (permission && permission.granted !== true) return [];
+  if (permission && permission.granted !== true) throw new Error("Allow photo access to attach images.");
   const result = await picker.launchImageLibraryAsync({
     mediaTypes: ["images"],
     allowsMultipleSelection: options.multiple ?? true,
@@ -340,24 +348,20 @@ async function pickNativeImageHandles(options: { accept?: string; multiple?: boo
 async function pickNativeFileHandles(options: { accept?: string; multiple?: boolean }): Promise<FileHandle[]> {
   const fileSystem = expoModule<ExpoFileSystemModule>("FileSystem");
   if (!fileSystem?.FileSystemFile) return [];
-  try {
-    const imageOnly = options.accept?.split(",").every((type) => type.trim().startsWith("image/"));
-    if (imageOnly) {
-      const images = await pickNativeImageHandles(options, fileSystem);
-      if (images) return images;
-    }
-    const picker = expoModule<ExpoDocumentPickerModule>("ExpoDocumentPicker");
-    if (!picker) return [];
-    const result = await picker.getDocumentAsync({
-      type: options.accept ? options.accept.split(",").map((type) => type.trim()).filter(Boolean) : "*/*",
-      copyToCacheDirectory: true,
-      multiple: options.multiple ?? true,
-    });
-    if (result.canceled) return [];
-    return (result.assets ?? []).map((asset) => fileHandleFromUri(fileSystem, asset.uri, asset.name || nameFromUri(asset.uri, "file"), asset.mimeType, asset.size));
-  } catch {
-    return [];
+  const imageOnly = options.accept?.split(",").every((type) => type.trim().startsWith("image/"));
+  if (imageOnly) {
+    const images = await pickNativeImageHandles(options, fileSystem);
+    if (images) return images;
   }
+  const picker = expoModule<ExpoDocumentPickerModule>("ExpoDocumentPicker");
+  if (!picker) return [];
+  const result = await picker.getDocumentAsync({
+    type: options.accept ? options.accept.split(",").map((type) => type.trim()).filter(Boolean) : "*/*",
+    copyToCacheDirectory: true,
+    multiple: options.multiple ?? true,
+  });
+  if (result.canceled) return [];
+  return (result.assets ?? []).map((asset) => fileHandleFromUri(fileSystem, asset.uri, asset.name || nameFromUri(asset.uri, "file"), asset.mimeType, asset.size));
 }
 
 function readBase64(file: DomFile): Promise<string> {

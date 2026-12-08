@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { readdir, readFile, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { redactSecrets } from "../shared/activity";
+import { localDay, redactSecrets } from "../shared/activity";
 import { lineDiff } from "../shared/diff";
 import { pluginDataPath } from "./bot-home";
 import { MAIN_MEMORY, MAX_MEMORY_FILE_BYTES, memoryFilePath, memoryFolder, memoryRevision } from "./memory";
@@ -82,6 +82,27 @@ export class MemoryJournal {
       // After a restart there's nothing to compare with until the next turn.
       if (previous) await this.record(botId, previous, current, { actor: "bot", via: "chat", chat });
       this.seen.set(botId, current);
+    });
+  }
+
+  /** Appends one dated fact to MEMORY.md, serialized with every other memory change. */
+  appendFact(botId: string, fact: string, chat: { id: string; title: string } | null): Promise<"added" | "duplicate"> {
+    return this.serial(botId, async () => {
+      const text = fact.trim();
+      if (!text) throw new Error("A remembered fact cannot be empty.");
+      if (/[\r\n]/.test(text)) throw new Error("A remembered fact must be one line.");
+      const path = memoryFilePath(botId, MAIN_MEMORY);
+      await ensureRealDirectory(memoryFolder(botId), dirname(path));
+      const before = (await readRegularText(path, MAX_MEMORY_FILE_BYTES)) ?? "";
+      const facts = before.split("\n").map((line) => /^- \d{4}-\d{2}-\d{2}: (.*)$/.exec(line)?.[1]);
+      if (facts.includes(text)) return "duplicate";
+      const next = `${before.trimEnd()}${before.trim() ? "\n" : ""}- ${localDay(new Date())}: ${text}\n`;
+      if (Buffer.byteLength(next, "utf8") > MAX_MEMORY_FILE_BYTES) throw new Error("MEMORY.md is full; remove something before remembering more.");
+      await atomicWrite(path, next);
+      await this.append(botId, MAIN_MEMORY, before, next, { actor: "bot", via: "chat", chat });
+      const seen = this.seen.get(botId);
+      if (seen) seen.set(MAIN_MEMORY, next);
+      return "added";
     });
   }
 

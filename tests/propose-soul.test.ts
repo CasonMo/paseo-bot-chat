@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { getProposal } from "../server/proposals";
 import { proposeSoul } from "../server/tools/soul";
+import { describeChange } from "../shared/changes";
 import { makeBot } from "./helpers";
 
 const previousHome = process.env.PASEO_HOME;
@@ -30,5 +31,7 @@ describe("propose soul tool", () => {
     const proposal = await getProposal(id!);
     expect(proposal).toMatchObject({ botId: "bot-1", agentId: "chat-1", status: "pending", kind: "changes" });
     expect(proposal?.kind === "changes" ? proposal.data.changes[0] : null).toMatchObject({ type: "update_bot", bot: "bot-1", instructions: "Be concise." });
+    const change = proposal?.kind === "changes" ? proposal.data.changes[0] : null;
+    expect(change ? describeChange(change) : "").toContain("Be concise.");
   });
 });

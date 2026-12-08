@@ -63,4 +63,31 @@ describe("native attachment picker", () => {
     expect(files[0]).toMatchObject({ name: "a.jpg", mimeType: "image/jpeg", size: 4 });
     expect(await files[0]!.readBase64()).toBe("YWJjZA==");
   });
+
+  it("rejects a native file whose size cannot be read", async () => {
+    const getDocumentAsync = vi.fn(async () => ({
+      canceled: false,
+      assets: [{ name: "big.bin", uri: "file:///tmp/big.bin", mimeType: "application/octet-stream" }],
+    }));
+    class FileSystemFile {
+      info() { return {}; }
+      async base64() { return ""; }
+    }
+    vi.stubGlobal("expo", { modules: { ExpoDocumentPicker: { getDocumentAsync }, FileSystem: { FileSystemFile } } });
+    vi.resetModules();
+    const { pickFileHandles } = await import("../client/web");
+    await expect(pickFileHandles()).rejects.toThrow("size");
+  });
+
+  it("surfaces a denied photo permission", async () => {
+    vi.stubGlobal("expo", {
+      modules: {
+        ExponentImagePicker: { launchImageLibraryAsync: vi.fn(), requestMediaLibraryPermissionsAsync: vi.fn(async () => ({ granted: false })) },
+        FileSystem: { FileSystemFile: class { info() { return { size: 1 }; } async base64() { return ""; } } },
+      },
+    });
+    vi.resetModules();
+    const { pickFileHandles } = await import("../client/web");
+    await expect(pickFileHandles({ accept: "image/*" })).rejects.toThrow("photo access");
+  });
 });

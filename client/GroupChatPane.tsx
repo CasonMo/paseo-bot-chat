@@ -17,7 +17,7 @@ import { Avatar } from "./Avatar";
 import { GroupChatAvatar } from "./GroupChatAvatar";
 import { AttachmentPill, PendingAttachmentPill } from "./AttachmentPill";
 import { PermissionCard } from "./chat/Permission";
-import { enqueueGroupMessage, removeGroupQueuedMessage, requeueGroupMessage, takeGroupQueuedMessage, updateGroupQueuedMessage, useGroupQueue, type GroupQueuedMessage } from "./chat/group-queue";
+import { enqueueGroupMessage, enqueueGroupMessageOnce, removeGroupQueuedMessage, requeueGroupMessage, takeGroupQueuedMessage, updateGroupQueuedMessage, useGroupQueue, type GroupQueuedMessage } from "./chat/group-queue";
 import { useDraftStore } from "./chat/composer/drafts";
 import { QuotePreview } from "./chat/QuotePreview";
 import { TaskStatusPill, TasksButton, TasksPanel, useGroupTasks } from "./GroupTasks";
@@ -37,7 +37,7 @@ import { measureAnchor, useMenu, type MenuEntry } from "./ui/Menu";
 import { t } from "./i18n";
 import { useChat, type ChatState } from "./useChat";
 import { useBotSettings } from "./useBotSettings";
-import { afterMenuDismiss, domNode, listenForImagePaste, listenForQueueShortcut, pickFileHandles } from "./web";
+import { afterMenuDismiss, canAttachFiles, domNode, listenForImagePaste, listenForQueueShortcut, pickFileHandles } from "./web";
 
 type Colors = PluginTheme["colors"];
 type GroupSendMode = "queue" | "steer";
@@ -140,7 +140,8 @@ export function GroupChatPane({
   editState.current = { draft, attachments, quoted, targets: editingTargets.current };
   const toastRef = useRef(toast);
   toastRef.current = toast;
-  const seedSent = useRef<string | null>(null);
+  const seedId = useRef<string | null>(null);
+  if (seed) seedId.current = seed.id;
   const commitRef = useRef(commit);
   commitRef.current = commit;
   const onThreadsRef = useRef(onThreads);
@@ -428,10 +429,13 @@ export function GroupChatPane({
   const openAttachMenu = async () => {
     const anchor = await measureAnchor(attachRef);
     if (!anchor) return;
-    const items: MenuEntry[] = [
-      { label: t("Add image"), icon: "Image", onSelect: () => afterMenuDismiss(() => void pick("image/*")) },
-      { label: t("Upload file"), icon: "Paperclip", onSelect: () => afterMenuDismiss(() => void pick()) },
-    ];
+    const items: MenuEntry[] = canAttachFiles()
+      ? [
+          { label: t("Add image"), icon: "Image", onSelect: () => afterMenuDismiss(() => void pick("image/*")) },
+          { label: t("Upload file"), icon: "Paperclip", onSelect: () => afterMenuDismiss(() => void pick()) },
+        ]
+      : [];
+    if (!items.length) return;
     menu.open({ anchor, align: "start", width: 220, title: t("Add attachment"), entries: items });
   };
   // Web: pasting a screenshot into the composer attaches it instead of inserting text.
@@ -490,7 +494,8 @@ export function GroupChatPane({
     const outgoing = `${quote ? quotePrefix(quote) : ""}${typed}`;
     const members = entries.map((entry) => ({ botId: entry.bot.id, name: entry.bot.name }));
     const mentioned = mentionedBotIds(typed, members);
-    const addressed = new Set(addressedBotIds(typed, members, roomLeadId ? [roomLeadId] : []));
+    const targets = new Set(payload?.targets ?? []);
+    const addressed = targets.size ? new Set(targets) : new Set(addressedBotIds(typed, members, roomLeadId ? [roomLeadId] : []));
     if (!addressed.size) return { ok: false, failed: [], deferred: [], messageId: payload?.messageId ?? "" };
     if (!payload) {
       if (editingIdRef.current) {
@@ -512,8 +517,7 @@ export function GroupChatPane({
       const failures: string[] = [];
       const failedIds: string[] = [];
       let delivered = 0;
-      const targets = new Set(payload?.targets ?? []);
-      const audience = entries.filter((entry) => addressed.has(entry.bot.id) && (!targets.size || targets.has(entry.bot.id)));
+      const audience = entries.filter((entry) => addressed.has(entry.bot.id));
       if (!audience.length) return { ok: true, failed: [], deferred: [], messageId };
       const deferred = mode === "queue" ? audience.filter(isEntryBusy).map((entry) => entry.bot.id) : [];
       const deferredSet = new Set(deferred);
@@ -565,22 +569,16 @@ export function GroupChatPane({
   const sendRef = useRef(send);
   sendRef.current = send;
   useEffect(() => {
-    if (!seed || seed.roomId !== groupChat.id || seed.threadId !== thread.id || seedSent.current === seed.id) return;
-    if (!api || busy || pending.length > 0 || !chatsReady || entries.length === 0) return;
-    seedSent.current = seed.id;
-    void send({ text: seed.text, attachments: [], messageId: newMessageId(), ...(roomLeadId ? { targets: [roomLeadId] } : {}) }, "queue")
-      .then((result) => {
-        if (!result.ok) {
-          toastRef.current.error(t("Couldn't add the imported context to this room."));
-          return;
-        }
-        if (result.deferred.length) enqueueGroupMessage(queueKey, { id: newAttachmentId(), messageId: result.messageId, text: seed.text, attachments: [], quote: null, targets: result.deferred });
-        onSeedSent?.(seed.id);
-      })
-      .catch((error: unknown) => {
-        toastRef.current.error(errorText(error));
-      });
-  }, [api, busy, chatsReady, entries.length, groupChat.id, onSeedSent, pending.length, roomLeadId, seed, thread.id]);
+    if (!seed || seed.roomId !== groupChat.id || seed.threadId !== thread.id) return;
+    enqueueGroupMessageOnce(queueKey, {
+      id: seed.id,
+      messageId: seed.id,
+      text: seed.text,
+      attachments: [],
+      quote: null,
+      ...(roomLeadId ? { targets: [roomLeadId] } : {}),
+    });
+  }, [groupChat.id, queueKey, roomLeadId, seed, thread.id]);
   const submit = async () => {
     if (!api || busy || (!draft.trim() && attachments.length === 0)) return;
     const text = draft;
@@ -660,6 +658,9 @@ export function GroupChatPane({
     cooldownMs: 700,
     awaitRunning: true,
     running: runningNames.length > 0,
+    onSent: (ok, item) => {
+      if (ok && seedId.current === item.id) void onSeedSent?.(item.id);
+    },
   });
 
   const loadOlder = (anchor = true) => {

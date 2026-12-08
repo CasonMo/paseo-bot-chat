@@ -1,6 +1,6 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon, useToast } from "@getpaseo/plugin/client/ui";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Pressable, Text, View, type LayoutRectangle } from "react-native";
 import type { toWire } from "../shared/attachments";
 import type { Bot } from "../shared/bot";
@@ -9,11 +9,12 @@ import type { MessageBookmark } from "../shared/bookmarks";
 import { Avatar, avatarRadius } from "./Avatar";
 import { Composer } from "./chat/Composer";
 import { ChatStream } from "./chat/Stream";
-import type { PendingUserMessage } from "./chat/stream/model";
 import { BookmarksSheet, useMessageBookmarks } from "./chat/Bookmarks";
 import { pendingBookmarkReveal, requestBookmarkReveal, takeBookmarkReveal } from "./chat/bookmark-reveal";
 import { insertDraftText, useDraftStore } from "./chat/composer/drafts";
 import { composerDraftKey } from "./chat/composer/logic";
+import { isChatEmpty } from "./chat/empty";
+import { pendingFor, setPendingMessage, subscribePending } from "./chat/pending-store";
 import type { BotHost } from "./data";
 import { errorText, nativeTokens } from "./native";
 import { ui } from "./typography";
@@ -62,7 +63,9 @@ export interface OutgoingMessage {
 
 export function ChatPane({ colors, bot, host, chat, chatId, panelOpen, layout, keyboardOpen, typeVersion, teamBadge = null, processExpanded = false, hostHeader = false, onBack, onBotMenu, onTogglePanel, onStart, onOpenChat, onOpenBotChat }: ChatPaneProps) {
   const running = chat.agent?.status === "running" || chat.agent?.status === "initializing";
-  const empty = chat.entries.length === 0 && !chat.loading && !chat.error && (chat.agent?.pendingPermissions.length ?? 0) === 0;
+  const pendingKey = `${host.key}:${bot.id}:${chatId ?? "new"}`;
+  const pending = useSyncExternalStore(subscribePending, () => pendingFor(pendingKey), () => pendingFor(pendingKey));
+  const empty = isChatEmpty(chat, pending);
   const title = chatId ? displayTitle(chat.agent?.title) : t("New chat");
   const canFind = chatId !== null && !empty;
   const toast = useToast();
@@ -72,19 +75,13 @@ export function ChatPane({ colors, bot, host, chat, chatId, panelOpen, layout, k
   useEffect(() => { takeBookmarkReveal(host.key, bot.id, chatId); }, [host.key, bot.id, chatId]);
   const [findOpen, setFindOpen] = useState(false);
   const [quoted, setQuoted] = useState<QuotedMessage | null>(null);
-  const [pending, setPending] = useState<PendingUserMessage[]>([]);
   const onMessageState = (message: { messageId: string; text: string }, state: "pending" | "sent" | "failed") => {
-    if (state === "failed") {
-      setPending((current) => current.filter((entry) => entry.messageId !== message.messageId));
-      return;
-    }
-    setPending((current) => current.some((entry) => entry.messageId === message.messageId) ? current : [...current, { ...message, timestamp: Date.now() }]);
+    setPendingMessage(pendingKey, message, state);
     if (state === "sent") chat.retry();
   };
   const draftStore = useDraftStore();
   useEffect(() => setFindOpen(false), [chatId]);
   useEffect(() => setQuoted(null), [chatId]);
-  useEffect(() => setPending([]), [chatId]);
   // ⌘F / Ctrl+F finds in the open chat on the desktop.
   useEffect(() => (canFind ? listenForFind(() => setFindOpen(true)) : undefined), [canFind]);
   const useDraft = async (text: string) => {

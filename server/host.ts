@@ -1,6 +1,7 @@
 import type { PaseoApi } from "./paseo";
 import type { PluginSettings } from "@getpaseo/plugin/server";
 import { BOT_LABEL, EMPTY_LIBRARY, type Bot, type BotSettingsValues, type botSettings, type Library } from "../shared/bot";
+import type { MemoryJournal } from "./journal";
 import { ROUTINE_LABEL } from "../shared/chat";
 import type { RoutineService } from "./routine-service";
 
@@ -17,12 +18,23 @@ export class BotsHost {
   private borrowed = false;
   bootstrapError: string | null = null;
   private routineService: RoutineService | null = null;
+  private memoryJournal: MemoryJournal | null = null;
 
   constructor(readonly settings: PluginSettings<typeof botSettings.schema>) {}
 
   attachRoutines(service: RoutineService): () => void {
     this.routineService = service;
     return () => { if (this.routineService === service) this.routineService = null; };
+  }
+
+  attachMemoryJournal(journal: MemoryJournal): () => void {
+    this.memoryJournal = journal;
+    return () => { if (this.memoryJournal === journal) this.memoryJournal = null; };
+  }
+
+  requireMemoryJournal(): MemoryJournal {
+    if (!this.memoryJournal) throw new Error("The memory journal is not available. Reopen Bot Chat and try again.");
+    return this.memoryJournal;
   }
 
   requireRoutines(): RoutineService {

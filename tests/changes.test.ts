@@ -221,7 +221,11 @@ describe("setup changes", () => {
     expect(text).toContain("propose_soul");
     expect(text).toContain("- claude: models opus (default) [thinking: low, high], haiku; modes default (default), plan");
     expect(text).toContain("Connected apps: not set up.");
-    expect(botDetails(setup(), "scout")).toContain("Instructions (Soul):\n(none)");
+    const details = botDetails(setup(), "scout");
+    expect(details).toContain("Instructions (Soul):\n(none)");
+    expect(details).toContain("How this installation works:");
+    expect(describeChange({ type: "update_bot", bot: "Scout", instructions: "Be concise and never use tables." })).toContain("Be concise and never use tables.");
+    expect(() => apply([{ type: "update_bot", bot: "Scout", instructions: "汉".repeat(9000) }])).toThrow("over 24 KB");
   });
 });
 

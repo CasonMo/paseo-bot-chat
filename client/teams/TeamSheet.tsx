@@ -9,7 +9,7 @@ import { TeamLogo } from "../Avatar";
 import { errorText, nativeTokens } from "../native";
 import { Button, InputField, SheetActions, TextAreaField } from "../panel/controls";
 import { ColourRow, pickPicture, PictureSource } from "../panel/picture";
-import { canPickFiles } from "../web";
+import { canPickImages } from "../web";
 import { t } from "../i18n";
 
 type Colors = PluginTheme["colors"];
@@ -77,7 +77,7 @@ export function TeamSheet({
                 <Button colors={colors} variant="outline" size="sm" label={t("Reroll")} onPress={() => patchLogo({ seed: randomSeed(), imageUrl: null })} />
               </View>
             </SettingsRow>
-            {canPickFiles ? <SettingsAction label={t("Upload a picture")} hint={t("Cropped to a square")} actionLabel={t("Upload")} onPress={upload} /> : null}
+            {canPickImages() ? <SettingsAction label={t("Upload a picture")} hint={t("Cropped to a square")} actionLabel={t("Upload")} onPress={upload} /> : null}
             <ColourRow colors={colors} value={logo.palette} onChange={(palette) => patchLogo({ palette })} />
             <PictureSource colors={colors} imageUrl={logo.imageUrl} hint={t("Optional. Replaces the pixel logo")} placeholder="https://example.com/logo.png" onChange={(imageUrl) => patchLogo({ imageUrl })} />
           </SettingsCard>

@@ -20,6 +20,13 @@ export function enqueueGroupMessage(key: string, message: GroupQueuedMessage): v
   queue.enqueue(key, message);
 }
 
+/** Adds a message unless its stable id is already queued. */
+export function enqueueGroupMessageOnce(key: string, message: GroupQueuedMessage): boolean {
+  if (queue.read(key).some((entry) => entry.id === message.id)) return false;
+  queue.enqueue(key, message);
+  return true;
+}
+
 export function takeGroupQueuedMessage(key: string, id: string): GroupQueuedMessage | null {
   return queue.take(key, id);
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { enqueueGroupMessage, removeGroupQueuedMessage, requeueGroupMessage, takeGroupQueuedMessage, updateGroupQueuedMessage } from "../client/chat/group-queue";
+import { enqueueGroupMessage, enqueueGroupMessageOnce, removeGroupQueuedMessage, requeueGroupMessage, takeGroupQueuedMessage, updateGroupQueuedMessage } from "../client/chat/group-queue";
 
 describe("room queue", () => {
   it("keeps queued messages across pane mounts and removes them when sent", () => {
@@ -28,5 +28,12 @@ describe("room queue", () => {
     updateGroupQueuedMessage(key, { id: "a", text: "edited", attachments: [] });
     expect(takeGroupQueuedMessage(key, "a")?.text).toBe("edited");
     expect(takeGroupQueuedMessage(key, "b")?.text).toBe("second");
+  });
+
+  it("keeps a seed with the same stable id from being queued twice", () => {
+    const key = "room-4:thread-1";
+    expect(enqueueGroupMessageOnce(key, { id: "seed", messageId: "seed", text: "context", attachments: [] })).toBe(true);
+    expect(enqueueGroupMessageOnce(key, { id: "seed", messageId: "seed", text: "context", attachments: [] })).toBe(false);
+    expect(takeGroupQueuedMessage(key, "seed")?.text).toBe("context");
   });
 });

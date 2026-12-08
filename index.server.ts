@@ -148,6 +148,7 @@ export default function contribute(server: PluginServerContext) {
   void relay.start().catch((error: unknown) => console.error("paseo-bot-chat: couldn't start the relay", error));
   const scheduler = new RoutineScheduler(host, relay);
   const journal = new MemoryJournal();
+  host.attachMemoryJournal(journal);
   const commands = new CommandAllowlist();
   // Every handler and hook receives the plugin's Paseo API; features that start chats need it.
   const attach = ({ paseo }: PluginHandlerContext) => host.attach(paseo);
