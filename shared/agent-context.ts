@@ -19,6 +19,8 @@ export const AgentContextSourceSchema = z.object({
 });
 export type AgentContextSource = z.infer<typeof AgentContextSourceSchema>;
 
+export const MAX_SEED_CHARS = 90_000;
+
 function clip(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max)}…` : text;
 }
@@ -26,8 +28,10 @@ function clip(text: string, max: number): string {
 /** The single room message that carries all selected agents' compressed context. */
 export function contextSeedText(sources: readonly AgentContextSource[], intro = "以下是从已有 Paseo 会话压缩的上下文。需要更多细节时，可用 read_paseo_agent 按 agent id 回查。"): string {
   if (!sources.length) return "";
-  return [
+  const text = [
     intro,
     ...sources.map((source) => `[Source: Paseo agent ${source.agentId}]\nFull timeline:\n${clip(source.summary, 12_000)}\n\nRecent timeline:\n${clip(source.recentSummary, 8_000)}`),
   ].join("\n\n");
+  if (text.length <= MAX_SEED_CHARS) return text;
+  return `${text.slice(0, MAX_SEED_CHARS)}\n\n[Context truncated. Use read_paseo_agent with the agent ids above for missing details.]`;
 }

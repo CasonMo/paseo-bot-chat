@@ -568,19 +568,19 @@ export function GroupChatPane({
     if (!seed || seed.roomId !== groupChat.id || seed.threadId !== thread.id || seedSent.current === seed.id) return;
     if (!api || busy || pending.length > 0 || !chatsReady || entries.length === 0) return;
     seedSent.current = seed.id;
-    void send({ text: seed.text, attachments: [], messageId: newMessageId() }, "queue")
+    void send({ text: seed.text, attachments: [], messageId: newMessageId(), ...(roomLeadId ? { targets: [roomLeadId] } : {}) }, "queue")
       .then((result) => {
-        if (result.ok) onSeedSent?.(seed.id);
-        else {
-          seedSent.current = null;
+        if (!result.ok) {
           toastRef.current.error(t("Couldn't add the imported context to this room."));
+          return;
         }
+        if (result.deferred.length) enqueueGroupMessage(queueKey, { id: newAttachmentId(), messageId: result.messageId, text: seed.text, attachments: [], quote: null, targets: result.deferred });
+        onSeedSent?.(seed.id);
       })
       .catch((error: unknown) => {
-        seedSent.current = null;
         toastRef.current.error(errorText(error));
       });
-  }, [api, busy, chatsReady, entries.length, groupChat.id, onSeedSent, pending.length, seed, thread.id]);
+  }, [api, busy, chatsReady, entries.length, groupChat.id, onSeedSent, pending.length, roomLeadId, seed, thread.id]);
   const submit = async () => {
     if (!api || busy || (!draft.trim() && attachments.length === 0)) return;
     const text = draft;

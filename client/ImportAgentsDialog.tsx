@@ -14,6 +14,7 @@ import { t } from "./i18n";
 
 type Colors = PluginTheme["colors"];
 const NEW_ROOM = "__new_room__";
+const MAX_SOURCES = 20;
 
 interface ProjectEntry {
   projectId: string;
@@ -76,9 +77,8 @@ async function listAllWorkspaces(api: PaseoApi): Promise<WorkspaceEntry[]> {
 }
 
 /**
- * Picks existing Paseo agents from one project. Each selected agent is linked
- * into the target room as its own topic, so its current timeline becomes the
- * topic history and later messages continue the same agent.
+ * Picks existing Paseo agents as context sources. Their timelines are
+ * summarized and sent as one seed message; no per-source bot or topic is made.
  */
 export function ImportAgentsDialog({
   colors,
@@ -175,8 +175,8 @@ export function ImportAgentsDialog({
   const toggle = (agentId: string, on: boolean) => {
     setSelected((current) => {
       const next = new Set(current);
-      if (on) next.add(agentId);
-      else next.delete(agentId);
+      if (!on) next.delete(agentId);
+      else if (next.size < MAX_SOURCES) next.add(agentId);
       return next;
     });
     setStep("select");
@@ -284,7 +284,7 @@ export function ImportAgentsDialog({
           </SettingsCard>
         </SettingsSection>
 
-        <SettingsSection title={t("Agents")} info={t("Pick only the conversations to summarize. No bots or topics are created.")}>
+        <SettingsSection title={t("Agents")} info={t("Pick up to {{count}} conversations to summarize. No per-source bots or topics are created; a new room gets one main topic.", { count: MAX_SOURCES })}>
           {agentCount === 0 && !loading ? <Text style={{ padding: 12, fontSize: ui(14), color: colors.foregroundMuted }}>{t("No agents in this project.")}</Text> : null}
           {projectWorkspaces.map((workspace) => {
             const entries = byWorkspace.get(workspace.id) ?? [];

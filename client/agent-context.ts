@@ -40,6 +40,13 @@ function clip(text: string, max: number): string {
   return value.length > max ? `${value.slice(0, max)}…` : value;
 }
 
+function sampleEvenly<T>(items: readonly T[], max: number): T[] {
+  if (items.length <= max) return [...items];
+  const picked: T[] = [];
+  for (let index = 0; index < max; index++) picked.push(items[Math.round((index * (items.length - 1)) / (max - 1))]!);
+  return [...new Set(picked)];
+}
+
 function summarizeFull(rows: readonly StreamRow[], entries: readonly StreamEntry[]): string {
   const messages = messageRows(rows);
   const users = messages.filter((row) => row.kind === "user");
@@ -49,13 +56,15 @@ function summarizeFull(rows: readonly StreamRow[], entries: readonly StreamEntry
   for (const tool of tools) counts.set(tool.name, (counts.get(tool.name) ?? 0) + 1);
   const first = entries[0]?.timestamp;
   const last = entries[entries.length - 1]?.timestamp;
-  const requests = users.slice(0, 40).map((row, index) => `${index + 1}. ${clip(row.text, 320)}`);
+  const requests = sampleEvenly(users, 40).map((row, index) => `${index + 1}. ${clip(row.text, 320)}`);
+  const decisions = sampleEvenly(assistants, 12).map((row) => `- ${clip(row.text, 500)}`);
   const latest = assistants.slice(-3).map((row) => `- ${clip(row.text, 1200)}`);
   return [
     `Time range: ${first ? new Date(first).toISOString() : "unknown"} → ${last ? new Date(last).toISOString() : "unknown"}`,
     `Size: ${users.length} user turns, ${assistants.length} assistant replies, ${tools.length} tool calls, ${entries.length} timeline entries.`,
     users[0] ? `Goal:\n${clip(users[0].text, 2000)}` : "",
-    requests.length ? `Key requests:\n${requests.join("\n")}${users.length > requests.length ? `\n- … ${users.length - requests.length} more user turns in the source timeline.` : ""}` : "",
+    requests.length ? `Key requests (sampled across the whole timeline):\n${requests.join("\n")}` : "",
+    decisions.length ? `Key assistant states:\n${decisions.join("\n")}` : "",
     latest.length ? `Latest state:\n${latest.join("\n")}` : "",
     counts.size ? `Tools used: ${[...counts.entries()].sort((left, right) => right[1] - left[1]).slice(0, 15).map(([name, count]) => `${name}×${count}`).join(", ")}` : "",
   ].filter(Boolean).join("\n\n");
@@ -106,11 +115,11 @@ function summarizerPrompt(meta: AgentContextMeta, digest: { summary: string; rec
   ].join("\n");
 }
 
-function parseSummary(text: string, digest: { summary: string; recentSummary: string }): { summary: string; recentSummary: string } {
+function parseSummary(text: string): { summary: string; recentSummary: string } | null {
   const full = /<full>([\s\S]*?)<\/full>/i.exec(text)?.[1]?.trim();
   const recent = /<recent>([\s\S]*?)<\/recent>/i.exec(text)?.[1]?.trim();
-  if (full && recent) return { summary: full, recentSummary: recent };
-  return { summary: text.trim() || digest.summary, recentSummary: digest.recentSummary };
+  if (!full || !recent) return null;
+  return { summary: clip(full, 39_000), recentSummary: clip(recent, 39_000) };
 }
 
 async function aiSummarize(api: PaseoApi, meta: AgentContextMeta, digest: { summary: string; recentSummary: string }, config: SummarizerConfig): Promise<{ summary: string; recentSummary: string }> {
@@ -131,7 +140,9 @@ async function aiSummarize(api: PaseoApi, meta: AgentContextMeta, digest: { summ
   try {
     const result = await api.agents.ref(agent.id).waitForFinish(120_000);
     if (result.status !== "idle" || !result.lastMessage?.trim()) throw new Error(result.error ?? "The summarizer did not return a summary.");
-    return parseSummary(result.lastMessage, digest);
+    const summary = parseSummary(result.lastMessage);
+    if (!summary) throw new Error("The summarizer did not return the requested two sections.");
+    return summary;
   } finally {
     await api.agents.ref(agent.id).archive().catch(() => {});
   }

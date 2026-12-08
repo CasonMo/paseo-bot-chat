@@ -48,7 +48,7 @@ const zh: Record<string, string> = {
   "Source project": "来源项目",
   "Project": "项目",
   "Agents": "Agents",
-  "Pick only the conversations to summarize. No bots or topics are created.": "只勾选需要压缩的会话，不会创建 bot 或话题。",
+  "Pick up to {{count}} conversations to summarize. No per-source bots or topics are created; a new room gets one main topic.": "最多勾选 {{count}} 个会话做压缩；不会为来源创建 bot 或话题，新群聊只会有一个主话题。",
   "No agents in this project.": "这个项目里没有可导入的 agent。",
   "Workspace": "工作区",
   "Project root": "项目根目录",

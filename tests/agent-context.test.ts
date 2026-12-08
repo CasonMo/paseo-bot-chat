@@ -53,4 +53,42 @@ describe("agent context summary", () => {
     expect(result.summary).toBe("AI full");
     expect(result.recentSummary).toBe("AI recent");
   });
+
+  it("falls back to the local digest when the AI ignores the output format", async () => {
+    const entries = [
+      entry(1, { type: "user_message", text: "Build the importer" }),
+      entry(2, { type: "assistant_message", text: "Added it" }),
+    ];
+    const api = {
+      providers: { snapshot: async () => ({ entries: [{ provider: "codex", models: [{ id: "model-1", isDefault: true }] }] }) },
+      agents: {
+        create: async () => ({ id: "summary-agent" }),
+        ref: (id: string) => id === "summary-agent"
+          ? { waitForFinish: async () => ({ status: "idle", lastMessage: "I can only help with code.", error: null }), archive: async () => ({}) }
+          : { timeline: { refetch: async () => ({ entries, hasOlder: false, startCursor: null, error: null }) } },
+      },
+    } as unknown as PaseoApi;
+    const result = await buildAgentContext(api, { agentId: "source-agent", title: "Importer", provider: "codex", cwd: "/work", projectName: "App", workspaceName: "main", updatedAt: "now" }, { provider: "codex", model: null });
+    expect(result.summarySource).toBe("local");
+    expect(result.summary).toContain("Build the importer");
+  });
+
+  it("caps the combined seed message", () => {
+    const sources: AgentContextSource[] = Array.from({ length: 10 }, (_, index) => ({
+      agentId: `agent-${index}`,
+      title: "Source",
+      provider: "codex",
+      cwd: "/work",
+      projectName: "App",
+      workspaceName: "main",
+      updatedAt: "now",
+      summary: "x".repeat(40_000),
+      recentSummary: "y".repeat(40_000),
+      summarySource: "ai",
+      importedAt: "now",
+    }));
+    const text = contextSeedText(sources);
+    expect(text.length).toBeLessThanOrEqual(90_100);
+    expect(text).toContain("Context truncated");
+  });
 });

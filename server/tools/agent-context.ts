@@ -6,7 +6,11 @@ import { defineTool } from "./mcp";
 function entryText(entry: AgentTimelineEntry): { role: string; text: string } | null {
   if (entry.item.type === "user_message") return { role: "user", text: String(entry.item.text ?? "") };
   if (entry.item.type === "assistant_message") return { role: "assistant", text: String(entry.item.text ?? "") };
-  if (entry.item.type === "tool_call") return { role: "tool", text: String(entry.item.name ?? "tool") };
+  if (entry.item.type === "tool_call") {
+    const detail = entry.item.detail as { command?: unknown; filePath?: unknown; output?: unknown } | undefined;
+    const parts = [detail?.command, detail?.filePath, detail?.output].map((part) => (typeof part === "string" ? part.trim() : "")).filter(Boolean);
+    return { role: "tool", text: `${String(entry.item.name ?? "tool")}${parts.length ? `: ${parts.join(" | ").slice(0, 2000)}` : ""}` };
+  }
   return null;
 }
 

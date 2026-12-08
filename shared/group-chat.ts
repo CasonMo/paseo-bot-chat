@@ -65,9 +65,9 @@ export function mentionsEveryone(text: string): boolean {
   return /@everyone\b/i.test(text) || /@所有人(?![\p{L}\p{N}_])/u.test(text);
 }
 
-/** The bots a message explicitly @-mentions; @everyone returns every member. */
-export function mentionedBotIds(text: string, members: readonly { botId: string; name: string }[]): string[] {
-  if (mentionsEveryone(text)) return members.map((member) => member.botId);
+/** The bots a message explicitly @-mentions; @everyone returns every member unless disabled for relayed text. */
+export function mentionedBotIds(text: string, members: readonly { botId: string; name: string }[], options: { includeEveryone?: boolean } = {}): string[] {
+  if (options.includeEveryone !== false && mentionsEveryone(text)) return members.map((member) => member.botId);
   const lower = text.toLocaleLowerCase();
   let rest = lower;
   const mentioned: string[] = [];

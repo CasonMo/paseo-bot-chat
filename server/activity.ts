@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { PluginHookEvents } from "@getpaseo/plugin/server";
 import { lastTurn, logLine } from "../shared/activity";
 import { GROUP_CHAT_LABEL, GROUP_THREAD_LABEL } from "../shared/bot";
-import { groupPrompt, groupSystemPrompt, mentionedBotIds, mentionsEveryone } from "../shared/group-chat";
+import { groupPrompt, groupSystemPrompt, mentionedBotIds } from "../shared/group-chat";
 import { startChat } from "./chats";
 import type { BotsHost } from "./host";
 import type { MemoryJournal } from "./journal";
@@ -41,13 +41,12 @@ async function relayMentions(host: BotsHost, relay: Relay | null, botId: string,
   if (depth >= RELAY_LIMIT) return;
   const source = values.bots.find((bot) => bot.id === botId);
   if (!source) return;
-  // @everyone is the user's call; a relaying bot can only name members.
-  if (mentionsEveryone(reply)) return;
   const members = room.members.flatMap((member) => {
     const bot = values.bots.find((entry) => entry.id === member.botId);
     return bot ? [{ botId: bot.id, name: bot.name }] : [];
   });
-  for (const targetId of mentionedBotIds(reply, members).filter((id) => id !== botId).slice(0, MAX_RELAY_TARGETS)) {
+  // @everyone is the user's call; a relaying bot can only relay explicit names.
+  for (const targetId of mentionedBotIds(reply, members, { includeEveryone: false }).filter((id) => id !== botId).slice(0, MAX_RELAY_TARGETS)) {
     const member = thread.members.find((entry) => entry.botId === targetId);
     const target = values.bots.find((bot) => bot.id === targetId);
     if (!member || !target || (!member.agentId && !relay)) continue;

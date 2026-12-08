@@ -51,6 +51,7 @@ import { contextSeedText, type AgentContextSource } from "../shared/agent-contex
 import { ensureSeedRoom } from "../shared/context-seed";
 import { useSurfaceVisibility } from "./useSurfaceVisibility";
 import { useDraftStore } from "./chat/composer/drafts";
+import { useDeviceStorage } from "./chat/composer/storage";
 import { composerDraftKey } from "./chat/composer/logic";
 import { beginDraftCreation } from "./chat/composer/draft-creation";
 import { useRoomCleanupRetry } from "./chat/room-cleanup";
@@ -62,6 +63,7 @@ import { useLegacyImport } from "./bots/useLegacyImport";
 import { useBotsNavigation } from "./bots/useBotsNavigation";
 
 type Colors = PluginTheme["colors"];
+const PENDING_SEED_KEY = "@paseo-bot-chat:pending-seed";
 
 const SETUP_PROMPT =
   "Let's set you up. Interview me one short question at a time about what I want from you, how I like to work, and what you should never do. " +
@@ -98,6 +100,7 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
   const localHost: LocalHost = { id: host.id, label: host.label };
   const unread = useUnreadCounts(localHost);
   const queryClient = useQueryClient();
+  const deviceStorage = useDeviceStorage();
   const localBotHost = useBotHost(null, localHost);
   const localProviders = useProviders(localBotHost);
   const resolveHost = useHostResolver(localHost);
@@ -224,7 +227,7 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
     await saveContexts({ sources: [...sources] });
     const now = new Date().toISOString();
     const targetTeamId = target.roomId ? groupChats.find((entry) => entry.id === target.roomId)?.groupId ?? null : openTab?.group?.id ?? null;
-    const active = allBots.filter((bot) => !bot.archived);
+    const active = allBots.filter((bot) => !bot.archived && (!bot.hostId || bot.hostId === localHost.id));
     const team = targetTeamId ? groups.find((entry) => entry.id === targetTeamId) ?? null : null;
     const teamIds = team ? [...new Set([...(team.leadId ? [team.leadId] : []), ...team.memberIds])].filter((id) => active.some((bot) => bot.id === id)) : active.map((bot) => bot.id);
     const memberIds = withAdminMember(teamIds, active.find((bot) => bot.isAdmin)?.id ?? null);
@@ -245,7 +248,9 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
       return result.values;
     });
     if (!saved || !targetRoomId || !threadId) return;
-    setPendingSeed({ id: newUuid(), roomId: targetRoomId, threadId, text: seedText });
+    const seed = { id: newUuid(), roomId: targetRoomId, threadId, text: seedText };
+    setPendingSeed(seed);
+    await deviceStorage.writeItem(PENDING_SEED_KEY, JSON.stringify(seed)).catch(() => {});
     setImportAgentsOpen(false);
     setSelection(null);
     setTeamMap(false);
@@ -253,6 +258,24 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
     setOpenThreadId(threadId);
     if (targetTeamId) updateUi((current) => ({ ...current, tab: targetTeamId }));
   };
+
+  useEffect(() => {
+    let alive = true;
+    void deviceStorage.readItem(PENDING_SEED_KEY).then((raw) => {
+      if (!alive || !raw) return;
+      try {
+        const parsed = JSON.parse(raw) as { id?: unknown; roomId?: unknown; threadId?: unknown; text?: unknown };
+        if (typeof parsed.id === "string" && typeof parsed.roomId === "string" && typeof parsed.threadId === "string" && typeof parsed.text === "string") {
+          setPendingSeed((current) => current ?? { id: parsed.id as string, roomId: parsed.roomId as string, threadId: parsed.threadId as string, text: parsed.text as string });
+        }
+      } catch {
+        // Ignore a corrupt pending seed; the room is still usable.
+      }
+    }).catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [deviceStorage]);
 
   const markReadState = useRef({ latest, commit });
   markReadState.current = { latest, commit };
@@ -555,7 +578,10 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
       bottomInset={bottomInset}
       typeVersion={typeVersion}
       seed={pendingSeed}
-      onSeedSent={(id) => setPendingSeed((current) => (current?.id === id ? null : current))}
+      onSeedSent={(id) => {
+        setPendingSeed((current) => (current?.id === id ? null : current));
+        void deviceStorage.writeItem(PENDING_SEED_KEY, "null").catch(() => {});
+      }}
       onBack={layout.compact && !routed ? () => { setOpenGroupChatId(null); setOpenThreadId(null); } : undefined}
       onOpenBotChat={(botId, chatId) => select({ botId, chatId })}
       onOpenThread={(threadId) => setOpenThreadId(threadId)}
@@ -761,7 +787,7 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
         <ImportAgentsDialog
           colors={colors}
           api={localBotHost.api}
-          rooms={groupChats}
+          rooms={visibleGroupChats}
           defaultRoomId={openGroupChatId}
           summarizer={summarizer}
           onClose={() => setImportAgentsOpen(false)}

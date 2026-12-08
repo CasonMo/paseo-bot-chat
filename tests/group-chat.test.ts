@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { GroupChatSchema, type GroupChat, type GroupChatThread } from "../shared/bot";
-import { GROUP_MESSAGE_MARKER, GROUP_PEER_MARKER, addressedBotIds, groupChatThreadIds, groupDisplayText, groupPrompt, latestThread, mentionQuery, newGroupThread, roomLead, threadOf, withAdminMember, withRoomMembers } from "../shared/group-chat";
+import { GROUP_MESSAGE_MARKER, GROUP_PEER_MARKER, addressedBotIds, groupChatThreadIds, groupDisplayText, groupPrompt, latestThread, mentionQuery, mentionedBotIds, newGroupThread, roomLead, threadOf, withAdminMember, withRoomMembers } from "../shared/group-chat";
 import { makeBot } from "./helpers";
 
 const me = makeBot({ id: "bot-1", name: "Alice" });
@@ -67,6 +67,13 @@ describe("group chat prompts", () => {
     expect(addressedBotIds("帮我看一下", members, ["bot-1"])).toEqual(["bot-1"]);
     expect(addressedBotIds("@everyonefoo @Tester 帮我看一下", members)).toEqual(["bot-3"]);
     expect(addressedBotIds("@所有人foo @Tester 帮我看一下", members)).toEqual(["bot-3"]);
+  });
+
+  it("relays explicit names even when the reply quotes @everyone", () => {
+    const members = [{ botId: "bot-1", name: "AdminBot" }, { botId: "bot-2", name: "Code Review" }];
+    const reply = "建议文案写 @everyone，但这条结论请 @AdminBot 处理。";
+    expect(mentionedBotIds(reply, members)).toEqual(["bot-1", "bot-2"]);
+    expect(mentionedBotIds(reply, members, { includeEveryone: false })).toEqual(["bot-1"]);
   });
 
   it("tells the lead it routes messages that name no one", () => {
