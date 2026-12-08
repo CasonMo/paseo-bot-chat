@@ -32,7 +32,7 @@ async function readValues(host: BotsHost) {
 export const getSetup = defineTool({
   name: "get_setup",
   description:
-    "Read the bot setup on this Paseo: the bots, teams, group chat rooms, the library of skills and MCP servers, connected apps, what new bots start with, presets, and the providers with their models and approval modes. Name a bot to get everything about it, including its instructions, playbooks and routines. Read it before propose_changes.",
+    "Read the bot setup on this Paseo: the bots, teams, group chat rooms, the library of skills and MCP servers, connected apps, what new bots start with, presets, and the providers with their models and approval modes. It also includes a short guide to creating bots, teams and rooms and adding members. Name a bot to get everything about it, including its instructions, playbooks and routines. Read it before propose_changes.",
   input: z.object({ bot: z.string().max(100).optional().describe("A bot's name or id, for its full details.") }),
   async run({ bot }, { host }) {
     const values = await readValues(host);

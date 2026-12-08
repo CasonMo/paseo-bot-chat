@@ -577,7 +577,7 @@ export function promptSections(bot: Bot, context: PromptContext): PromptSection[
     const body = context.memory.trim() ? `\n\nCurrent memory:\n${context.memory.trim()}` : "\n\nYour memory is empty so far.";
     sections.push({
       title: "Memory",
-      text: `Your long-term memory lives in ${context.memoryPath}. When you learn something durable about the user or your work (preferences, recurring tasks, key facts), update that file: keep it short, factual and organised, and never store secrets. The app keeps a daily log of your chats in memory/log/ beside it.${body}`,
+      text: `Your long-term memory lives in ${context.memoryPath}. When you learn something durable about the user or your work (preferences, recurring tasks, key facts), use the remember tool to append it: keep it short, factual and organised, and never store secrets. You can also read the file at that path. The app keeps a daily log of your chats in memory/log/ beside it.${body}`,
     });
   }
   if (context.recentWork.length > 0) {

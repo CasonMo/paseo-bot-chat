@@ -896,6 +896,15 @@ function botLine(bot: Bot, values: BotSettingsValues): string {
   return `- ${bot.name} (id ${bot.id})${bot.title ? `: ${bot.title}` : ""}. ${parts.join("; ")}.`;
 }
 
+const SETUP_GUIDE = `How this installation works:
+- Create a bot: propose_changes with create_bot (name, role, provider/model, team). It joins the team the user is viewing unless team is set.
+- Create a team: create_team with name, lead (its Chief of Staff) and members. Add or remove bots later with update_team add_members/remove_members.
+- Create a group room: create_room with name and either team (its members join) or explicit members. Add bots to an existing room with update_room add_members.
+- A bot is on one team at a time; adding it to another team moves it.
+- Change your own standing instructions with propose_soul; change another bot's with update_bot instructions. Record durable facts with remember.
+- Delete (only when the user explicitly asks) with delete_bot, delete_team or delete_room.
+- propose_changes shows the user a card; nothing changes until they approve it.`;
+
 /** get_setup's overview: bots, teams, the library, defaults, presets and providers. */
 export function setupOverview(values: BotSettingsValues, providers: readonly ProviderInfo[] | null, apps: readonly AppAccountInfo[] | null): string {
   const library = values.library ?? EMPTY_LIBRARY;
@@ -922,6 +931,7 @@ export function setupOverview(values: BotSettingsValues, providers: readonly Pro
         })
         .join("\n") || "- none"
     }`,
+    SETUP_GUIDE,
     `Library skills (${library.skills.length}):\n${library.skills.map((skill) => `- ${skill.id}: ${skill.description || "no description"} [${skill.reviewedSha === null ? "needs review" : skill.enabled ? "on" : "off"}]`).join("\n") || "- none"}`,
     `Library MCP servers (${library.mcpServers.length}):\n${library.mcpServers.map((server) => `- ${server.name}${server.description ? `: ${server.description}` : ""} [${server.enabled ? "on" : mcpServerTested(server) ? "off" : "off, untested"}]`).join("\n") || "- none"}`,
     apps ? `Connected apps:\n${[...new Set(apps.map((account) => account.slug))].map((slug) => `- ${slug}: accounts ${list(apps.filter((account) => account.slug === slug).map((account) => account.names[0] ?? account.id))}`).join("\n") || "- none"}` : "Connected apps: not set up.",

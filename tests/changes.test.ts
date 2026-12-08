@@ -215,6 +215,10 @@ describe("setup changes", () => {
     expect(text).toContain("- fetched: From GitHub [needs review]");
     expect(text).toContain("- github [off, untested]");
     expect(text).toContain("- Room (id r1): members Chief, Scout.");
+    expect(text).toContain("How this installation works:");
+    expect(text).toContain("create_team");
+    expect(text).toContain("update_room add_members");
+    expect(text).toContain("propose_soul");
     expect(text).toContain("- claude: models opus (default) [thinking: low, high], haiku; modes default (default), plan");
     expect(text).toContain("Connected apps: not set up.");
     expect(botDetails(setup(), "scout")).toContain("Instructions (Soul):\n(none)");
