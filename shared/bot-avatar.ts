@@ -1,4 +1,4 @@
-import { darkBackground, PALETTES, pick, rng, toRuns, type Palette, type PixelRun } from "./pixel";
+import { darkBackground, luminance, PALETTES, pick, rng, toRuns, type Palette, type PixelRun } from "./pixel";
 
 export const BOT_AVATAR_SIZE = 32;
 export const AVATAR_PATTERNS = ["none", "stripes", "dots", "grid", "diagonal", "checker"] as const;
@@ -8,6 +8,8 @@ export interface BotAvatarSprite {
   background: string;
   rows: PixelRun[][];
   pattern: AvatarPattern;
+  /** The pupil colour, kept for contrast checks and future theming. */
+  eye: string;
 }
 
 type Grid = (string | null)[][];
@@ -50,6 +52,10 @@ function applyPattern(g: Grid, body: ReadonlySet<string>, pattern: AvatarPattern
   }
 }
 
+function readablePupil(tone: Palette): string {
+  return Math.abs(luminance(tone.belly) - luminance(tone.eye)) >= 0.3 ? tone.eye : tone.outline;
+}
+
 /**
  * One fixed robot silhouette for every bot. The seed only chooses a palette and
  * a surface pattern, so bots stay recognizable without becoming twelve random animals.
@@ -73,14 +79,18 @@ export function botAvatar(seed: string, palette: number | null = null, options: 
   roundedRect(g, 3, 4, 26, 26, 8, tone.body, (x, y) => body.add(`${x}:${y}`));
   applyPattern(g, body, pattern, tone);
 
-  // Fixed face.
-  roundedRect(g, 8, 13, 5, 6, 1, tone.eye);
-  roundedRect(g, 19, 13, 5, 6, 1, tone.eye);
-  set(g, 9, 14, tone.highlight);
-  set(g, 20, 14, tone.highlight);
+  // Fixed face: a dark socket, a light sclera and a contrasting pupil keep the
+  // eyes readable even when the head pattern is busy.
+  const pupil = readablePupil(tone);
+  for (const x of [7, 18]) {
+    roundedRect(g, x, 12, 7, 8, 2, tone.outline);
+    roundedRect(g, x + 1, 13, 5, 6, 1, tone.belly);
+    rect(g, x + 2, 14, 2, 3, pupil);
+    set(g, x + 2, 14, tone.highlight);
+  }
   rect(g, 14, 23, 5, 1, tone.outline);
   rect(g, 5, 21, 3, 1, tone.light);
   rect(g, 24, 21, 3, 1, tone.light);
 
-  return { background: options.dark ? darkBackground(tone) : tone.background, rows: toRuns(g), pattern };
+  return { background: options.dark ? darkBackground(tone) : tone.background, rows: toRuns(g), pattern, eye: pupil };
 }

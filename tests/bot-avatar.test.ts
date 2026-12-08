@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { AVATAR_PATTERNS, BOT_AVATAR_SIZE, botAvatar } from "../shared/bot-avatar";
-import { PALETTES } from "../shared/pixel";
+import { luminance, PALETTES } from "../shared/pixel";
 
 describe("fixed bot avatars", () => {
   it("is deterministic for a seed and palette", () => {
@@ -29,9 +29,12 @@ describe("fixed bot avatars", () => {
     expect(botAvatar("palette-seed", 1).background).not.toBe(botAvatar("palette-seed", 9).background);
   });
 
-  it("uses a palette-specific pupil colour", () => {
+  it("gives pupils a contrasting socket and sclera", () => {
     for (let index = 0; index < PALETTES.length; index++) {
-      expect(botAvatar(`eye-${index}`, index).rows.flat().some((run) => run.color === PALETTES[index]!.eye)).toBe(true);
+      const avatar = botAvatar(`eye-${index}`, index);
+      expect(Math.abs(luminance(avatar.eye) - luminance(PALETTES[index]!.belly))).toBeGreaterThanOrEqual(0.3);
+      expect(avatar.rows.flat().some((run) => run.color === PALETTES[index]!.belly)).toBe(true);
+      expect(avatar.rows.flat().some((run) => run.color === PALETTES[index]!.outline)).toBe(true);
     }
   });
 });
