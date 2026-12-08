@@ -118,7 +118,7 @@ export function NewBotDialog({
             </SettingsCard>
           </SettingsSection>
         ) : null}
-        {editingDefaults ? <NewBotDefaults localHost={localHost} defaults={draftDefaults} trailing={<SectionLink colors={colors} label={t("Done")} icon="Check" onPress={() => setEditingDefaults(false)} />} onChange={(patch) => {
+        {editingDefaults ? <NewBotDefaults colors={colors} localHost={localHost} defaults={draftDefaults} trailing={<SectionLink colors={colors} label={t("Done")} icon="Check" onPress={() => setEditingDefaults(false)} />} onChange={(patch) => {
           defaultsRef.current = { ...defaultsRef.current, ...patch };
           setDraftDefaults(defaultsRef.current);
           onDefaultsChange(patch);

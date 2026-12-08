@@ -2,7 +2,7 @@ Bot Chat: personal bots and group rooms for Paseo. Each bot has its own standing
 
 ## What a bot has
 
-- Identity and soul: a name, an avatar, a voice and the standing instructions it follows in every chat. Changing the model or thinking applies to existing chats on the same provider, including group topics; changing the provider applies to new chats.
+- Identity and soul: a name, an avatar, a voice and the standing instructions it follows in every chat. Changing the model or thinking applies to existing chats on the same provider, including group topics; changing the provider applies to new chats. When a provider exposes many models, the Model picker keeps its search field fixed above an independently scrolling list.
 - Memory: a MEMORY.md the bot updates as it learns, topic files and a daily log of its chats. Settings show the 200-line/24 KB chat budget, protect edits against newer changes, and let you undo recorded changes.
 - Routines: prompts that run on a schedule, such as every weekday at 9:00, at a fixed interval, or when their webhook is called from this computer. Results can be collected in one chat. Inspect run history, run a routine now or stop an active run from settings, or ask the bot to do it.
 - Teams: bots grouped under a Chief of Staff who takes your requests and hands parts of the work to the others.

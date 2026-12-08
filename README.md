@@ -43,6 +43,7 @@ Synthetic UI renders with example data:
   briefly unavailable, that cleanup is retried the next time Bot Chat opens.
   Its card always resumes the latest chat; the chevron lists its chats, and its 3-dot menu starts a new chat or opens its settings.
 - Changing a bot's model or thinking applies to its existing private and group chats on the same provider; changing the provider affects new chats.
+- When a provider has many models, the Model picker has a search field and an independently scrolling list.
 - Multiple topics (threads) per room, each with its own Paseo agents and history.
 - Room and topic menus for renaming and deleting without losing bot definitions.
 - Per-turn folding of thinking and tool activity; final answers stay visible.

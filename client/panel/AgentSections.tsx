@@ -12,6 +12,7 @@ import type { PanelProps } from "./BotPanel";
 import { AdvancedToggle, CardNote, DrillRow, InputField, SectionMeta, StatusBadge, TextAreaField } from "./controls";
 import { AppsPicker } from "./AppsPicker";
 import { LibraryPicker } from "./LibraryPicker";
+import { ModelSelect } from "./ModelSelect";
 import { t } from "../i18n";
 
 const MANAGED = "__managed__";
@@ -198,7 +199,8 @@ export function ModelSection({ colors, bot, localHost, onPatch }: PanelProps) {
               onPatch({ provider: value, model: null, modeId: entry?.defaultModeId ?? null, thinkingOptionId: null });
             }}
           />
-          <SettingsSelect
+          <ModelSelect
+            colors={colors}
             label={t("Model")}
             value={provider ? (bot.model ?? "") : t("Choose a provider first")}
             disabled={!provider}
