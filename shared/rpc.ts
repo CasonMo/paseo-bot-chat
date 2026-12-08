@@ -1,5 +1,6 @@
 import { defineRpc, defineSubscription } from "@getpaseo/plugin";
 import { z } from "zod";
+import { AgentContextSourceSchema } from "./agent-context";
 import { BotGroupSchema, BotMcpServerSchema, BotSchema, botSettings, McpServerConfigSchema, McpToolSchema, TeamFileTeamSchema } from "./bot";
 import { GroupTaskSchema, GroupTaskStatusSchema } from "./group-tasks";
 import { ProposalSchema, ProposalSkillSchema } from "./proposals";
@@ -446,6 +447,18 @@ export const groupTaskDeleteRpc = defineRpc({
 export const groupTaskClearRoomRpc = defineRpc({
   name: "bots.group-tasks.clear-room",
   input: z.object({ roomId: RoomId }),
+  output: z.object({ ok: z.boolean() }),
+});
+
+export const agentContextsListRpc = defineRpc({
+  name: "bots.agent-contexts.list",
+  input: z.object({}),
+  output: z.object({ sources: z.array(AgentContextSourceSchema) }),
+});
+
+export const agentContextsSaveRpc = defineRpc({
+  name: "bots.agent-contexts.save",
+  input: z.object({ sources: z.array(AgentContextSourceSchema).max(50) }),
   output: z.object({ ok: z.boolean() }),
 });
 

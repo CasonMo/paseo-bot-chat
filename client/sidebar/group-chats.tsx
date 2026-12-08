@@ -15,8 +15,9 @@ import { NewChatGhostRow } from "./rows";
 import { noSelect, type BotSidebarProps, type Colors, type MenuSource } from "./types";
 
 /** Rooms sit above the bots as their own section, each with its topics underneath. */
-export function GroupChatSection({ colors, tokens, bots, groupChats, openGroupChatId, openThreadId, onOpenGroupChat, onNewGroupChat, onNewGroupThread, onGroupChatMenu, onGroupThreadMenu, onToggleGroupChats, onToggleRoom, ui: listUi, unread, touch }: Pick<BotSidebarProps, "colors" | "bots" | "groupChats" | "openGroupChatId" | "openThreadId" | "onOpenGroupChat" | "onNewGroupChat" | "onNewGroupThread" | "onGroupChatMenu" | "onGroupThreadMenu" | "onToggleGroupChats" | "onToggleRoom" | "ui" | "unread" | "touch"> & { tokens: NativeTokens }) {
+export function GroupChatSection({ colors, tokens, bots, groupChats, openGroupChatId, openThreadId, onOpenGroupChat, onNewGroupChat, onImportAgents, onNewGroupThread, onGroupChatMenu, onGroupThreadMenu, onToggleGroupChats, onToggleRoom, ui: listUi, unread, touch }: Pick<BotSidebarProps, "colors" | "bots" | "groupChats" | "openGroupChatId" | "openThreadId" | "onOpenGroupChat" | "onNewGroupChat" | "onImportAgents" | "onNewGroupThread" | "onGroupChatMenu" | "onGroupThreadMenu" | "onToggleGroupChats" | "onToggleRoom" | "ui" | "unread" | "touch"> & { tokens: NativeTokens }) {
   const header = useHover();
+  const importer = useHover();
   const plus = useHover();
   const collapsed = listUi.groupChatsCollapsed;
   return (
@@ -34,6 +35,16 @@ export function GroupChatSection({ colors, tokens, bots, groupChats, openGroupCh
           <Text style={{ fontSize: ui(11), letterSpacing: 0.9, color: colors.foregroundMuted }}>{t("Group chats")}</Text>
           <Text style={{ fontSize: ui(10), color: colors.foregroundMuted, opacity: 0.6 }}>{groupChats.length}</Text>
           {header.hovered || touch ? <Icon name={collapsed ? "ChevronRight" : "ChevronDown"} size={12} color={colors.foregroundMuted} /> : null}
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={t("Import context")}
+          {...tooltip(t("Import context"), "bottom")}
+          onPress={onImportAgents}
+          {...importer.hoverProps}
+          style={{ width: 28, height: 28, alignItems: "center", justifyContent: "center", borderRadius: 6, backgroundColor: importer.hovered ? colors.surface1 : "transparent" }}
+        >
+          <Icon name="Download" size={14} color={importer.hovered ? colors.foreground : colors.foregroundMuted} />
         </Pressable>
         <Pressable
           accessibilityRole="button"

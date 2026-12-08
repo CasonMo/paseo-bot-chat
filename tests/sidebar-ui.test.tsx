@@ -105,6 +105,7 @@ describe("bot sidebar", () => {
           openThreadId={null}
           onOpenGroupChat={noop}
           onNewGroupChat={noop}
+          onImportAgents={noop}
           onNewGroupThread={noop}
           onGroupChatMenu={noop}
           onGroupThreadMenu={noop}

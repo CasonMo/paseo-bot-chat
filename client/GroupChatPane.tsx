@@ -78,6 +78,8 @@ export function GroupChatPane({
   localHost,
   bottomInset,
   typeVersion = 0,
+  seed,
+  onSeedSent,
   onBack,
   onOpenBotChat,
   onOpenThread,
@@ -95,6 +97,8 @@ export function GroupChatPane({
   localHost: LocalHost;
   bottomInset: number;
   typeVersion?: number;
+  seed?: { id: string; roomId: string; threadId: string; text: string } | null;
+  onSeedSent?(id: string): void;
   onBack?(): void;
   onOpenBotChat?(botId: string, chatId: string): void;
   onOpenThread?(threadId: string): void;
@@ -136,6 +140,7 @@ export function GroupChatPane({
   editState.current = { draft, attachments, quoted, targets: editingTargets.current };
   const toastRef = useRef(toast);
   toastRef.current = toast;
+  const seedSent = useRef<string | null>(null);
   const commitRef = useRef(commit);
   commitRef.current = commit;
   const onThreadsRef = useRef(onThreads);
@@ -559,6 +564,23 @@ export function GroupChatPane({
 
   const sendRef = useRef(send);
   sendRef.current = send;
+  useEffect(() => {
+    if (!seed || seed.roomId !== groupChat.id || seed.threadId !== thread.id || seedSent.current === seed.id) return;
+    if (!api || busy || pending.length > 0 || !chatsReady || entries.length === 0) return;
+    seedSent.current = seed.id;
+    void send({ text: seed.text, attachments: [], messageId: newMessageId() }, "queue")
+      .then((result) => {
+        if (result.ok) onSeedSent?.(seed.id);
+        else {
+          seedSent.current = null;
+          toastRef.current.error(t("Couldn't add the imported context to this room."));
+        }
+      })
+      .catch((error: unknown) => {
+        seedSent.current = null;
+        toastRef.current.error(errorText(error));
+      });
+  }, [api, busy, chatsReady, entries.length, groupChat.id, onSeedSent, pending.length, seed, thread.id]);
   const submit = async () => {
     if (!api || busy || (!draft.trim() && attachments.length === 0)) return;
     const text = draft;

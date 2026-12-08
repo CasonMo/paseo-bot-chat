@@ -66,6 +66,7 @@ export interface BotSidebarProps {
   openThreadId: string | null;
   onOpenGroupChat(chatId: string, threadId?: string): void;
   onNewGroupChat(): void;
+  onImportAgents(): void;
   onNewGroupThread(groupId: string): void;
   onGroupChatMenu(chat: GroupChat, anchor: LayoutRectangle, source: MenuSource): void;
   onGroupThreadMenu(chat: GroupChat, thread: GroupChatThread, anchor: LayoutRectangle, source: MenuSource): void;

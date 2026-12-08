@@ -25,6 +25,7 @@ import { connectSchedulerHost } from "./server/connection";
 import { Relay } from "./server/relay";
 import { acceptProposal, dismissProposal, getProposal, prepareProposal, registerProposalNotifications } from "./server/proposals";
 import { clearRoomTasks, createGroupTask, deleteGroupTask, listGroupTasks, unassignBotTasks, updateGroupTask } from "./server/group-tasks";
+import { listAgentContexts, saveAgentContexts } from "./server/agent-contexts";
 import { readChatQueue, subscribeChatQueue, writeChatQueue } from "./server/chat-queue";
 import { BOT_TOOLS } from "./server/tools";
 import { saveUpload } from "./server/uploads";
@@ -44,6 +45,8 @@ import {
   groupTaskDeleteRpc,
   groupTaskUpdateRpc,
   groupTasksRpc,
+  agentContextsListRpc,
+  agentContextsSaveRpc,
   helloRpc,
   importBotRpc,
   importTeamRpc,
@@ -236,6 +239,11 @@ export default function contribute(server: PluginServerContext) {
   server.handle(commandAllowRpc, async ({ botId, command, cwd }) => ({ rule: await commands.add(botId, command, cwd) }));
   server.handle(commandRemoveRpc, async ({ botId, id }) => ({ ok: await commands.remove(botId, id) }));
   server.handle(groupTasksRpc, async ({ roomId }) => ({ tasks: await listGroupTasks(roomId) }));
+  server.handle(agentContextsListRpc, async () => ({ sources: await listAgentContexts() }));
+  server.handle(agentContextsSaveRpc, async ({ sources }) => {
+    await saveAgentContexts(sources);
+    return { ok: true };
+  });
   server.handle(groupTaskCreateRpc, async ({ roomId, title, brief, assigneeBotId }) => {
     const values = await host.values();
     if (!values) throw new Error("Bot settings are not ready.");

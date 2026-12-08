@@ -30,6 +30,7 @@ Synthetic UI renders with example data:
 - English and Chinese UI that follows Paseo's app language.
 - Group rooms above the bot list, with collapsible sections.
 - Rooms created from a team appear only under that team's tab; rooms without a team stay global.
+- Import existing Paseo project agents as compressed context: pick only the conversations you want, preview the AI-generated full-timeline and recent summaries, then create or choose a room. The room gets one seed message with each source agent id; `read_paseo_agent` can pull missing details later.
 - In a room, busy bots queue a new message while idle bots process it immediately; the queue is shared across devices, and each queued message can be steered independently.
 - When a room member hands work to another member with `ask_bot`, the requesting bot is woken with the result when that turn finishes; if the requester is busy, the update waits until it is idle.
 - Room tasks: a shared ledger per room. Each task has a title, brief, assignee, status and its own task topic; bots can create tasks and report progress. Bot-created tasks get their topic when the room is next opened.

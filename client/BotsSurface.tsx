@@ -7,11 +7,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, type LayoutRectangle, Pressable, Text, View } from "react-native";
 import { applyDefaults, DEFAULT_BOT_DEFAULTS, DEFAULT_BOT_LIST_UI, EMPTY_LIBRARY, modeAppliesToAgent, newGroupId, TEAM_CONTEXT_METADATA, type Bot, type BotGroup, type BotListUi, type GroupChat, type GroupChatThread, type Library } from "../shared/bot";
 import { roomsForTab, saveTeam, teamTabs } from "../shared/groups";
-import { latestThread, newTaskThread, roomLead, threadOf, withRoomMembers } from "../shared/group-chat";
+import { latestThread, newTaskThread, roomLead, threadOf, withAdminMember, withRoomMembers } from "../shared/group-chat";
 import type { GroupTask } from "../shared/group-tasks";
 import { addImportedBots } from "../shared/library";
 import { startBotChat, syncBotWorkspaceTitle } from "../shared/chat";
-import { ensureBotHomeRpc, groupTaskUpdateRpc, groupTasksRpc, mountRpc, exportBotRpc, importBotRpc, importTeamRpc, legacyImportRpc, setAgentModeRpc, systemPromptRpc } from "../shared/rpc";
+import { agentContextsSaveRpc, ensureBotHomeRpc, groupTaskUpdateRpc, groupTasksRpc, mountRpc, exportBotRpc, importBotRpc, importTeamRpc, legacyImportRpc, setAgentModeRpc, systemPromptRpc } from "../shared/rpc";
 import { botFromPreset, newAdminBot, newBot } from "../shared/templates";
 import { AvatarTheme } from "./Avatar";
 import { ExportDialog, NewBotDialog, RenameDialog } from "./BotDialogs";
@@ -19,6 +19,7 @@ import { BotSidebar, type ChatMenuContext, type MenuSource, type Selection } fro
 import { ChatPane, type OutgoingMessage } from "./ChatPane";
 import { GroupChatPane } from "./GroupChatPane";
 import { GroupChatsDialog } from "./GroupChatsDialog";
+import { ImportAgentsDialog } from "./ImportAgentsDialog";
 import { useBotHost, useHostResolver, useProviders, type LocalHost } from "./data";
 import { takeIntent } from "./intent";
 import { AppI18n, t } from "./i18n";
@@ -46,6 +47,8 @@ import { readAtOf, readKey, withRead } from "../shared/unread";
 import { newUuid } from "../shared/uuid";
 import { ui, useTypeScale } from "./typography";
 import { mergeBotEdit } from "../shared/bot-edits";
+import { contextSeedText, type AgentContextSource } from "../shared/agent-context";
+import { ensureSeedRoom } from "../shared/context-seed";
 import { useSurfaceVisibility } from "./useSurfaceVisibility";
 import { useDraftStore } from "./chat/composer/drafts";
 import { composerDraftKey } from "./chat/composer/logic";
@@ -95,7 +98,8 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
   const localHost: LocalHost = { id: host.id, label: host.label };
   const unread = useUnreadCounts(localHost);
   const queryClient = useQueryClient();
-  const localProviders = useProviders(useBotHost(null, localHost));
+  const localBotHost = useBotHost(null, localHost);
+  const localProviders = useProviders(localBotHost);
   const resolveHost = useHostResolver(localHost);
   const exportBot = useRpc(exportBotRpc);
   const importBot = useRpc(importBotRpc);
@@ -103,12 +107,15 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
   const importLegacy = useRpc(legacyImportRpc);
   const updateTask = useRpc(groupTaskUpdateRpc);
   const listTasks = useRpc(groupTasksRpc);
+  const saveContexts = useRpc(agentContextsSaveRpc);
   const importFromLegacy = useLegacyImport({ importLegacy: () => importLegacy({}), commit, toast });
 
   const [creating, setCreating] = useState(false);
   const [editingTeam, setEditingTeam] = useState<BotGroup | "new" | null>(null);
   const [teamFile, setTeamFile] = useState(false);
   const [groupChatsOpen, setGroupChatsOpen] = useState(false);
+  const [importAgentsOpen, setImportAgentsOpen] = useState(false);
+  const [pendingSeed, setPendingSeed] = useState<{ id: string; roomId: string; threadId: string; text: string } | null>(null);
   const [renamingRoom, setRenamingRoom] = useState<GroupChat | null>(null);
   const [editingRoom, setEditingRoom] = useState<GroupChat | null>(null);
   const [renamingTopic, setRenamingTopic] = useState<{ chat: GroupChat; thread: GroupChatThread } | null>(null);
@@ -131,6 +138,10 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
   const allBots = settings.status === "ready" ? settings.values.bots.map((bot) => drafts[bot.id] ? mergeBotEdit(bot, drafts[bot.id]!) : bot) : [];
   const groups = settings.status === "ready" ? settings.values.groups ?? [] : [];
   const groupChats = settings.status === "ready" ? settings.values.groupChats ?? [] : [];
+  const summarizer = (() => {
+    const admin = allBots.find((bot) => bot.isAdmin && !bot.archived);
+    return admin ? { provider: admin.provider, model: admin.model, modeId: admin.modeId, thinkingOptionId: admin.thinkingOptionId } : null;
+  })();
   const listed = allBots
     .filter((bot) => !bot.isAdmin && (listUi.showArchived || !bot.archived))
     .sort((a, b) => Number(b.pinned) - Number(a.pinned));
@@ -206,6 +217,42 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
   });
 
   const openTeamMap = () => routed ? openScreen!(teamMapScreen()) : setTeamMap(true);
+
+  const importPaseoAgents = async (target: { roomId: string | null; roomName: string | null }, sources: readonly AgentContextSource[]) => {
+    const seedText = contextSeedText(sources, t("Imported context from existing Paseo sessions. Use read_paseo_agent with the agent id when a detail is missing."));
+    if (!seedText) throw new Error("No context to import.");
+    await saveContexts({ sources: [...sources] });
+    const now = new Date().toISOString();
+    const targetTeamId = target.roomId ? groupChats.find((entry) => entry.id === target.roomId)?.groupId ?? null : openTab?.group?.id ?? null;
+    const active = allBots.filter((bot) => !bot.archived);
+    const team = targetTeamId ? groups.find((entry) => entry.id === targetTeamId) ?? null : null;
+    const teamIds = team ? [...new Set([...(team.leadId ? [team.leadId] : []), ...team.memberIds])].filter((id) => active.some((bot) => bot.id === id)) : active.map((bot) => bot.id);
+    const memberIds = withAdminMember(teamIds, active.find((bot) => bot.isAdmin)?.id ?? null);
+    let targetRoomId: string | null = null;
+    let threadId: string | null = null;
+    const saved = await commit((values) => {
+      const result = ensureSeedRoom(values, {
+        roomId: target.roomId,
+        roomName: target.roomName ?? undefined,
+        groupId: targetTeamId,
+        memberIds,
+        threadId: target.roomId === openGroupChatId ? openThreadId : null,
+        threadTitle: t("Main topic"),
+        now,
+      });
+      targetRoomId = result.roomId;
+      threadId = result.threadId;
+      return result.values;
+    });
+    if (!saved || !targetRoomId || !threadId) return;
+    setPendingSeed({ id: newUuid(), roomId: targetRoomId, threadId, text: seedText });
+    setImportAgentsOpen(false);
+    setSelection(null);
+    setTeamMap(false);
+    setOpenGroupChatId(targetRoomId);
+    setOpenThreadId(threadId);
+    if (targetTeamId) updateUi((current) => ({ ...current, tab: targetTeamId }));
+  };
 
   const markReadState = useRef({ latest, commit });
   markReadState.current = { latest, commit };
@@ -437,6 +484,7 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
         setOpenThreadId(threadId ?? null);
       }}
       onNewGroupChat={() => setGroupChatsOpen(true)}
+      onImportAgents={() => setImportAgentsOpen(true)}
       onNewGroupThread={roomActions.addGroupThread}
       onGroupChatMenu={roomActions.openRoomMenu}
       onGroupThreadMenu={roomActions.openTopicMenu}
@@ -506,6 +554,8 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
       localHost={localHost}
       bottomInset={bottomInset}
       typeVersion={typeVersion}
+      seed={pendingSeed}
+      onSeedSent={(id) => setPendingSeed((current) => (current?.id === id ? null : current))}
       onBack={layout.compact && !routed ? () => { setOpenGroupChatId(null); setOpenThreadId(null); } : undefined}
       onOpenBotChat={(botId, chatId) => select({ botId, chatId })}
       onOpenThread={(threadId) => setOpenThreadId(threadId)}
@@ -705,6 +755,17 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
             setOpenGroupChatId(chat.id);
             setOpenThreadId(thread.id);
           }}
+        />
+      ) : null}
+      {importAgentsOpen ? (
+        <ImportAgentsDialog
+          colors={colors}
+          api={localBotHost.api}
+          rooms={groupChats}
+          defaultRoomId={openGroupChatId}
+          summarizer={summarizer}
+          onClose={() => setImportAgentsOpen(false)}
+          onImport={importPaseoAgents}
         />
       ) : null}
       {editingRoom ? (

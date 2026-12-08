@@ -1,0 +1,33 @@
+import { z } from "zod";
+
+/** One existing Paseo agent whose compressed timeline was imported into a room. */
+export const AgentContextSourceSchema = z.object({
+  agentId: z.string().min(1).max(200),
+  title: z.string().max(200),
+  provider: z.string().max(200),
+  cwd: z.string().max(1000),
+  projectName: z.string().max(200),
+  workspaceName: z.string().max(200),
+  updatedAt: z.string().max(100),
+  /** Digest of the whole timeline. */
+  summary: z.string().max(40_000),
+  /** More detailed digest of the latest turns. */
+  recentSummary: z.string().max(40_000),
+  /** Whether the final text came from an AI summarizer or the local fallback. */
+  summarySource: z.enum(["ai", "local"]).default("local"),
+  importedAt: z.string().max(100),
+});
+export type AgentContextSource = z.infer<typeof AgentContextSourceSchema>;
+
+function clip(text: string, max: number): string {
+  return text.length > max ? `${text.slice(0, max)}…` : text;
+}
+
+/** The single room message that carries all selected agents' compressed context. */
+export function contextSeedText(sources: readonly AgentContextSource[], intro = "以下是从已有 Paseo 会话压缩的上下文。需要更多细节时，可用 read_paseo_agent 按 agent id 回查。"): string {
+  if (!sources.length) return "";
+  return [
+    intro,
+    ...sources.map((source) => `[Source: Paseo agent ${source.agentId}]\nFull timeline:\n${clip(source.summary, 12_000)}\n\nRecent timeline:\n${clip(source.recentSummary, 8_000)}`),
+  ].join("\n\n");
+}
