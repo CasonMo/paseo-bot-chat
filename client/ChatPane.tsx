@@ -73,9 +73,13 @@ export function ChatPane({ colors, bot, host, chat, chatId, panelOpen, layout, k
   const [findOpen, setFindOpen] = useState(false);
   const [quoted, setQuoted] = useState<QuotedMessage | null>(null);
   const [pending, setPending] = useState<PendingUserMessage[]>([]);
-  const onSent = (message: { messageId: string; text: string }) => {
+  const onMessageState = (message: { messageId: string; text: string }, state: "pending" | "sent" | "failed") => {
+    if (state === "failed") {
+      setPending((current) => current.filter((entry) => entry.messageId !== message.messageId));
+      return;
+    }
     setPending((current) => current.some((entry) => entry.messageId === message.messageId) ? current : [...current, { ...message, timestamp: Date.now() }]);
-    chat.retry();
+    if (state === "sent") chat.retry();
   };
   const draftStore = useDraftStore();
   useEffect(() => setFindOpen(false), [chatId]);
@@ -133,7 +137,7 @@ export function ChatPane({ colors, bot, host, chat, chatId, panelOpen, layout, k
           revealBookmark={revealBookmark} onRevealComplete={() => setRevealBookmark(null)}
           {...(host.isLocal ? { botId: bot.id } : {})} />
       )}
-      <Composer colors={colors} bot={bot} host={host} agentId={chatId} agent={chat.agent} running={running} layout={layout} keyboardOpen={keyboardOpen} quoted={quoted} onClearQuote={() => setQuoted(null)} onStart={onStart} onSent={onSent} />
+      <Composer colors={colors} bot={bot} host={host} agentId={chatId} agent={chat.agent} running={running} layout={layout} keyboardOpen={keyboardOpen} quoted={quoted} onClearQuote={() => setQuoted(null)} onStart={onStart} onMessageState={onMessageState} />
       {bookmarksOpen ? <BookmarksSheet colors={colors} botName={bot.name} bookmarks={saved.bookmarks} onOpen={openBookmark} onRemove={(bookmark) => void saved.change(bookmark, false)} onClose={() => setBookmarksOpen(false)} /> : null}
     </View>
   );

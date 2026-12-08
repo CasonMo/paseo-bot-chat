@@ -13,7 +13,7 @@ import { CONTENT_MAX_WIDTH, errorText, nativeTokens, placeholderColor, useHover 
 import { newMessageId, rememberSent } from "../sent-attachments";
 import { stopAgent } from "../stop-agent";
 import { measureAnchor, useMenu, type MenuEntry } from "../ui/Menu";
-import { domNode, focusWithRetries, listenForFileDrop, listenForImagePaste, listenForQueueShortcut, pickFileHandles, surfaceIsVisible } from "../web";
+import { afterMenuDismiss, canAttachFiles, domNode, focusWithRetries, listenForFileDrop, listenForImagePaste, listenForQueueShortcut, pickFileHandles, surfaceIsVisible } from "../web";
 import { content, ui } from "../typography";
 import type { ChatPaneProps, OutgoingMessage } from "../ChatPane";
 import { CommandMenu } from "./composer/CommandMenu";
@@ -77,8 +77,8 @@ interface ComposerProps {
   quoted?: QuotedMessage | null;
   onClearQuote?(): void;
   onStart(message: OutgoingMessage): Promise<void>;
-  /** Shows the sent text until the daemon writes it to the timeline. */
-  onSent?(message: { messageId: string; text: string }): void;
+  /** Shows the text at once, removes it on failure, and refreshes the timeline once accepted. */
+  onMessageState?(message: { messageId: string; text: string }, state: "pending" | "sent" | "failed"): void;
 }
 
 /** One composer per chat, so each chat keeps its own draft, height and queue. */
@@ -96,7 +96,7 @@ const commandCache = new Map<string, Promise<{ commands: SlashCommand[]; error: 
 // send error above a surface1 card with a borderAccent frame, radius 16; attachment tray,
 // auto-growing input, then a toolbar with "Add attachment" on the left and the context
 // meter and send/stop button on the right.
-function ChatComposer({ colors, bot, host, agentId, running, layout, keyboardOpen, agent, quoted, onClearQuote, onStart, onSent, draftKey }: ComposerProps & { draftKey: string }) {
+function ChatComposer({ colors, bot, host, agentId, running, layout, keyboardOpen, agent, quoted, onClearQuote, onStart, onMessageState, draftKey }: ComposerProps & { draftKey: string }) {
   const toast = useToast();
   const menu = useMenu();
   const tokens = nativeTokens(colors);
@@ -244,16 +244,21 @@ function ChatComposer({ colors, bot, host, agentId, running, layout, keyboardOpe
     if (!anchor || (agentId === null && isDraftCreationPending(drafts, draftKey))) return;
     // Paseo's order: Add image, Paste image (phones), issues/PRs, plugin sources, Upload file.
     // Plugins can't read the clipboard or open pickers on phones, so pasting text stands in there.
-    const entries: MenuEntry[] = web
-      ? [
-          { label: t("Add image"), icon: "Image", onSelect: () => void pick("image/*") },
-          { label: t("Upload file"), icon: "Paperclip", onSelect: () => void pick() },
-        ]
-      : [{ label: t("Paste text"), icon: "ClipboardPaste", onSelect: () => {
-          if (agentId === null && isDraftCreationPending(drafts, draftKey)) return;
-          pasteGuard.current = draftCreationGuard(drafts, draftKey);
-          setPasting(true);
-        } }];
+    const entries: MenuEntry[] = [
+      ...(canAttachFiles()
+        ? [
+            { label: t("Add image"), icon: "Image", onSelect: () => afterMenuDismiss(() => void pick("image/*")) },
+            { label: t("Upload file"), icon: "Paperclip", onSelect: () => afterMenuDismiss(() => void pick()) },
+          ]
+        : []),
+      ...(!web
+        ? [{ label: t("Paste text"), icon: "ClipboardPaste", onSelect: () => {
+            if (agentId === null && isDraftCreationPending(drafts, draftKey)) return;
+            pasteGuard.current = draftCreationGuard(drafts, draftKey);
+            setPasting(true);
+          } }]
+        : []),
+    ];
     menu.open({ anchor, align: "start", width: 220, title: t("Add attachment"), entries });
   };
 
@@ -281,24 +286,30 @@ function ChatComposer({ colors, bot, host, agentId, running, layout, keyboardOpe
     const messageId = newMessageId();
     const wire = toWire(message.attachments);
     rememberSent(messageId, outgoing, message.attachments);
-    if (agentId && host.api) {
-      const handle = host.api.agents.ref(agentId);
-      const snapshot = await handle.refresh();
-      if (!snapshot) throw new Error(t("This chat is no longer available. Start a new chat."));
-      if (snapshot.agent.archivedAt) throw new Error(t("This chat is archived. Start a new chat."));
-      // A closed agent accepts new turns, but the open pane needs a fresh session and subscription.
-      if (snapshot.agent.status === "closed") await handle.reload();
-      // `activeTurnBehavior` is forwarded to the daemon as-is (send_agent_message_request).
-      const options = {
-        messageId,
-        ...(behavior === "steer" || behavior === "interrupt" ? { activeTurnBehavior: behavior } : {}),
-        ...(wire.images.length ? { images: wire.images } : {}),
-        ...(wire.attachments.length ? { attachments: wire.attachments } : {}),
-      } as PaseoAgentSendOptions;
-      await handle.send(outgoing, options);
-      onSent?.({ messageId, text: outgoing });
-    } else {
-      await onStart({ text: outgoing, messageId, ...wire });
+    onMessageState?.({ messageId, text: outgoing }, "pending");
+    try {
+      if (agentId && host.api) {
+        const handle = host.api.agents.ref(agentId);
+        const snapshot = await handle.refresh();
+        if (!snapshot) throw new Error(t("This chat is no longer available. Start a new chat."));
+        if (snapshot.agent.archivedAt) throw new Error(t("This chat is archived. Start a new chat."));
+        // A closed agent accepts new turns, but the open pane needs a fresh session and subscription.
+        if (snapshot.agent.status === "closed") await handle.reload();
+        // `activeTurnBehavior` is forwarded to the daemon as-is (send_agent_message_request).
+        const options = {
+          messageId,
+          ...(behavior === "steer" || behavior === "interrupt" ? { activeTurnBehavior: behavior } : {}),
+          ...(wire.images.length ? { images: wire.images } : {}),
+          ...(wire.attachments.length ? { attachments: wire.attachments } : {}),
+        } as PaseoAgentSendOptions;
+        await handle.send(outgoing, options);
+      } else {
+        await onStart({ text: outgoing, messageId, ...wire });
+      }
+      onMessageState?.({ messageId, text: outgoing }, "sent");
+    } catch (error) {
+      onMessageState?.({ messageId, text: outgoing }, "failed");
+      throw error;
     }
   };
 

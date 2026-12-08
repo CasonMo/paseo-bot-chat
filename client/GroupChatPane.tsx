@@ -37,7 +37,7 @@ import { measureAnchor, useMenu, type MenuEntry } from "./ui/Menu";
 import { t } from "./i18n";
 import { useChat, type ChatState } from "./useChat";
 import { useBotSettings } from "./useBotSettings";
-import { domNode, listenForImagePaste, listenForQueueShortcut, pickFileHandles } from "./web";
+import { afterMenuDismiss, domNode, listenForImagePaste, listenForQueueShortcut, pickFileHandles } from "./web";
 
 type Colors = PluginTheme["colors"];
 type GroupSendMode = "queue" | "steer";
@@ -429,8 +429,8 @@ export function GroupChatPane({
     const anchor = await measureAnchor(attachRef);
     if (!anchor) return;
     const items: MenuEntry[] = [
-      { label: t("Add image"), icon: "Image", onSelect: () => void pick("image/*") },
-      { label: t("Upload file"), icon: "Paperclip", onSelect: () => void pick() },
+      { label: t("Add image"), icon: "Image", onSelect: () => afterMenuDismiss(() => void pick("image/*")) },
+      { label: t("Upload file"), icon: "Paperclip", onSelect: () => afterMenuDismiss(() => void pick()) },
     ];
     menu.open({ anchor, align: "start", width: 220, title: t("Add attachment"), entries: items });
   };

@@ -260,8 +260,105 @@ export interface FileHandle {
   readBase64(): Promise<string>;
 }
 
-/** Native has no file picker available to plugins; web uses a hidden file input like Paseo's own composer. */
+/** Web uses a hidden input; phones borrow the picker native modules Paseo already ships. */
 export const canPickFiles = web;
+
+interface ExpoDocumentPickerAsset {
+  name: string;
+  uri: string;
+  mimeType?: string;
+  size?: number;
+}
+interface ExpoDocumentPickerModule {
+  getDocumentAsync(options: { type?: string | string[]; copyToCacheDirectory?: boolean; multiple?: boolean }): Promise<{ canceled?: boolean; assets?: ExpoDocumentPickerAsset[] }>;
+}
+interface ExpoImagePickerAsset {
+  uri: string;
+  fileName?: string | null;
+  mimeType?: string;
+  fileSize?: number;
+}
+interface ExpoImagePickerModule {
+  requestMediaLibraryPermissionsAsync?(writeOnly?: boolean): Promise<{ granted?: boolean }>;
+  launchImageLibraryAsync(options: { mediaTypes?: string[]; allowsMultipleSelection?: boolean; quality?: number }): Promise<{ canceled?: boolean; assets?: ExpoImagePickerAsset[] }>;
+}
+interface ExpoFileSystemFile {
+  info(options?: { md5?: boolean }): { size?: number };
+  base64(): Promise<string>;
+}
+interface ExpoFileSystemModule {
+  FileSystemFile: new (uri: string) => ExpoFileSystemFile;
+}
+
+function expoModule<T>(name: string): T | null {
+  const expo = (globalThis as { expo?: { modules?: Record<string, unknown> } }).expo;
+  const module = expo?.modules?.[name];
+  return module && typeof module === "object" ? (module as T) : null;
+}
+
+/** Whether this client can open a document picker: the browser input or the app's native picker. */
+export function canAttachFiles(): boolean {
+  if (web) return true;
+  const hasPicker = !!expoModule<ExpoDocumentPickerModule>("ExpoDocumentPicker") || !!expoModule<ExpoImagePickerModule>("ExponentImagePicker");
+  return hasPicker && !!expoModule<ExpoFileSystemModule>("FileSystem")?.FileSystemFile;
+}
+
+/** Native presenters must wait for the menu sheet to finish dismissing on iOS. */
+export function afterMenuDismiss(action: () => void): void {
+  if (web) action();
+  else setTimeout(action, 350);
+}
+
+const IMAGE_MIME: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp" };
+
+function fileHandleFromUri(fileSystem: ExpoFileSystemModule, uri: string, name: string, mimeType: string | undefined, size: number | undefined): FileHandle {
+  const file = new fileSystem.FileSystemFile(uri);
+  const extension = name.includes(".") ? name.split(".").pop()!.toLowerCase() : "";
+  let bytes = size ?? 0;
+  try { bytes = size ?? file.info().size ?? bytes; } catch {}
+  return { name, mimeType: mimeType || IMAGE_MIME[extension] || "application/octet-stream", size: bytes, readBase64: () => file.base64() };
+}
+
+function nameFromUri(uri: string, fallback: string): string {
+  return decodeURIComponent(uri.split("/").pop() || fallback);
+}
+
+async function pickNativeImageHandles(options: { accept?: string; multiple?: boolean }, fileSystem: ExpoFileSystemModule): Promise<FileHandle[] | null> {
+  const picker = expoModule<ExpoImagePickerModule>("ExponentImagePicker");
+  if (!picker) return null;
+  const permission = await picker.requestMediaLibraryPermissionsAsync?.(false).catch(() => null);
+  if (permission && permission.granted !== true) return [];
+  const result = await picker.launchImageLibraryAsync({
+    mediaTypes: ["images"],
+    allowsMultipleSelection: options.multiple ?? true,
+    quality: 1,
+  });
+  if (result.canceled) return [];
+  return (result.assets ?? []).map((asset) => fileHandleFromUri(fileSystem, asset.uri, asset.fileName || nameFromUri(asset.uri, "image"), asset.mimeType, asset.fileSize));
+}
+
+async function pickNativeFileHandles(options: { accept?: string; multiple?: boolean }): Promise<FileHandle[]> {
+  const fileSystem = expoModule<ExpoFileSystemModule>("FileSystem");
+  if (!fileSystem?.FileSystemFile) return [];
+  try {
+    const imageOnly = options.accept?.split(",").every((type) => type.trim().startsWith("image/"));
+    if (imageOnly) {
+      const images = await pickNativeImageHandles(options, fileSystem);
+      if (images) return images;
+    }
+    const picker = expoModule<ExpoDocumentPickerModule>("ExpoDocumentPicker");
+    if (!picker) return [];
+    const result = await picker.getDocumentAsync({
+      type: options.accept ? options.accept.split(",").map((type) => type.trim()).filter(Boolean) : "*/*",
+      copyToCacheDirectory: true,
+      multiple: options.multiple ?? true,
+    });
+    if (result.canceled) return [];
+    return (result.assets ?? []).map((asset) => fileHandleFromUri(fileSystem, asset.uri, asset.name || nameFromUri(asset.uri, "file"), asset.mimeType, asset.size));
+  } catch {
+    return [];
+  }
+}
 
 function readBase64(file: DomFile): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -278,7 +375,7 @@ function toHandle(file: DomFile): FileHandle {
 
 /** Opens the browser's file picker. Resolves with lazy handles so sizes can be checked before reading. */
 export function pickFileHandles(options: { accept?: string; multiple?: boolean } = {}): Promise<FileHandle[]> {
-  if (!web) return Promise.resolve([]);
+  if (!web) return pickNativeFileHandles(options);
   return new Promise((resolve) => {
     const input = document.createElement("input");
     input.type = "file";
