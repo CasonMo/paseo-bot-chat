@@ -45,8 +45,8 @@ export function requeueGroupMessage(key: string, message: GroupQueuedMessage): v
   queue.requeueFront(key, message);
 }
 
-export function useGroupQueue(key: string): GroupQueuedMessage[] {
-  return useHostQueue(queue, key);
+export function useGroupQueue(key: string, onReady?: () => void): GroupQueuedMessage[] {
+  return useHostQueue(queue, key, onReady);
 }
 
 export function clearGroupQueue(key: string): void {

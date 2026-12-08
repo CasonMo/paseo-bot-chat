@@ -14,7 +14,7 @@ export const PICTURE_SIZE = 192;
 const IMAGE_URL = /^(https?:\/\/\S+|data:image\/\S+)$/i;
 const MAX_UPLOAD = 20 * 1024 * 1024;
 
-/** Picks an image file (web or the app's native picker) and returns it as a square data URL; null when nothing was picked. */
+/** Picks an image file (web) and returns it as a square data URL; null when nothing was picked. */
 export async function pickPicture(): Promise<string | null> {
   const [file] = await pickFileHandles({ accept: "image/png,image/jpeg,image/webp,image/gif", multiple: false });
   if (!file) return null;

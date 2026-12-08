@@ -25,6 +25,8 @@ describe("pending message store", () => {
     movePendingMessages(from, to);
     expect(pendingFor(from)).toHaveLength(0);
     expect(pendingFor(to)[0]?.text).toBe("hello");
+    setPendingMessage(from, { messageId: "m1", text: "hello" }, "sent");
+    expect(pendingFor(from)).toHaveLength(0);
     clearPending(to);
   });
 
@@ -35,6 +37,16 @@ describe("pending message store", () => {
     expect(pendingFor(key)).toHaveLength(0);
     setPendingMessage(key, { messageId: "m2", text: "old" }, "sent");
     prunePending(key, Date.now() + PENDING_MAX_AGE_MS + 1);
+    expect(pendingFor(key)).toHaveLength(0);
+  });
+
+  it("never creates or resurrects a row on sent", () => {
+    const key = "host:bot:chat-3";
+    setPendingMessage(key, { messageId: "m1", text: "hello" }, "sent");
+    expect(pendingFor(key)).toHaveLength(0);
+    setPendingMessage(key, { messageId: "m2", text: "old" }, "pending");
+    prunePending(key, Date.now() + PENDING_MAX_AGE_MS + 1);
+    setPendingMessage(key, { messageId: "m2", text: "old" }, "sent");
     expect(pendingFor(key)).toHaveLength(0);
   });
 });

@@ -32,8 +32,8 @@ export function setPendingMessage(key: string, message: { messageId: string; tex
   const current = prune(store.get(key) ?? []);
   let next: PendingUserMessage[];
   if (state === "failed") next = current.filter((entry) => entry.messageId !== message.messageId);
-  else if (current.some((entry) => entry.messageId === message.messageId)) next = current;
-  else next = [...current, { ...message, timestamp: Date.now() }];
+  else if (state === "pending") next = current.some((entry) => entry.messageId === message.messageId) ? current : [...current, { ...message, timestamp: Date.now() }];
+  else next = current;
   if (next.length) store.set(key, next);
   else store.delete(key);
   if (next.length) schedulePrune(key);

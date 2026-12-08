@@ -7,14 +7,24 @@ import { useMemoryQueue, type MemoryQueue, type QueueItemBase } from "./memory-q
  * Mirrors one composer queue on the host. The host sends its copy on mount and after
  * every change, so a message queued on one device appears on the others.
  */
-export function useHostQueue<T extends QueueItemBase>(queue: MemoryQueue<T>, key: string): T[] {
+export function useHostQueue<T extends QueueItemBase>(queue: MemoryQueue<T>, key: string, onReady?: () => void): T[] {
   const save = useRpc(chatQueuePutRpc);
   const items = useMemoryQueue(queue, key);
   const synced = useRef<{ key: string; items: T[] } | null>(null);
+  const ready = useRef(onReady);
+  ready.current = onReady;
 
   useSubscription(chatQueueWatchRpc, { key }, (event) => {
-    queue.hydrate(key, event.items as unknown as T[]);
+    const host = event.items as unknown as T[];
+    if (synced.current?.key !== key) {
+      const local = queue.read(key);
+      const ids = new Set(host.map((item) => item.id));
+      queue.hydrate(key, [...host, ...local.filter((item) => !ids.has(item.id))]);
+    } else {
+      queue.hydrate(key, host);
+    }
     synced.current = { key, items: queue.read(key) };
+    ready.current?.();
   });
 
   useEffect(() => {

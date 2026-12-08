@@ -23,8 +23,8 @@ const item = (id: string): Item => ({ id, text: id, attachments: [] });
 const queue = createMemoryQueue<Item>();
 let view: Item[] = [];
 
-function Probe({ queueKey }: { queueKey: string }) {
-  view = useHostQueue(queue, queueKey);
+function Probe({ queueKey, onReady }: { queueKey: string; onReady?: () => void }) {
+  view = useHostQueue(queue, queueKey, onReady);
   return null;
 }
 
@@ -56,5 +56,20 @@ describe("host chat queue hook", () => {
     await act(async () => rpc.onEvent!({ items: [] }));
     expect(view).toEqual([]);
     expect(rpc.put).not.toHaveBeenCalled();
+  });
+
+  it("reports readiness only after the host copy arrives", async () => {
+    const ready = vi.fn();
+    await act(async () => { root = create(<Probe queueKey="chat-ready" onReady={ready} />); });
+    expect(ready).not.toHaveBeenCalled();
+    await act(async () => rpc.onEvent!({ items: [] }));
+    expect(ready).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a local item queued before the first host copy arrives", async () => {
+    queue.enqueue("chat-early", item("local-early"));
+    await act(async () => { root = create(<Probe queueKey="chat-early" />); });
+    await act(async () => rpc.onEvent!({ items: [] }));
+    expect(view.map((entry) => entry.id)).toEqual(["local-early"]);
   });
 });

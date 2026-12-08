@@ -132,7 +132,8 @@ export function GroupChatPane({
   const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
   const [quoted, setQuoted] = useState<QuotedMessage | null>(null);
   const queueKey = `${groupChat.id}:${thread.id}`;
-  const queued = useGroupQueue(queueKey);
+  const [queueReady, setQueueReady] = useState(false);
+  const queued = useGroupQueue(queueKey, () => setQueueReady(true));
   const [editingId, setEditingId] = useState<string | null>(null);
   const editingIdRef = useRef<string | null>(null);
   const editingTargets = useRef<string[] | undefined>(undefined);
@@ -142,6 +143,7 @@ export function GroupChatPane({
   toastRef.current = toast;
   const seedId = useRef<string | null>(null);
   if (seed) seedId.current = seed.id;
+  const seedCleared = useRef<string | null>(null);
   const commitRef = useRef(commit);
   commitRef.current = commit;
   const onThreadsRef = useRef(onThreads);
@@ -518,7 +520,14 @@ export function GroupChatPane({
       const failedIds: string[] = [];
       let delivered = 0;
       const audience = entries.filter((entry) => addressed.has(entry.bot.id));
-      if (!audience.length) return { ok: true, failed: [], deferred: [], messageId };
+      if (!audience.length) {
+        if (!payload) {
+          updateDraft((current) => current || text);
+          updateAttachments((current) => current.length ? current : files);
+          updateQuoted((current) => current ?? quote);
+        }
+        return { ok: false, failed: [], deferred: [], messageId };
+      }
       const deferred = mode === "queue" ? audience.filter(isEntryBusy).map((entry) => entry.bot.id) : [];
       const deferredSet = new Set(deferred);
       const sending = mode === "queue" ? audience.filter((entry) => !deferredSet.has(entry.bot.id)) : audience;
@@ -570,15 +579,23 @@ export function GroupChatPane({
   sendRef.current = send;
   useEffect(() => {
     if (!seed || seed.roomId !== groupChat.id || seed.threadId !== thread.id) return;
+    if (rows.some((item) => item.row.kind === "user" && (item.row.messageId === seed.id || item.row.clientMessageId === seed.id))) {
+      if (seedCleared.current !== seed.id) {
+        seedCleared.current = seed.id;
+        void onSeedSent?.(seed.id);
+      }
+      return;
+    }
+    if (!queueReady || !chatsReady || !roomLeadId) return;
     enqueueGroupMessageOnce(queueKey, {
       id: seed.id,
       messageId: seed.id,
       text: seed.text,
       attachments: [],
       quote: null,
-      ...(roomLeadId ? { targets: [roomLeadId] } : {}),
+      targets: [roomLeadId],
     });
-  }, [groupChat.id, queueKey, roomLeadId, seed, thread.id]);
+  }, [chatsReady, groupChat.id, onSeedSent, queueKey, queueReady, roomLeadId, rows, seed, thread.id]);
   const submit = async () => {
     if (!api || busy || (!draft.trim() && attachments.length === 0)) return;
     const text = draft;

@@ -867,6 +867,17 @@ export function describeChange(change: Change): string {
   }
 }
 
+/** The card's Markdown: one line per change, then the full Soul text for review. */
+export function proposalChangesText(changes: readonly Change[]): string {
+  const lines = changes.map((change) => `- ${describeChange(change)}`).join("\n");
+  const souls = changes.flatMap((change) => {
+    if ((change.type !== "create_bot" && change.type !== "update_bot") || change.instructions === undefined) return [];
+    const name = change.type === "create_bot" ? change.name : change.bot;
+    return [`### Soul for ${name}\n\n~~~text\n${change.instructions}\n~~~`];
+  });
+  return [lines, ...souls].join("\n\n");
+}
+
 /** What deserves a second look before applying: more access, and anything deleted. */
 export function changeWarnings(changes: readonly Change[]): string[] {
   const warnings: string[] = [];

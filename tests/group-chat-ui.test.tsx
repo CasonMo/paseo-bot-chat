@@ -3,16 +3,26 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { GroupChatPane } from "../client/GroupChatPane";
 import { AppI18n } from "../client/i18n";
 import { buildRows } from "../client/chat/stream/model";
-import { clearGroupQueue } from "../client/chat/group-queue";
+import { clearGroupQueue, enqueueGroupMessage, takeGroupQueuedMessage } from "../client/chat/group-queue";
 import type { Bot, GroupChat, GroupChatThread } from "../shared/bot";
 import { makeBot } from "./helpers";
 
 const uiState = vi.hoisted(() => ({ api: null as unknown, running: false, busyAgents: [] as string[], unknownAgents: [] as string[], hasOlder: false, loadOlder: vi.fn(), scrollToEnd: vi.fn() }));
 const draftStore = vi.hoisted(() => ({ get: () => null, set: () => {}, load: async () => {}, subscribe: () => () => {}, flush: async () => {} }));
+const hydratedKeys = vi.hoisted(() => new Set<string>());
 
 vi.mock("@getpaseo/plugin/client", () => ({
-  useRpc: () => vi.fn(),
-  useSubscription: () => ({ status: "live" }),
+  useRpc: () => vi.fn(async () => ({ ok: true })),
+  useSubscription: (_contract: unknown, input: unknown, onEvent: (event: { items: unknown[] }) => void) => {
+    if (input && typeof input === "object" && "key" in input) {
+      const key = String((input as { key: string }).key);
+      if (!hydratedKeys.has(key)) {
+        hydratedKeys.add(key);
+        setTimeout(() => onEvent({ items: [] }), 0);
+      }
+    }
+    return { status: "live" };
+  },
   defineTranslations: ({ resources }: { resources: unknown }) => ({ resources, message: () => "" }),
   useTranslation: () => ({ locale: "zh-CN", t: () => "" }),
 }));
@@ -68,6 +78,7 @@ afterEach(async () => {
   uiState.hasOlder = false;
   uiState.loadOlder.mockReset();
   uiState.scrollToEnd.mockReset();
+  hydratedKeys.clear();
   clearGroupQueue("room-1:thread-1");
 });
 
@@ -445,6 +456,61 @@ describe("group chat pane", () => {
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 100)); });
     expect(sends["agent-1"]).toHaveBeenCalledTimes(1);
     expect(sends["agent-2"]).not.toHaveBeenCalled();
+  });
+
+  it("clears a seed that is already in the timeline instead of sending it again", async () => {
+    vi.mocked(buildRows).mockReturnValue([
+      { key: "u", kind: "user", text: "导入上下文", messageId: "seed-1", clientMessageId: "seed-1", timestamp: 1 },
+    ] as never);
+    const send = vi.fn(async () => undefined);
+    uiState.api = { agents: { ref: () => ({ send }) } };
+    const active = { ...thread, members: [{ botId: me.id, agentId: "agent-1" }, { botId: tester.id, agentId: "agent-2" }] };
+    const onSeedSent = vi.fn();
+    const props = {
+      colors: {} as never,
+      layout: { compact: false, platform: "web" as const },
+      groupChat: { ...chat, threads: [active] },
+      thread: active,
+      leadId: me.id,
+      bots: [me, tester] as readonly Bot[],
+      library: { skills: [], mcpServers: [] },
+      localHost: { id: "local", label: "Mac" },
+      bottomInset: 0,
+      seed: { id: "seed-1", roomId: chat.id, threadId: thread.id, text: "导入上下文" },
+      onSeedSent,
+      onThreads: vi.fn(),
+    };
+    await act(async () => {
+      root = create(<AppI18n><GroupChatPane {...props} /></AppI18n>);
+    });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 100)); });
+    expect(send).not.toHaveBeenCalled();
+    expect(onSeedSent).toHaveBeenCalledWith("seed-1");
+  });
+
+  it("keeps a queued message when its fixed target is no longer in the room", async () => {
+    const send = vi.fn(async () => undefined);
+    uiState.api = { agents: { ref: () => ({ send }) } };
+    const active = { ...thread, members: [{ botId: me.id, agentId: "agent-1" }, { botId: tester.id, agentId: "agent-2" }] };
+    enqueueGroupMessage("room-1:thread-1", { id: "stale", messageId: "stale", text: "stale target", attachments: [], targets: ["missing"] });
+    const props = {
+      colors: {} as never,
+      layout: { compact: false, platform: "web" as const },
+      groupChat: { ...chat, threads: [active] },
+      thread: active,
+      leadId: me.id,
+      bots: [me, tester] as readonly Bot[],
+      library: { skills: [], mcpServers: [] },
+      localHost: { id: "local", label: "Mac" },
+      bottomInset: 0,
+      onThreads: vi.fn(),
+    };
+    await act(async () => {
+      root = create(<AppI18n><GroupChatPane {...props} /></AppI18n>);
+    });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 100)); });
+    expect(send).not.toHaveBeenCalled();
+    expect(takeGroupQueuedMessage("room-1:thread-1", "stale")).not.toBeNull();
   });
 
   it("does not drain a restored queue before the agent status is known", async () => {

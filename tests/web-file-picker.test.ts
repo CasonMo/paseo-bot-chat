@@ -79,6 +79,22 @@ describe("native attachment picker", () => {
     await expect(pickFileHandles()).rejects.toThrow("size");
   });
 
+  it("treats a zero asset size as unknown and falls back to the file info", async () => {
+    const getDocumentAsync = vi.fn(async () => ({
+      canceled: false,
+      assets: [{ name: "photo.png", uri: "file:///tmp/photo.png", mimeType: "image/png", size: 0 }],
+    }));
+    class FileSystemFile {
+      info() { return { size: 1024 }; }
+      async base64() { return "YWJj"; }
+    }
+    vi.stubGlobal("expo", { modules: { ExpoDocumentPicker: { getDocumentAsync }, FileSystem: { FileSystemFile } } });
+    vi.resetModules();
+    const { pickFileHandles } = await import("../client/web");
+    const files = await pickFileHandles();
+    expect(files[0]?.size).toBe(1024);
+  });
+
   it("surfaces a denied photo permission", async () => {
     vi.stubGlobal("expo", {
       modules: {

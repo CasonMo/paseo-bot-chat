@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { BotGroup, BotSettingsValues, GroupChat } from "../shared/bot";
-import { applyChanges, botDetails, changeWarnings, ChangesSchema, describeChange, providerInfo, readyProvider, resolveChanges, setupOverview, withDefaultTeam, type ApplyContext, type Change, type ProviderInfo } from "../shared/changes";
+import { applyChanges, botDetails, changeWarnings, ChangesSchema, describeChange, proposalChangesText, providerInfo, readyProvider, resolveChanges, setupOverview, withDefaultTeam, type ApplyContext, type Change, type ProviderInfo } from "../shared/changes";
 import { makeBot, NOW } from "./helpers";
 
 const PROVIDERS: ProviderInfo[] = [
@@ -225,6 +225,10 @@ describe("setup changes", () => {
     expect(details).toContain("Instructions (Soul):\n(none)");
     expect(details).toContain("How this installation works:");
     expect(describeChange({ type: "update_bot", bot: "Scout", instructions: "Be concise and never use tables." })).toContain("Be concise and never use tables.");
+    const longSoul = "规则".repeat(5000);
+    const card = proposalChangesText([{ type: "update_bot", bot: "Scout", instructions: longSoul }]);
+    expect(card).toContain(longSoul);
+    expect(card).toContain("~~~text");
     expect(() => apply([{ type: "update_bot", bot: "Scout", instructions: "汉".repeat(9000) }])).toThrow("over 24 KB");
   });
 });

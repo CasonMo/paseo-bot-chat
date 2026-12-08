@@ -5,7 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { Text, View } from "react-native";
 import type { Bot, BotSettingsValues } from "../../../shared/bot";
-import { changeWarnings, describeChange, type Change } from "../../../shared/changes";
+import { changeWarnings, proposalChangesText, type Change } from "../../../shared/changes";
 import type { Proposal, ProposalDecision } from "../../../shared/proposals";
 import { flushRoomCleanups, roomCleanupJobs } from "../../../shared/room-cleanup";
 import { upcomingRuns } from "../../../shared/routines";
@@ -198,7 +198,7 @@ function changesView(proposal: Extract<Proposal, { kind: "changes" }>, values: B
   return {
     titles: { pending: t("Setup changes"), accepted: t("Applied setup changes"), dismissed: t("Dismissed setup changes") },
     description: summary,
-    text: changes.map((change) => `- ${describeChange(changeWithTeamName(change, values))}`).join("\n"),
+    text: proposalChangesText(changes.map((change) => changeWithTeamName(change, values))),
     warnings: changeWarnings(changes),
     notes: [t("Apply {{changes}}? A bot's earlier settings stay under History in its settings.", { changes: count })],
     action: t("Apply changes"),

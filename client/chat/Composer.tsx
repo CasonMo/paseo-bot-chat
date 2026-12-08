@@ -605,6 +605,7 @@ function ChatComposer({ colors, bot, host, agentId, running, layout, keyboardOpe
               placeholderTextColor={placeholderColor(colors)}
               multiline
               scrollEnabled={inputHeight.scrollEnabled}
+              onLayout={inputHeight.onLayout}
               editable={!!host.api}
               onKeyPress={onKeyPress}
               style={[

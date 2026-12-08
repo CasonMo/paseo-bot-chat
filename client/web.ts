@@ -260,9 +260,6 @@ export interface FileHandle {
   readBase64(): Promise<string>;
 }
 
-/** Web uses a hidden input; phones borrow the picker native modules Paseo already ships. */
-export const canPickFiles = web;
-
 interface ExpoDocumentPickerAsset {
   name: string;
   uri: string;
@@ -303,9 +300,9 @@ export function canAttachFiles(): boolean {
   return hasPicker && !!expoModule<ExpoFileSystemModule>("FileSystem")?.FileSystemFile;
 }
 
-/** Whether the client can pick an image, on the web or through the app's native pickers. */
+/** Native picture upload still needs a native cropper; only show it on the web for now. */
 export function canPickImages(): boolean {
-  return canAttachFiles();
+  return web;
 }
 
 /** Native presenters must wait for the menu sheet to finish dismissing on iOS. */
@@ -320,10 +317,13 @@ function fileHandleFromUri(fileSystem: ExpoFileSystemModule, uri: string, name: 
   const file = new fileSystem.FileSystemFile(uri);
   const extension = name.includes(".") ? name.split(".").pop()!.toLowerCase() : "";
   let bytes = size;
-  if (bytes === undefined) {
-    try { bytes = file.info().size; } catch {}
+  if (bytes === undefined || bytes === 0) {
+    try {
+      const measured = file.info().size;
+      if (typeof measured === "number" && measured > 0) bytes = measured;
+    } catch {}
   }
-  if (bytes === undefined || !Number.isFinite(bytes) || bytes < 0) throw new Error("Couldn't read that file's size. Pick it again or use the browser.");
+  if (bytes === undefined || !Number.isFinite(bytes) || bytes <= 0) throw new Error("Couldn't read that file's size. Pick it again or use the browser.");
   return { name, mimeType: mimeType || IMAGE_MIME[extension] || "application/octet-stream", size: bytes, readBase64: () => file.base64() };
 }
 
@@ -621,8 +621,8 @@ const COPIED_STYLES = [
 ] as const;
 
 export interface TextMeasurer {
-  /** Content height of `text` laid out like `source`, or null when it can't be measured yet. */
-  measure(source: DomElement | null, text: string): number | null;
+  /** Content height of `text` laid out like `source` at `width`, or null when it can't be measured yet. */
+  measure(source: DomElement | null, text: string, width: number, fontSize: number): number | null;
   dispose(): void;
 }
 
@@ -650,11 +650,24 @@ export function createTextMeasurer(): TextMeasurer | null {
   });
   document.body.appendChild(mirror);
   return {
-    measure(source, text) {
-      if (!source || source.clientWidth <= 0) return null;
-      const computed = window.getComputedStyle(source);
-      for (const property of COPIED_STYLES) mirror.style[property] = computed[property];
-      mirror.style.width = `${source.clientWidth}px`;
+    measure(source, text, width, fontSize) {
+      if (!(width > 0)) return null;
+      if (source && source.clientWidth > 0) {
+        const computed = window.getComputedStyle(source);
+        for (const property of COPIED_STYLES) mirror.style[property] = computed[property];
+      } else {
+        mirror.style.fontSize = `${fontSize}px`;
+        mirror.style.lineHeight = `${fontSize * 1.4}px`;
+        mirror.style.fontWeight = "normal";
+        mirror.style.whiteSpace = "pre-wrap";
+        mirror.style.wordWrap = "break-word";
+        mirror.style.overflowWrap = "break-word";
+        mirror.style.paddingTop = "0";
+        mirror.style.paddingRight = "0";
+        mirror.style.paddingBottom = "0";
+        mirror.style.paddingLeft = "0";
+      }
+      mirror.style.width = `${width}px`;
       mirror.value = text.endsWith("\n") ? `${text} ` : text;
       return mirror.scrollHeight;
     },
@@ -700,19 +713,6 @@ export function observeSurfaceVisibility(node: unknown, onChange: () => void): (
     mutation?.observe(current, { attributes: true, attributeFilter: ["style", "class", "hidden", "aria-hidden"] });
   }
   return () => { resize?.disconnect(); mutation?.disconnect(); };
-}
-
-/** Calls back when the element's width changes (the draft re-wraps). */
-export function observeWidth(element: DomElement | null, onChange: () => void): () => void {
-  if (!web || !element || !ResizeObserverCtor) return () => {};
-  let width = element.clientWidth;
-  const observer = new ResizeObserverCtor(() => {
-    if (Math.abs(element.clientWidth - width) < 1) return;
-    width = element.clientWidth;
-    onChange();
-  });
-  observer.observe(element);
-  return () => observer.disconnect();
 }
 
 /** A touch screen is present (an iPad, a touch laptop), even next to a mouse or trackpad. */

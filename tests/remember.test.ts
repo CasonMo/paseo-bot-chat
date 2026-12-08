@@ -38,6 +38,7 @@ describe("remember tool", () => {
     expect(text).toMatch(/- \d{4}-\d{2}-\d{2}: Prefers concise replies/);
     await expect(remember.run({ fact: "Prefers concise replies" }, caller(bot))).resolves.toContain("already");
     await expect(remember.run({ fact: "concise" }, caller(bot))).resolves.toContain("concise");
+    expect((await journal.list(bot.id))[0]).toMatchObject({ file: MAIN_MEMORY, actor: "bot", via: "chat", chat: { id: "chat-1", title: "Test chat" } });
   });
 
   it("serializes concurrent appends instead of losing one", async () => {
