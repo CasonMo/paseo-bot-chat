@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { TEAM_CONTEXT_METADATA } from "../../shared/bot";
 import { applyChanges, botDetails, ChangesSchema, providerInfo, readyProvider, resolveChanges, setupOverview, withDefaultTeam, type AppAccountInfo, type ApplyContext } from "../../shared/changes";
+import { teamOf } from "../../shared/groups";
 import { proposalReply } from "../../shared/proposals";
 import { accounts, status } from "../composio";
 import type { BotsHost } from "../host";
@@ -54,10 +55,17 @@ export const proposeChanges = defineTool({
     const context = await hostContext(host);
     const chat = await host.chatOf(agentId).catch(() => null);
     const room = (values.groupChats ?? []).find((entry) => entry.threads.some((thread) => thread.members.some((member) => member.agentId === agentId)));
-    const metadataTeam = chat?.metadata?.[TEAM_CONTEXT_METADATA];
-    const teamId = typeof metadataTeam === "string" ? metadataTeam : room?.groupId ?? null;
-    const team = teamId ? (values.groups ?? []).find((group) => group.id === teamId) : null;
-    const teamRef = team ? ((values.groups ?? []).filter((group) => group.name === team.name).length === 1 ? team.name : team.id) : null;
+    const metadata = chat?.metadata ?? {};
+    const metadataTeam = Object.prototype.hasOwnProperty.call(metadata, TEAM_CONTEXT_METADATA) ? metadata[TEAM_CONTEXT_METADATA] : undefined;
+    const knownTeam = (id: string | null | undefined) => id ? (values.groups ?? []).find((group) => group.id === id) ?? null : null;
+    const team = typeof metadataTeam === "string"
+      ? knownTeam(metadataTeam)
+      : metadataTeam === null
+        ? null
+        : room
+          ? knownTeam(room.groupId)
+          : teamOf(bot.id, values.groups ?? []);
+    const teamRef = team?.id ?? null;
     const contextual = withDefaultTeam(changes, teamRef);
     const resolved = resolveChanges(contextual, context);
     // A dry run finds mistakes now, while they can still be fixed; the app applies the changes for real.

@@ -68,7 +68,9 @@ describe("team tabs", () => {
     const tabs = teamTabs(groups, bots.filter((bot) => !bot.archived));
     expect(roomsForTab(rooms, tabs[0]!, groups).map((entry) => entry.id)).toEqual(["ops", "custom", "orphan"]);
     expect(roomsForTab(rooms, tabs[1]!, groups).map((entry) => entry.id)).toEqual(["home", "custom", "orphan"]);
+    expect(roomsForTab(rooms, { id: OTHER_BOTS_TAB, group: null, bots: [] }, groups).map((entry) => entry.id)).toEqual(["custom", "orphan"]);
     expect(roomsForTab(rooms, null, groups).map((entry) => entry.id)).toEqual(["ops", "home", "custom", "orphan"]);
+    expect(roomsForTab(rooms, null, []).map((entry) => entry.id)).toEqual(["ops", "home", "custom", "orphan"]);
   });
 });
 

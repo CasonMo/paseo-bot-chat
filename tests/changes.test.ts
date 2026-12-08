@@ -121,12 +121,20 @@ describe("setup changes", () => {
   });
 
   it("puts a new bot on the request's team unless the change names one", () => {
-    const next = apply(withDefaultTeam([{ type: "create_bot", name: "Helper" }], "Ops"), setup());
+    const values = setup({ groups: [team({ instructions: "Keep it short." })] });
+    const next = apply(withDefaultTeam([{ type: "create_bot", name: "Helper" }], "t1"), values);
     const helper = next.bots.find((bot) => bot.name === "Helper")!;
     expect(next.groups![0]!.memberIds).toContain(helper.id);
+    expect(next.groups![0]).toMatchObject({ leadId: "chief", instructions: "Keep it short." });
     expect(describeChange({ type: "create_bot", name: "Helper", team: "Ops" })).toContain("joins team Ops");
     expect(withDefaultTeam([{ type: "create_bot", name: "Helper", team: "t1" }], "Ops")[0]).toMatchObject({ team: "t1" });
     expect(withDefaultTeam([{ type: "create_bot", name: "Helper" }], null)[0]).not.toHaveProperty("team");
+    const room = withDefaultTeam([{ type: "create_room", name: "Auto room" }], "t1");
+    expect(room[0]).toMatchObject({ type: "create_room", team: "t1" });
+    expect(apply(room, values).groupChats!.find((entry) => entry.name === "Auto room")?.groupId).toBe("t1");
+    const duplicateNames = setup({ groups: [team(), team({ id: "t2", name: "ops", leadId: "solo", memberIds: ["solo"] })], groupChats: [] });
+    const byId = apply([{ type: "create_bot", name: "Exact", team: "t1" }], duplicateNames);
+    expect(byId.groups!.find((group) => group.id === "t1")!.memberIds).toContain(byId.bots.find((bot) => bot.name === "Exact")!.id);
   });
 
   it("keeps admin-only rooms, rejects archived/duplicate/blank names, and drops removed task threads", () => {

@@ -415,7 +415,14 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
       onDisplayMenu={botMenus.openDisplayMenu}
       onEditTeam={setEditingTeam}
       tabs={tabs}
-      onTab={(tab) => updateUi((current) => ({ ...current, tab }))}
+      onTab={(tab) => {
+        const nextTab = tabs.find((entry) => entry.id === tab) ?? tabs[0] ?? null;
+        updateUi((current) => ({ ...current, tab }));
+        if (openGroupChatId && !roomsForTab(groupChats, nextTab, groups).some((room) => room.id === openGroupChatId)) {
+          setOpenGroupChatId(null);
+          setOpenThreadId(null);
+        }
+      }}
       onNewTeam={() => setEditingTeam("new" as const)}
       onTeamFile={() => { void flush().then(() => setTeamFile(true)); }}
       onTeamMap={openTeamMap}
@@ -887,6 +894,7 @@ function SelectedChat({ colors, bot, library, selection, selectionIdentity, team
   const toast = useToast();
   const composerDrafts = useDraftStore();
   const syncedMode = useRef<string | null>(null);
+  const teamSync = useRef({ version: 0, chain: Promise.resolve() });
 
   const start = async (message: OutgoingMessage, title?: string) => {
     if (!host.api) throw new Error(`${host.label} is offline.`);
@@ -923,7 +931,22 @@ function SelectedChat({ colors, bot, library, selection, selectionIdentity, team
   // Keep the chat's team context current when the user switches team tabs.
   useEffect(() => {
     if (!host.api || !bot.isAdmin || !selection.chatId) return;
-    void host.api.agents.ref(selection.chatId).setMetadata({ [TEAM_CONTEXT_METADATA]: team?.id ?? null }).catch(() => {});
+    const api = host.api;
+    const chatId = selection.chatId;
+    const version = ++teamSync.current.version;
+    const teamId = team?.id ?? null;
+    teamSync.current.chain = teamSync.current.chain.then(async () => {
+      if (teamSync.current.version !== version) return;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          await api.agents.ref(chatId).setMetadata({ [TEAM_CONTEXT_METADATA]: teamId });
+          return;
+        } catch {
+          if (teamSync.current.version !== version) return;
+          if (attempt === 0) await new Promise((resolve) => setTimeout(resolve, 400));
+        }
+      }
+    }).catch(() => {});
   }, [bot.isAdmin, host.api, selection.chatId, team?.id]);
 
   // Keep the bot's workspace named after the bot.

@@ -11,7 +11,8 @@ Bot Chat: personal bots and group rooms for Paseo. Each bot has its own standing
 - Global admin: the first run creates a pinned AdminBot. It receives the full bot,
   team and room roster in its prompt, can propose changes to anything, and cannot
   be deleted or archived. A bot it creates while a team is open joins that team,
-  and its private chat shows the current team badge;
+  rooms it proposes from a team tab belong to that team, and its private chat
+  shows the current team badge;
   room proposals can create, rename, change members of and delete rooms, with the
   same task cleanup and member-agent archiving as the room menu. That cleanup is
   saved on the device and retried the next time Bot Chat opens if the host is

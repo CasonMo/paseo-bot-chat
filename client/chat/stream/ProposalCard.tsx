@@ -5,7 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { Text, View } from "react-native";
 import type { Bot, BotSettingsValues } from "../../../shared/bot";
-import { changeWarnings, describeChange } from "../../../shared/changes";
+import { changeWarnings, describeChange, type Change } from "../../../shared/changes";
 import type { Proposal, ProposalDecision } from "../../../shared/proposals";
 import { flushRoomCleanups, roomCleanupJobs } from "../../../shared/room-cleanup";
 import { upcomingRuns } from "../../../shared/routines";
@@ -74,7 +74,7 @@ export function ProposalCard({ colors, compact, proposalId }: { colors: Colors; 
       ? skillView(proposal, bot, !!values?.library?.skills.some((skill) => skill.id === proposal.data.name))
       : proposal.kind === "routine"
         ? routineView(proposal, bot)
-        : changesView(proposal);
+        : changesView(proposal, values);
 
   const cleanupAcceptedChanges = async (accepted: Proposal, before: BotSettingsValues) => {
     const jobs = roomCleanupJobs(accepted, before);
@@ -184,13 +184,21 @@ function routineView(proposal: Extract<Proposal, { kind: "routine" }>, bot: Bot 
   };
 }
 
-function changesView(proposal: Extract<Proposal, { kind: "changes" }>): ProposalView {
+function changeWithTeamName(change: Change, values: BotSettingsValues | null): Change {
+  if ((change.type === "create_bot" || change.type === "create_room") && change.team) {
+    const name = (values?.groups ?? []).find((group) => group.id === change.team)?.name;
+    if (name) return { ...change, team: name };
+  }
+  return change;
+}
+
+function changesView(proposal: Extract<Proposal, { kind: "changes" }>, values: BotSettingsValues | null): ProposalView {
   const { summary, changes } = proposal.data;
   const count = changes.length === 1 ? t("the change") : t("all {{count}} changes", { count: changes.length });
   return {
     titles: { pending: t("Setup changes"), accepted: t("Applied setup changes"), dismissed: t("Dismissed setup changes") },
     description: summary,
-    text: changes.map((change) => `- ${describeChange(change)}`).join("\n"),
+    text: changes.map((change) => `- ${describeChange(changeWithTeamName(change, values))}`).join("\n"),
     warnings: changeWarnings(changes),
     notes: [t("Apply {{changes}}? A bot's earlier settings stay under History in its settings.", { changes: count })],
     action: t("Apply changes"),

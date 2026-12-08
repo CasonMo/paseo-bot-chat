@@ -92,7 +92,7 @@ const ROLE_IDS = BOT_TEMPLATES.map((template) => template.id) as [string, ...str
 const CreateBot = z.object({
   type: z.literal("create_bot"),
   name: z.string().min(1).max(100),
-  team: Ref("The team the new bot joins; leave it out to use the team the user is viewing, or for no team.").optional(),
+  team: Ref("The team the new bot joins; when omitted, the team the user is viewing is used, or no team outside a team tab.").optional(),
   role: z.enum(ROLE_IDS).optional().describe(`Start from a role (${BOT_TEMPLATES.map((template) => `${template.id}: ${template.title}`).join(", ")}); the other fields override it.`),
   ...BotFields,
   skills: Ids("Library skill ids to turn on.").optional(),
@@ -166,7 +166,7 @@ const DeleteTeam = z.object({ type: z.literal("delete_team"), team: Ref("The tea
 const CreateRoom = z.object({
   type: z.literal("create_room"),
   name: z.string().trim().min(1).max(60),
-  team: Ref("A team to create the room from").optional(),
+  team: Ref("A team to create the room from; when omitted, the team the user is viewing is used, or a global room outside a team tab.").optional(),
   members: z.array(Ref("A bot")).max(50).optional().describe("Bots in the room; defaults to the team's members."),
 });
 
@@ -703,10 +703,13 @@ export function resolveChanges(changes: readonly Change[], context: ApplyContext
   });
 }
 
-/** New bots join the request's team unless the change names one. */
+/** New bots and rooms join the request's team unless the change names one. */
 export function withDefaultTeam(changes: readonly Change[], team: string | null): Change[] {
   if (!team) return [...changes];
-  return changes.map((change) => (change.type === "create_bot" && !change.team ? { ...change, team } : change));
+  return changes.map((change) => {
+    if ((change.type === "create_bot" || change.type === "create_room") && !change.team) return { ...change, team };
+    return change;
+  });
 }
 
 // ---------------------------------------------------------------- card

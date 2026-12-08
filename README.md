@@ -36,7 +36,8 @@ Synthetic UI renders with example data:
 - A default global **AdminBot**, pinned at the top: it knows the whole roster and
   manages bots, teams and rooms by proposal, including creating, renaming,
   changing members of and deleting rooms. A bot it creates while a team is open
-  joins that team, and its private chat shows the current team badge. It cannot be deleted.
+  joins that team, rooms it proposes from a team tab belong to that team, and its
+  private chat shows the current team badge. It cannot be deleted.
 - Accepted room proposals clean up tasks and archive member chats; if the host is
   briefly unavailable, that cleanup is retried the next time Bot Chat opens.
   Its card always resumes the latest chat; the chevron lists its chats, and its 3-dot menu starts a new chat or opens its settings.

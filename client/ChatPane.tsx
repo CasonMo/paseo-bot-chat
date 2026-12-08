@@ -191,7 +191,7 @@ function Header({ colors, bot, title, subtitle, teamBadge, hostBadge, compact, p
             {title}
           </Text>
           {teamBadge ? (
-            <View style={{ flexShrink: 0, paddingHorizontal: 7, paddingVertical: 1, borderRadius: 999, backgroundColor: colors.surface1, borderWidth: 1, borderColor: colors.border }}>
+            <View style={{ minWidth: 0, maxWidth: compact ? 120 : 240, flexShrink: 1, paddingHorizontal: 7, paddingVertical: 1, borderRadius: 999, backgroundColor: colors.surface1, borderWidth: 1, borderColor: colors.border }}>
               <Text numberOfLines={1} style={{ fontSize: ui(10), letterSpacing: 0.2, color: colors.accent }}>{teamBadge}</Text>
             </View>
           ) : null}
