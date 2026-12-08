@@ -580,6 +580,7 @@ export function GroupChatPane({
   useEffect(() => {
     if (!seed || seed.roomId !== groupChat.id || seed.threadId !== thread.id) return;
     if (rows.some((item) => item.row.kind === "user" && (item.row.messageId === seed.id || item.row.clientMessageId === seed.id))) {
+      removeGroupQueuedMessage(queueKey, seed.id);
       if (seedCleared.current !== seed.id) {
         seedCleared.current = seed.id;
         void onSeedSent?.(seed.id);

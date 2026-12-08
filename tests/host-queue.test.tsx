@@ -71,5 +71,6 @@ describe("host chat queue hook", () => {
     await act(async () => { root = create(<Probe queueKey="chat-early" />); });
     await act(async () => rpc.onEvent!({ items: [] }));
     expect(view.map((entry) => entry.id)).toEqual(["local-early"]);
+    expect(rpc.put).toHaveBeenCalledWith({ key: "chat-early", items: [item("local-early")] });
   });
 });

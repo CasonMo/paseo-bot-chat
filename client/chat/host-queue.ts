@@ -19,11 +19,14 @@ export function useHostQueue<T extends QueueItemBase>(queue: MemoryQueue<T>, key
     if (synced.current?.key !== key) {
       const local = queue.read(key);
       const ids = new Set(host.map((item) => item.id));
-      queue.hydrate(key, [...host, ...local.filter((item) => !ids.has(item.id))]);
+      const extra = local.filter((item) => !ids.has(item.id));
+      queue.hydrate(key, [...host, ...extra]);
+      // Force the save effect to write the merged local items back to the host.
+      synced.current = { key, items: extra.length ? host : queue.read(key) };
     } else {
       queue.hydrate(key, host);
+      synced.current = { key, items: queue.read(key) };
     }
-    synced.current = { key, items: queue.read(key) };
     ready.current?.();
   });
 

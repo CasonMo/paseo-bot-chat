@@ -465,6 +465,7 @@ describe("group chat pane", () => {
     const send = vi.fn(async () => undefined);
     uiState.api = { agents: { ref: () => ({ send }) } };
     const active = { ...thread, members: [{ botId: me.id, agentId: "agent-1" }, { botId: tester.id, agentId: "agent-2" }] };
+    enqueueGroupMessage("room-1:thread-1", { id: "seed-1", messageId: "seed-1", text: "导入上下文", attachments: [] });
     const onSeedSent = vi.fn();
     const props = {
       colors: {} as never,
@@ -486,6 +487,7 @@ describe("group chat pane", () => {
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 100)); });
     expect(send).not.toHaveBeenCalled();
     expect(onSeedSent).toHaveBeenCalledWith("seed-1");
+    expect(takeGroupQueuedMessage("room-1:thread-1", "seed-1")).toBeNull();
   });
 
   it("keeps a queued message when its fixed target is no longer in the room", async () => {
