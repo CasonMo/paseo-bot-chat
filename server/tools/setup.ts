@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { applyChanges, botDetails, ChangesSchema, providerInfo, readyProvider, resolveChanges, setupOverview, type AppAccountInfo, type ApplyContext } from "../../shared/changes";
+import { TEAM_CONTEXT_METADATA } from "../../shared/bot";
+import { applyChanges, botDetails, ChangesSchema, providerInfo, readyProvider, resolveChanges, setupOverview, withDefaultTeam, type AppAccountInfo, type ApplyContext } from "../../shared/changes";
 import { proposalReply } from "../../shared/proposals";
 import { accounts, status } from "../composio";
 import type { BotsHost } from "../host";
@@ -43,7 +44,7 @@ export const getSetup = defineTool({
 export const proposeChanges = defineTool({
   name: "propose_changes",
   description:
-    "Propose changes to the bot setup: create, edit or delete bots (name, instructions, model, approval mode, avatar, skills, MCP servers, connected apps, tool grants, playbooks, routines), teams (members, Chief of Staff, shared instructions, logo), group chat rooms (create from a team or members, rename, update members, or delete), library skills and MCP servers, what new bots start with, and presets. Put every change for one request in one call, in order; later changes can refer to bots, teams and rooms created earlier by name. The user reviews them together on a card in this chat and applies or dismisses them. Read get_setup first for the current setup and valid ids.",
+    "Propose changes to the bot setup: create, edit or delete bots (name, instructions, model, approval mode, avatar, skills, MCP servers, connected apps, tool grants, playbooks, routines), teams (members, Chief of Staff, shared instructions, logo), group chat rooms (create from a team or members, rename, update members, or delete), library skills and MCP servers, what new bots start with, and presets. A new bot joins the team the request came from unless create_bot.team names another team. Put every change for one request in one call, in order; later changes can refer to bots, teams and rooms created earlier by name. The user reviews them together on a card in this chat and applies or dismisses them. Read get_setup first for the current setup and valid ids.",
   input: z.object({
     summary: z.string().min(1).max(300).describe("One line saying what the changes do, shown on the card."),
     changes: ChangesSchema,
@@ -51,7 +52,14 @@ export const proposeChanges = defineTool({
   async run({ summary, changes }, { bot, agentId, host }) {
     const values = await readValues(host);
     const context = await hostContext(host);
-    const resolved = resolveChanges(changes, context);
+    const chat = await host.chatOf(agentId).catch(() => null);
+    const room = (values.groupChats ?? []).find((entry) => entry.threads.some((thread) => thread.members.some((member) => member.agentId === agentId)));
+    const metadataTeam = chat?.metadata?.[TEAM_CONTEXT_METADATA];
+    const teamId = typeof metadataTeam === "string" ? metadataTeam : room?.groupId ?? null;
+    const team = teamId ? (values.groups ?? []).find((group) => group.id === teamId) : null;
+    const teamRef = team ? ((values.groups ?? []).filter((group) => group.name === team.name).length === 1 ? team.name : team.id) : null;
+    const contextual = withDefaultTeam(changes, teamRef);
+    const resolved = resolveChanges(contextual, context);
     // A dry run finds mistakes now, while they can still be fixed; the app applies the changes for real.
     applyChanges(values, resolved, context);
     const proposal = await createProposal({ botId: bot.id, agentId, kind: "changes", data: { summary: summary.trim(), changes: resolved, provider: context.provider } });

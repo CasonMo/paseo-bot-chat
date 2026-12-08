@@ -17,6 +17,8 @@ export const BOT_LABEL = "paseo-bot-team.bot";
 export const GROUP_CHAT_LABEL = "paseo-bot-team.group";
 /** On a room topic's agents, so a reopened topic can find agents it didn't save. */
 export const GROUP_THREAD_LABEL = "paseo-bot-team.group-thread";
+/** Metadata on an AdminBot chat: the team tab the user is viewing. */
+export const TEAM_CONTEXT_METADATA = "paseo-bot-team.team-context";
 /** Chats made by the sibling paseo-bots installation, shown after a legacy import. */
 export const LEGACY_BOT_LABEL = "paseo-bots.bot";
 export const LEGACY_GROUP_LABEL = "paseo-bots.group";

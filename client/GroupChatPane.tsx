@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } fro
 import { Pressable, Text, View, type ScrollView as NativeScrollView, type TextInput as NativeTextInput } from "react-native";
 import type { ComposerAttachment } from "../shared/attachments";
 import { newAttachmentId, toWire } from "../shared/attachments";
-import { BOT_LABEL, GROUP_CHAT_LABEL, GROUP_THREAD_LABEL, modeAppliesToAgent, type Bot, type GroupChat, type GroupChatThread, type GroupChatThreadMember, type Library } from "../shared/bot";
+import { BOT_LABEL, GROUP_CHAT_LABEL, GROUP_THREAD_LABEL, modeAppliesToAgent, TEAM_CONTEXT_METADATA, type Bot, type GroupChat, type GroupChatThread, type GroupChatThreadMember, type Library } from "../shared/bot";
 import { openTaskCount, type GroupTask } from "../shared/group-tasks";
 import { startBotChat } from "../shared/chat";
 import { addressedBotIds, GROUP_PEER_MARKER, groupDisplayText, groupPrompt, groupSystemPrompt, mentionQuery, mentionedBotIds, type GroupHistoryMessage } from "../shared/group-chat";
@@ -447,6 +447,7 @@ export function GroupChatPane({
       prompt,
       title: `${groupChat.name} · ${thread.title}`.slice(0, 200),
       systemPrompt: `${composed.systemPrompt}\n\n${groupSystemPrompt(groupChat, entry.bot, bots)}`,
+      ...(entry.bot.isAdmin && groupChat.groupId ? { metadata: { [TEAM_CONTEXT_METADATA]: groupChat.groupId } } : {}),
       clientMessageId: messageId,
       labels: { [GROUP_CHAT_LABEL]: groupChat.id, [GROUP_THREAD_LABEL]: thread.id },
       ...(wire.images.length ? { images: wire.images } : {}),

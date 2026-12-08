@@ -92,6 +92,7 @@ const ROLE_IDS = BOT_TEMPLATES.map((template) => template.id) as [string, ...str
 const CreateBot = z.object({
   type: z.literal("create_bot"),
   name: z.string().min(1).max(100),
+  team: Ref("The team the new bot joins; leave it out to use the team the user is viewing, or for no team.").optional(),
   role: z.enum(ROLE_IDS).optional().describe(`Start from a role (${BOT_TEMPLATES.map((template) => `${template.id}: ${template.title}`).join(", ")}); the other fields override it.`),
   ...BotFields,
   skills: Ids("Library skill ids to turn on.").optional(),
@@ -517,7 +518,11 @@ function applyChange(values: BotSettingsValues, change: Change, context: ApplyCo
       bot = withLibraryItems(bot, library, "mcp", change.mcp_servers);
       bot = withApps(bot, change.apps, [], context);
       bot = withPlaybooks(bot, change.playbooks);
-      return withBot(values, bot, context);
+      const next = withBot(values, bot, context);
+      if (!change.team) return next;
+      const group = findTeam(next, change.team);
+      const draft = { name: group.name, logo: teamLogoOf(group), leadId: group.leadId, memberIds: [...new Set([...teamMembers(group), bot.id])], instructions: group.instructions };
+      return { ...next, groups: saveTeam(next.groups ?? [], group.id, draft, group.id, context.now) };
     }
     case "update_bot": {
       let bot = findBot(values, change.bot);
@@ -698,6 +703,12 @@ export function resolveChanges(changes: readonly Change[], context: ApplyContext
   });
 }
 
+/** New bots join the request's team unless the change names one. */
+export function withDefaultTeam(changes: readonly Change[], team: string | null): Change[] {
+  if (!team) return [...changes];
+  return changes.map((change) => (change.type === "create_bot" && !change.team ? { ...change, team } : change));
+}
+
 // ---------------------------------------------------------------- card
 
 const list = (items: readonly string[]) => items.join(", ");
@@ -743,6 +754,7 @@ export function describeChange(change: Change): string {
     case "create_bot": {
       const parts = [
         ...(change.role ? [`starts as ${BOT_TEMPLATES.find((template) => template.id === change.role)?.title ?? change.role}`] : []),
+        ...(change.team ? [`joins team ${change.team}`] : []),
         ...fieldsText(change),
         ...(change.skills?.length ? [`skills ${list(change.skills)}`] : []),
         ...(change.mcp_servers?.length ? [`MCP servers ${list(change.mcp_servers)}`] : []),

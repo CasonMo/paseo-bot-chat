@@ -29,12 +29,14 @@ Synthetic UI renders with example data:
 - Status colors stay consistent across the sidebar, team map, tasks and routines: blue = working, green = done or ready, amber = needs input, red = failed, grey = idle or stopped.
 - English and Chinese UI that follows Paseo's app language.
 - Group rooms above the bot list, with collapsible sections.
+- Rooms created from a team appear only under that team's tab; rooms without a team stay global.
 - In a room, busy bots queue a new message while idle bots process it immediately; the queue is shared across devices, and each queued message can be steered independently.
 - When a room member hands work to another member with `ask_bot`, the requesting bot is woken with the result when that turn finishes; if the requester is busy, the update waits until it is idle.
 - Room tasks: a shared ledger per room. Each task has a title, brief, assignee, status and its own task topic; bots can create tasks and report progress. Bot-created tasks get their topic when the room is next opened.
 - A default global **AdminBot**, pinned at the top: it knows the whole roster and
   manages bots, teams and rooms by proposal, including creating, renaming,
-  changing members of and deleting rooms. It cannot be deleted.
+  changing members of and deleting rooms. A bot it creates while a team is open
+  joins that team, and its private chat shows the current team badge. It cannot be deleted.
 - Accepted room proposals clean up tasks and archive member chats; if the host is
   briefly unavailable, that cleanup is retried the next time Bot Chat opens.
   Its card always resumes the latest chat; the chevron lists its chats, and its 3-dot menu starts a new chat or opens its settings.

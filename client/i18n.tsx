@@ -423,6 +423,8 @@ const zh: Record<string, string> = {
   "1. Export last month's transactions.\n2. Reconcile them against the bank statement.\n3. ...": "1. 导出上个月的交易。\n2. 和银行对账单核对。\n3. ...",
   "Switched-on skills are listed in the bot's prompt and read when a task needs them. Add and edit skills in Skills & Tools.": "已开启的技能会列在 bot 的提示词里，任务需要时才会读取。可在「技能与工具」里添加和编辑。",
   "No team.": "没有团队。",
+  "Team: {{name}}": "团队：{{name}}",
+  "No team": "未归属团队",
   "Set up with the bot": "和 bot 一起完成设置",
   "Starts a chat where the bot interviews you and proposes its own instructions and memory": "开启一个聊天，让 bot 采访你，并提出它自己的指令和记忆",
   "Start": "开始",

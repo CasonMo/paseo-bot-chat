@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { promptSections, type BotGroup } from "../shared/bot";
-import { groupBots, OTHER_BOTS_TAB, saveTeam, tabOf, teamLogoOf, teamOf, teamPrompt, teamTabs, withoutBot } from "../shared/groups";
+import { groupBots, OTHER_BOTS_TAB, roomsForTab, saveTeam, tabOf, teamLogoOf, teamOf, teamPrompt, teamTabs, withoutBot } from "../shared/groups";
 import { makeBot } from "./helpers";
 
 const NOW = "2026-09-27T00:00:00.000Z";
@@ -59,6 +59,16 @@ describe("team tabs", () => {
 
   it("leaves out Other bots when every bot is on a team", () => {
     expect(teamTabs([team({ memberIds: ["chief", "scout", "inbox", "solo"] })], bots).map((tab) => tab.id)).toEqual(["t1"]);
+  });
+
+  it("shows a team's rooms only under that team, while teamless rooms stay global", () => {
+    const room = (id: string, groupId: string | null) => ({ id, name: id, groupId, members: [], threads: [], createdAt: NOW, updatedAt: NOW });
+    const rooms = [room("ops", "t1"), room("home", "t2"), room("custom", null), room("orphan", "gone")];
+    const groups = [team(), team({ id: "t2", name: "Home", leadId: "solo", memberIds: ["solo"] })];
+    const tabs = teamTabs(groups, bots.filter((bot) => !bot.archived));
+    expect(roomsForTab(rooms, tabs[0]!, groups).map((entry) => entry.id)).toEqual(["ops", "custom", "orphan"]);
+    expect(roomsForTab(rooms, tabs[1]!, groups).map((entry) => entry.id)).toEqual(["home", "custom", "orphan"]);
+    expect(roomsForTab(rooms, null, groups).map((entry) => entry.id)).toEqual(["ops", "home", "custom", "orphan"]);
   });
 });
 

@@ -38,6 +38,8 @@ export interface ChatPaneProps {
   keyboardOpen: boolean;
   /** Bumps when Paseo's font sizes change, so list rows re-render. */
   typeVersion: number;
+  /** The team the AdminBot chat is currently scoped to. */
+  teamBadge?: string | null;
   /** Start each reply's execution process expanded instead of folded. */
   processExpanded?: boolean;
   onBack?(): void;
@@ -58,7 +60,7 @@ export interface OutgoingMessage {
   attachments: ReturnType<typeof toWire>["attachments"];
 }
 
-export function ChatPane({ colors, bot, host, chat, chatId, panelOpen, layout, keyboardOpen, typeVersion, processExpanded = false, hostHeader = false, onBack, onBotMenu, onTogglePanel, onStart, onOpenChat, onOpenBotChat }: ChatPaneProps) {
+export function ChatPane({ colors, bot, host, chat, chatId, panelOpen, layout, keyboardOpen, typeVersion, teamBadge = null, processExpanded = false, hostHeader = false, onBack, onBotMenu, onTogglePanel, onStart, onOpenChat, onOpenBotChat }: ChatPaneProps) {
   const running = chat.agent?.status === "running" || chat.agent?.status === "initializing";
   const empty = chat.entries.length === 0 && !chat.loading && !chat.error && (chat.agent?.pendingPermissions.length ?? 0) === 0;
   const title = chatId ? displayTitle(chat.agent?.title) : t("New chat");
@@ -100,6 +102,7 @@ export function ChatPane({ colors, bot, host, chat, chatId, panelOpen, layout, k
         hostHeader={hostHeader}
         title={title}
         subtitle={bot.name}
+        teamBadge={teamBadge}
         hostBadge={host.isLocal ? null : host.label}
         compact={layout.compact}
         panelOpen={panelOpen}
@@ -143,6 +146,8 @@ interface HeaderProps {
   bot: Bot;
   title: string;
   subtitle: string;
+  /** A small badge next to the title, such as the AdminBot's current team. */
+  teamBadge?: string | null;
   /** Host label when the bot runs on another host (Paseo shows it as a badge in the subtitle). */
   hostBadge: string | null;
   compact: boolean;
@@ -160,7 +165,7 @@ interface HeaderProps {
 // 36 high on desktop with the title (weight 300) and project name inline; 56 on phones
 // with the title (weight 400) over a 12pt subtitle row. Icon buttons are 26 (desktop) or
 // 32 (phones) with 16pt glyphs; the back arrow is Paseo's BackHeader (ArrowLeft 20, 44pt box).
-function Header({ colors, bot, title, subtitle, hostBadge, compact, panelOpen, onBack, onMenu, onTogglePanel, onFind, onBookmarks, hostHeader }: HeaderProps) {
+function Header({ colors, bot, title, subtitle, teamBadge, hostBadge, compact, panelOpen, onBack, onMenu, onTogglePanel, onFind, onBookmarks, hostHeader }: HeaderProps) {
   const tokens = nativeTokens(colors);
   const menuButton = useRef<View>(null);
   const openMenu = () => void measureAnchor(menuButton).then(onMenu);
@@ -181,9 +186,16 @@ function Header({ colors, bot, title, subtitle, hostBadge, compact, panelOpen, o
         <Avatar avatar={bot.avatar} size={28} />
       </View>
       <View style={{ minWidth: 0, flexShrink: 1, gap: 1 }}>
-        <Text numberOfLines={1} style={{ fontSize: ui(15), fontWeight: "600", letterSpacing: -0.1, color: colors.foreground }}>
-          {title}
-        </Text>
+        <View style={{ minWidth: 0, flexDirection: "row", alignItems: "center", gap: 6 }}>
+          <Text numberOfLines={1} style={{ minWidth: 0, flexShrink: 1, fontSize: ui(15), fontWeight: "600", letterSpacing: -0.1, color: colors.foreground }}>
+            {title}
+          </Text>
+          {teamBadge ? (
+            <View style={{ flexShrink: 0, paddingHorizontal: 7, paddingVertical: 1, borderRadius: 999, backgroundColor: colors.surface1, borderWidth: 1, borderColor: colors.border }}>
+              <Text numberOfLines={1} style={{ fontSize: ui(10), letterSpacing: 0.2, color: colors.accent }}>{teamBadge}</Text>
+            </View>
+          ) : null}
+        </View>
         {hostHeader ? null : (
           <Text numberOfLines={1} style={{ fontSize: ui(12), color: colors.foregroundMuted }}>
             {subtitle}

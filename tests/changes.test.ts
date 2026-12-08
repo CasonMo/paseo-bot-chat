@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { BotGroup, BotSettingsValues, GroupChat } from "../shared/bot";
-import { applyChanges, botDetails, changeWarnings, ChangesSchema, describeChange, providerInfo, readyProvider, resolveChanges, setupOverview, type ApplyContext, type Change, type ProviderInfo } from "../shared/changes";
+import { applyChanges, botDetails, changeWarnings, ChangesSchema, describeChange, providerInfo, readyProvider, resolveChanges, setupOverview, withDefaultTeam, type ApplyContext, type Change, type ProviderInfo } from "../shared/changes";
 import { makeBot, NOW } from "./helpers";
 
 const PROVIDERS: ProviderInfo[] = [
@@ -118,6 +118,15 @@ describe("setup changes", () => {
     const deleted = apply([{ type: "delete_room", room: "Studio" }], updated);
     expect(deleted.groupChats!.some((entry) => entry.name === "Studio")).toBe(false);
     expect(() => apply([{ type: "create_room", name: "Empty" }])).toThrow("Give a team with active members or at least one active bot");
+  });
+
+  it("puts a new bot on the request's team unless the change names one", () => {
+    const next = apply(withDefaultTeam([{ type: "create_bot", name: "Helper" }], "Ops"), setup());
+    const helper = next.bots.find((bot) => bot.name === "Helper")!;
+    expect(next.groups![0]!.memberIds).toContain(helper.id);
+    expect(describeChange({ type: "create_bot", name: "Helper", team: "Ops" })).toContain("joins team Ops");
+    expect(withDefaultTeam([{ type: "create_bot", name: "Helper", team: "t1" }], "Ops")[0]).toMatchObject({ team: "t1" });
+    expect(withDefaultTeam([{ type: "create_bot", name: "Helper" }], null)[0]).not.toHaveProperty("team");
   });
 
   it("keeps admin-only rooms, rejects archived/duplicate/blank names, and drops removed task threads", () => {

@@ -5,8 +5,8 @@ import { Icon, SettingsAction, SettingsCard, useToast } from "@getpaseo/plugin/c
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, type LayoutRectangle, Pressable, Text, View } from "react-native";
-import { applyDefaults, DEFAULT_BOT_DEFAULTS, DEFAULT_BOT_LIST_UI, EMPTY_LIBRARY, modeAppliesToAgent, newGroupId, type Bot, type BotGroup, type BotListUi, type GroupChat, type GroupChatThread, type Library } from "../shared/bot";
-import { saveTeam, teamTabs } from "../shared/groups";
+import { applyDefaults, DEFAULT_BOT_DEFAULTS, DEFAULT_BOT_LIST_UI, EMPTY_LIBRARY, modeAppliesToAgent, newGroupId, TEAM_CONTEXT_METADATA, type Bot, type BotGroup, type BotListUi, type GroupChat, type GroupChatThread, type Library } from "../shared/bot";
+import { roomsForTab, saveTeam, teamTabs } from "../shared/groups";
 import { latestThread, newTaskThread, roomLead, threadOf, withRoomMembers } from "../shared/group-chat";
 import type { GroupTask } from "../shared/group-tasks";
 import { addImportedBots } from "../shared/library";
@@ -136,6 +136,7 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
     .sort((a, b) => Number(b.pinned) - Number(a.pinned));
   const tabs = teamTabs(groups, listed);
   const openTab = tabs.find((tab) => tab.id === listUi.tab) ?? tabs[0] ?? null;
+  const visibleGroupChats = roomsForTab(groupChats, openTab, groups);
 
   const currentUi = (): BotListUi =>
     uiRef.current ?? (latest.current.status === "ready" ? latest.current.values.ui : undefined) ?? DEFAULT_BOT_LIST_UI;
@@ -419,7 +420,7 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
       onTeamFile={() => { void flush().then(() => setTeamFile(true)); }}
       onTeamMap={openTeamMap}
       onOpenSettings={() => setPreferencesOpen(true)}
-      groupChats={groupChats}
+      groupChats={visibleGroupChats}
       openGroupChatId={openGroupChatId}
       openThreadId={openThreadId}
       onOpenGroupChat={(chatId, threadId) => {
@@ -455,6 +456,7 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
       library={library}
       selection={selection}
       selectionIdentity={selectionKey}
+      team={openTab?.group ? { id: openTab.group.id, name: openTab.group.name || t("Untitled team") } : null}
       localHost={localHost}
       panelOpen={panel.open}
       hostHeader={routed}
@@ -857,6 +859,8 @@ interface SelectedChatProps {
   library: Library;
   selection: Selection;
   selectionIdentity: string;
+  /** The team tab in view; AdminBot uses it for bots it creates and shows it in its chat. */
+  team: { id: string; name: string } | null;
   localHost: LocalHost;
   panelOpen: boolean;
   hostHeader?: boolean;
@@ -872,7 +876,7 @@ interface SelectedChatProps {
   onOpenBotChat?(botId: string, chatId: string): void;
 }
 
-function SelectedChat({ colors, bot, library, selection, selectionIdentity, localHost, panelOpen, hostHeader, layout, keyboardOpen, typeVersion, processExpanded = false, onBack, onBotMenu, onTogglePanel, onStarted, onOpenChat, onOpenBotChat }: SelectedChatProps) {
+function SelectedChat({ colors, bot, library, selection, selectionIdentity, team, localHost, panelOpen, hostHeader, layout, keyboardOpen, typeVersion, processExpanded = false, onBack, onBotMenu, onTogglePanel, onStarted, onOpenChat, onOpenBotChat }: SelectedChatProps) {
   const host = useBotHost(bot.hostId, localHost);
   const chat = useChat(host.api, selection.chatId, host.isLocal);
   const ensureHome = useRpc(ensureBotHomeRpc);
@@ -904,6 +908,7 @@ function SelectedChat({ colors, bot, library, selection, selectionIdentity, loca
         prompt: message.text,
         title,
         systemPrompt,
+        ...(bot.isAdmin && team ? { metadata: { [TEAM_CONTEXT_METADATA]: team.id } } : {}),
         images: message.images,
         attachments: message.attachments,
         clientMessageId: message.messageId,
@@ -914,6 +919,12 @@ function SelectedChat({ colors, bot, library, selection, selectionIdentity, loca
       release();
     }
   };
+
+  // Keep the chat's team context current when the user switches team tabs.
+  useEffect(() => {
+    if (!host.api || !bot.isAdmin || !selection.chatId) return;
+    void host.api.agents.ref(selection.chatId).setMetadata({ [TEAM_CONTEXT_METADATA]: team?.id ?? null }).catch(() => {});
+  }, [bot.isAdmin, host.api, selection.chatId, team?.id]);
 
   // Keep the bot's workspace named after the bot.
   useEffect(() => {
@@ -972,6 +983,7 @@ function SelectedChat({ colors, bot, library, selection, selectionIdentity, loca
       layout={layout}
       keyboardOpen={keyboardOpen}
       typeVersion={typeVersion}
+      teamBadge={bot.isAdmin ? (team ? t("Team: {{name}}", { name: team.name }) : t("No team")) : null}
       processExpanded={processExpanded}
       onBack={onBack}
       onBotMenu={onBotMenu}

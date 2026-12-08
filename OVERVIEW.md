@@ -6,16 +6,18 @@ Bot Chat: personal bots and group rooms for Paseo. Each bot has its own standing
 - Memory: a MEMORY.md the bot updates as it learns, topic files and a daily log of its chats. Settings show the 200-line/24 KB chat budget, protect edits against newer changes, and let you undo recorded changes.
 - Routines: prompts that run on a schedule, such as every weekday at 9:00, at a fixed interval, or when their webhook is called from this computer. Results can be collected in one chat. Inspect run history, run a routine now or stop an active run from settings, or ask the bot to do it.
 - Teams: bots grouped under a Chief of Staff who takes your requests and hands parts of the work to the others.
-- Group rooms: several bots in one timeline, with topics, `@` mentions, per-bot approvals, per-turn process folding, attachments and per-bot stop. A message sent while bots are working queues for the busy bots while idle bots process it immediately; each queued message can be steered independently into the busy bot's current turn. A member that hands work to another member with `ask_bot` gets a completion update when that turn finishes; if the requester is busy, the update waits until it is idle.
+- Group rooms: several bots in one timeline, with topics, `@` mentions, per-bot approvals, per-turn process folding, attachments and per-bot stop. Rooms created from a team appear only under that team's tab; rooms without a team stay global. A message sent while bots are working queues for the busy bots while idle bots process it immediately; each queued message can be steered independently into the busy bot's current turn. A member that hands work to another member with `ask_bot` gets a completion update when that turn finishes; if the requester is busy, the update waits until it is idle.
 - Room tasks: a room-level ledger with todo, doing, review, done and blocked states. Each task names one bot and opens its own task topic with only that assignee; the room header shows the open count, and bots can create tasks or report status and notes with their task tools. A task created by a bot gets its topic the next time the room is opened.
 - Global admin: the first run creates a pinned AdminBot. It receives the full bot,
   team and room roster in its prompt, can propose changes to anything, and cannot
-  be deleted or archived. Room proposals can create, rename, change members of and
-  delete rooms, with the same task cleanup and member-agent archiving as the room
-  menu. That cleanup is saved on the device and retried the next time Bot Chat opens
-  if the host is briefly unavailable. Its card always resumes the latest chat; its
-  chevron lists the admin's chats, and its 3-dot menu starts a new chat or opens its
-  settings. Rename it or hide it from the sidebar if needed.
+  be deleted or archived. A bot it creates while a team is open joins that team,
+  and its private chat shows the current team badge;
+  room proposals can create, rename, change members of and delete rooms, with the
+  same task cleanup and member-agent archiving as the room menu. That cleanup is
+  saved on the device and retried the next time Bot Chat opens if the host is
+  briefly unavailable. Its card always resumes the latest chat; its chevron lists
+  the admin's chats, and its 3-dot menu starts a new chat or opens its settings.
+  Rename it or hide it from the sidebar if needed.
 - Skills and tools: one library of skills and MCP servers, switched on per bot. Skills can be imported from GitHub and MCP servers from Claude Code, Claude Desktop or Cursor. Send /learn after a task and the bot writes up what worked as a skill.
 - Connected apps: Gmail, Slack, Notion and other apps from Composio's catalog, with several named accounts per app and per-bot limits on which tools a bot may use.
 - Paseo tools: bots can start other agents, open workspaces and terminals, set up schedules and use the browser.

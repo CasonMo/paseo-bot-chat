@@ -1,4 +1,4 @@
-import type { Bot, BotGroup, BotSettingsValues, TeamLogo } from "./bot";
+import type { Bot, BotGroup, BotSettingsValues, GroupChat, TeamLogo } from "./bot";
 
 // Teams: a bot belongs to at most one team, every member gets the
 // team's roster and shared instructions in its prompt, and the team's Chief of
@@ -139,6 +139,17 @@ export function teamTabs(groups: readonly BotGroup[], bots: readonly Bot[]): Tea
 /** The tab a bot is listed under. */
 export function tabOf(botId: string, groups: readonly BotGroup[]): string {
   return teamOf(botId, groups)?.id ?? OTHER_BOTS_TAB;
+}
+
+/**
+ * Rooms owned by a team appear only under that team. Rooms without a team, or
+ * whose team was deleted, stay global so they cannot become unreachable.
+ */
+export function roomsForTab(rooms: readonly GroupChat[], tab: TeamTab | null, groups: readonly BotGroup[]): GroupChat[] {
+  if (!tab) return [...rooms];
+  const teamIds = new Set(groups.map((group) => group.id));
+  const global = (room: GroupChat) => !room.groupId || !teamIds.has(room.groupId);
+  return rooms.filter((room) => global(room) || (!!tab.group && room.groupId === tab.group.id));
 }
 
 /** The global admin's view of the whole installation, laid out before its chat starts. */
