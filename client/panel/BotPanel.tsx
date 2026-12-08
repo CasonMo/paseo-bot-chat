@@ -200,7 +200,7 @@ export function BotPanel(props: BotPanelProps) {
         {needle ? null : (
           <View style={{ padding: 12, gap: 10 }}>
             <View style={{ borderRadius: 16, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface1, padding: 14, flexDirection: "row", alignItems: "center", gap: 12 }}>
-              <View style={{ width: 56, height: 56, borderRadius: avatarRadius(bot.avatar.shape, 50), alignItems: "center", justifyContent: "center", backgroundColor: colors.surface0, borderWidth: 1, borderColor: colors.accent }}>
+              <View style={{ width: 56, height: 56, flexShrink: 0, borderRadius: avatarRadius(bot.avatar.shape, 50), alignItems: "center", justifyContent: "center", backgroundColor: colors.surface0, borderWidth: 1, borderColor: colors.accent }}>
                 <AvatarForPanel colors={colors} bot={bot} />
               </View>
               <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
@@ -210,8 +210,8 @@ export function BotPanel(props: BotPanelProps) {
                   {bot.model ? <Badge colors={colors} label={bot.model.split("/").pop()!} /> : null}
                   {bot.modeId ? <Badge colors={colors} label={bot.modeId} /> : null}
                 </View>
+                <Button colors={colors} variant="outline" size="sm" label={t("Set up")} icon="Sparkles" onPress={props.onSetup} style={{ alignSelf: "flex-start", marginTop: 6 }} />
               </View>
-              <Button colors={colors} variant="outline" size="sm" label={t("Set up")} icon="Sparkles" onPress={props.onSetup} />
             </View>
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
               {(["soul", "identity", "model", "permissions"] as const).map((id) => {
