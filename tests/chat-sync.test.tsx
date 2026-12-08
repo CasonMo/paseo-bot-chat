@@ -161,4 +161,16 @@ describe("chat history synchronization", () => {
     await chat.resetAfter("gap");
     expect(chat.requests.mock.calls.at(-1)?.[0]).toMatchObject({ direction: "tail" });
   });
+
+  it("caps the history rebuilt after a replacement on a very long transcript", async () => {
+    const entries = Array.from({ length: 1200 }, (_, i) => entry(i + 1));
+    const chat = await mount(entries);
+    for (let pages = 0; pages < 29; pages++) await chat.older();
+    const before = chat.requests.mock.calls.filter(([request]) => request.direction === "before").length;
+    await chat.replace([...entries, entry(1201, "assistant_message", "new answer")]);
+    const rebuilt = chat.requests.mock.calls.filter(([request]) => request.direction === "before").length - before;
+    expect(rebuilt).toBeLessThanOrEqual(2);
+    expect(chat.state().entries.length).toBeLessThanOrEqual(440);
+    expect(chat.state().entries.at(-1)!.item).toMatchObject({ text: "new answer" });
+  });
 });

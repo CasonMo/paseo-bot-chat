@@ -32,6 +32,9 @@ export interface ChatState {
 
 /** Paseo's TIMELINE_FETCH_PAGE_SIZE (timeline/timeline-fetch-policy.ts). */
 const TIMELINE_PAGE_SIZE = 40;
+/** Rebuilding after a replacement reads bigger pages and keeps only the recent window. */
+const RESTORE_PAGE_SIZE = 200;
+const RESTORE_WINDOW_LIMIT = 400;
 /** Coalesce visibility/focus refreshes; a room mounts one useChat per member. */
 const visibleRefreshes = new Map<string, number>();
 
@@ -95,8 +98,8 @@ export function useChat(api: PaseoApi | null, agentId: string | null, restoreCar
     const restoreWindow = async (tail: TimelinePage): Promise<TimelinePage> => {
       let result = tail;
       const oldest = startCursor && startCursor.epoch === tail.startCursor?.epoch ? startCursor.seq : null;
-      const count = Math.max(entries.length, tail.entries.length);
-      while (!disposed && result.startCursor && result.entries.length > 0) {
+      const count = Math.min(Math.max(entries.length, tail.entries.length), RESTORE_WINDOW_LIMIT);
+      for (let pages = 0; pages < 4 && !disposed && result.startCursor && result.entries.length > 0; pages++) {
         const first = result.entries[0]!;
         const covered = oldest !== null ? first.seqStart <= oldest : result.entries.length >= count;
         if (covered) {
@@ -109,9 +112,10 @@ export function useChat(api: PaseoApi | null, agentId: string | null, restoreCar
             break;
           }
         }
+        if (result.entries.length >= RESTORE_WINDOW_LIMIT) break;
         if (!result.hasOlder) break;
         const before = result.startCursor;
-        const older = await handle.timeline.refetch({ direction: "before", cursor: before, projection: "projected", limit: TIMELINE_PAGE_SIZE });
+        const older = await handle.timeline.refetch({ direction: "before", cursor: before, projection: "projected", limit: RESTORE_PAGE_SIZE });
         if (older.error) throw new Error(older.error);
         if (older.reset || older.staleCursor || older.gap || older.startCursor?.epoch !== before.epoch) {
           throw new Error("Chat history changed while refreshing. Retry to load it again.");
