@@ -1,6 +1,6 @@
 import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
 import { Image, Platform, View } from "react-native";
-import { ANIMAL_SPRITE_SIZE, animalAvatar } from "../shared/animal-avatar";
+import { BOT_AVATAR_SIZE, botAvatar } from "../shared/bot-avatar";
 import { EMBLEM_SIZE, teamEmblem } from "../shared/team-emblem";
 import type { BotAvatar, BotGroup } from "../shared/bot";
 import { teamLogoOf } from "../shared/groups";
@@ -39,7 +39,7 @@ export function Avatar({ avatar, size, dark: darkProp }: AvatarProps) {
 }
 
 function GeneratedAvatar({ seed, palette, dark, size, radius }: { seed: string; palette: number | null; dark: boolean; size: number; radius: number }) {
-  const sprite = useMemo(() => animalAvatar(seed, palette, { dark }), [seed, palette, dark]);
+  const sprite = useMemo(() => botAvatar(seed, palette, { dark }), [seed, palette, dark]);
   return <PixelSprite sprite={sprite} size={size} radius={radius} inset={false} />;
 }
 
@@ -61,7 +61,7 @@ export function TeamLogo({ group, size, dark: darkProp }: { group: Pick<BotGroup
  * Draws a generated sprite: one View per same-coloured run on a rounded background. Avatars
  * sit inset in their frame except when small; `inset` false fills it (team logos).
  */
-export function PixelSprite({ sprite, size, radius = size / 2, grid = ANIMAL_SPRITE_SIZE, inset = true }: { sprite: { background: string; rows: PixelRun[][] }; size: number; radius?: number; grid?: number; inset?: boolean }) {
+export function PixelSprite({ sprite, size, radius = size / 2, grid = BOT_AVATAR_SIZE, inset = true }: { sprite: { background: string; rows: PixelRun[][] }; size: number; radius?: number; grid?: number; inset?: boolean }) {
   const uri = useMemo(() => Platform.OS === "web" ? pixelSpriteDataUri(sprite, size, radius, grid, inset) : null, [sprite, size, radius, grid, inset]);
   // Small avatars (sidebar rows) use the full frame so each sprite pixel stays about one point.
   const inner = !inset || size <= 24 ? size : size * 0.82;

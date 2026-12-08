@@ -1,14 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { ANIMAL_SPRITE_SIZE, animalAvatar } from "../shared/animal-avatar";
+import { BOT_AVATAR_SIZE, botAvatar } from "../shared/bot-avatar";
 import { pixelSpriteDataUri } from "../shared/pixel-svg";
 
 const svgOf = (uri: string) => decodeURIComponent(uri.slice(uri.indexOf(",") + 1));
 
 describe("pixel avatar image rendering", () => {
   it("keeps every coloured run and the same frame while using one image", () => {
-    const sprite = animalAvatar("support");
-    const uri = pixelSpriteDataUri(sprite, 48, 24, ANIMAL_SPRITE_SIZE, true);
-    expect(uri).toBe(pixelSpriteDataUri(sprite, 48, 24, ANIMAL_SPRITE_SIZE, true));
+    const sprite = botAvatar("support");
+    const uri = pixelSpriteDataUri(sprite, 48, 24, BOT_AVATAR_SIZE, true);
+    expect(uri).toBe(pixelSpriteDataUri(sprite, 48, 24, BOT_AVATAR_SIZE, true));
     expect(uri).toMatch(/^data:image\/svg\+xml;charset=utf-8,/);
     const svg = svgOf(uri);
     expect(svg).toContain('viewBox="0 0 48 48"');

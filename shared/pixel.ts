@@ -72,6 +72,8 @@ export interface Palette {
   light: string;
   highlight: string;
   belly: string;
+  /** A dark (or light on night palettes) complementary pupil colour. */
+  eye: string;
   background: string;
 }
 
@@ -84,6 +86,7 @@ export function buildPalette({ h, s, l, night }: PaletteDef): Palette {
     light: hslToHex(shiftHue(h, 55, 8), s, Math.min(l + 8, 92)),
     highlight: hslToHex(shiftHue(h, 55, 10), Math.max(s - 25, 10), Math.min(l + 20, 97)),
     belly: hslToHex(shiftHue(h, 55, 10), Math.max(s - 20, 10), Math.min(l + 13, 94)),
+    eye: hslToHex(shiftHue(h, 180, 20), Math.min(s, 62), night ? 78 : 30),
     background: night ? hslToHex(232, 35, 16) : hslToHex(shiftHue(h, 55, 25), 70, 93),
   };
 }

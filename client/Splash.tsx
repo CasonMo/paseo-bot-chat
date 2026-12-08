@@ -1,7 +1,7 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { useMemo } from "react";
 import { Text, View } from "react-native";
-import { ANIMAL_SPRITE_SIZE, animalAvatar } from "../shared/animal-avatar";
+import { BOT_AVATAR_SIZE, botAvatar } from "../shared/bot-avatar";
 import { PLUGIN_VERSION } from "../shared/version";
 import { PixelSprite } from "./Avatar";
 import { BotTeamMark } from "./Brand";
@@ -20,7 +20,7 @@ export function Splash({ colors, background }: { colors: Colors; background?: st
   const dark = nativeTokens(colors).dark;
   const lineup = useMemo(
     () =>
-      SPLASH_SEEDS.map((seed, index) => ({ key: seed, sprite: animalAvatar(seed, SPLASH_PALETTES[index], { dark }) })),
+      SPLASH_SEEDS.map((seed, index) => ({ key: seed, sprite: botAvatar(seed, SPLASH_PALETTES[index], { dark }) })),
     [dark],
   );
 
@@ -33,7 +33,7 @@ export function Splash({ colors, background }: { colors: Colors; background?: st
       </View>
       <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "center", gap: 12, maxWidth: 6 * AVATAR_SIZE + 5 * 12 }}>
         {lineup.map((entry) => (
-          <PixelSprite key={entry.key} sprite={entry.sprite} size={AVATAR_SIZE} grid={ANIMAL_SPRITE_SIZE} inset={false} />
+          <PixelSprite key={entry.key} sprite={entry.sprite} size={AVATAR_SIZE} grid={BOT_AVATAR_SIZE} inset={false} />
         ))}
       </View>
       <View style={{ alignItems: "center", gap: 2 }}>

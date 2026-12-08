@@ -21,7 +21,7 @@ Synthetic UI renders with example data:
 
 - Private bot chats with attachments, images, drafts, queues, approvals and memory. Unsent drafts persist per device across chats, rooms and plugin switches.
 - While a bot is working, new messages queue on the host, so every connected device sees the same queue. Each queued message has a Steer action that sends only that message into the current turn; Stop cancels the turn.
-- Offline 32×32 pixel-animal bot avatars (12 species) and pixel crests for teams: seed-generated with palette variants; custom image URLs and uploads still work.
+- Offline 32×32 robot bot avatars and pixel crests for teams: one fixed silhouette with seed-generated palette and surface patterns; custom image URLs and uploads still work.
 - Quote messages into a reply (shown as a compact block above it) or save them for later in private chats and rooms.
 - Room-style message blocks: your messages on the right with a fixed pixel person avatar, bot replies on the left with the bot's avatar, and quote/save actions outside the block.
 - Sidebar: clicking a bot opens its latest chat and clicking a room opens its latest topic; the chevron expands the full chat or topic list.
