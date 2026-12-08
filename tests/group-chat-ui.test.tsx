@@ -418,6 +418,35 @@ describe("group chat pane", () => {
     expect(text).toContain("等 Alice");
   });
 
+  it("keeps a seed's fixed target even when its text names another bot", async () => {
+    const sends: Record<string, ReturnType<typeof vi.fn>> = {
+      "agent-1": vi.fn(async () => undefined),
+      "agent-2": vi.fn(async () => undefined),
+    };
+    uiState.api = { agents: { ref: (agentId: string) => ({ send: sends[agentId] }) } };
+    const active = { ...thread, members: [{ botId: me.id, agentId: "agent-1" }, { botId: tester.id, agentId: "agent-2" }] };
+    const props = {
+      colors: {} as never,
+      layout: { compact: false, platform: "web" as const },
+      groupChat: { ...chat, threads: [active] },
+      thread: active,
+      leadId: me.id,
+      bots: [me, tester] as readonly Bot[],
+      library: { skills: [], mcpServers: [] },
+      localHost: { id: "local", label: "Mac" },
+      bottomInset: 0,
+      seed: { id: "seed-1", roomId: chat.id, threadId: thread.id, text: "导入上下文提到 @Tester，但只发给主智能体。" },
+      onSeedSent: vi.fn(),
+      onThreads: vi.fn(),
+    };
+    await act(async () => {
+      root = create(<AppI18n><GroupChatPane {...props} /></AppI18n>);
+    });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 100)); });
+    expect(sends["agent-1"]).toHaveBeenCalledTimes(1);
+    expect(sends["agent-2"]).not.toHaveBeenCalled();
+  });
+
   it("does not drain a restored queue before the agent status is known", async () => {
     uiState.running = false;
     uiState.unknownAgents = ["agent-1", "agent-2"];
