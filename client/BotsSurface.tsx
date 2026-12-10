@@ -522,7 +522,7 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
       }}
       onOpenAdminSettings={(chatId) => {
         const admin = allBots.find((bot) => bot.isAdmin);
-        if (admin) openPanel(admin, "identity", chatId);
+        if (admin) openPanel(admin, null, chatId);
       }}
     />
   );

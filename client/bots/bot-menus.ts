@@ -65,7 +65,7 @@ export function createBotMenus(input: BotMenusInput) {
       entries: botMenuEntries({
         bot,
         onOpenInPaseo: openWorkspace && workspaceId && botHost.online ? () => openWorkspace({ workspaceId, serverId: botHost.key }) : undefined,
-        onOpenSettings: () => openPanel(bot, "identity"),
+        onOpenSettings: () => openPanel(bot, null),
         onTogglePin: () => void updateBot(bot.id, { pinned: !bot.pinned }),
         onMoveUp: moveBot(bot, -1),
         onMoveDown: moveBot(bot, 1),
