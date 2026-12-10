@@ -487,10 +487,10 @@ export function GroupChatPane({
   };
   const isEntryBusy = (entry: MemberEntry) => isBotBusy(entry.bot.id);
 
-  const send = async (payload?: { text: string; attachments: ComposerAttachment[]; quote?: QuotedMessage | null; targets?: readonly string[]; messageId?: string }, mode: GroupSendMode = "queue"): Promise<{ ok: boolean; failed: string[]; deferred: string[]; messageId: string }> => {
+  const send = async (payload?: { text: string; attachments: ComposerAttachment[]; quote?: QuotedMessage | null; targets?: readonly string[]; messageId?: string; prompts?: Record<string, string> }, mode: GroupSendMode = "queue"): Promise<{ ok: boolean; failed: string[]; deferred: string[]; messageId: string; prompts: Record<string, string> }> => {
     const files = payload?.attachments ?? attachments;
     const text = (payload?.text ?? draft).trim();
-    if ((!text && files.length === 0) || !api || busy || (!payload && pending.length > 0)) return { ok: false, failed: [], deferred: [], messageId: payload?.messageId ?? "" };
+    if ((!text && files.length === 0) || !api || busy || (!payload && pending.length > 0)) return { ok: false, failed: [], deferred: [], messageId: payload?.messageId ?? "", prompts: payload?.prompts ?? {} };
     const typed = text || t("See the attached files.");
     const quote = payload ? payload.quote ?? null : quoted;
     const outgoing = `${quote ? quotePrefix(quote) : ""}${typed}`;
@@ -498,7 +498,7 @@ export function GroupChatPane({
     const mentioned = mentionedBotIds(typed, members);
     const targets = new Set(payload?.targets ?? []);
     const addressed = targets.size ? new Set(targets) : new Set(addressedBotIds(typed, members, roomLeadId ? [roomLeadId] : []));
-    if (!addressed.size) return { ok: false, failed: [], deferred: [], messageId: payload?.messageId ?? "" };
+    if (!addressed.size) return { ok: false, failed: [], deferred: [], messageId: payload?.messageId ?? "", prompts: payload?.prompts ?? {} };
     if (!payload) {
       if (editingIdRef.current) {
         removeGroupQueuedMessage(queueKey, editingIdRef.current);
@@ -520,22 +520,28 @@ export function GroupChatPane({
       const failedIds: string[] = [];
       let delivered = 0;
       const audience = entries.filter((entry) => addressed.has(entry.bot.id));
+      const prompts = payload?.prompts ?? {};
       if (!audience.length) {
         if (!payload) {
           updateDraft((current) => current || text);
           updateAttachments((current) => current.length ? current : files);
           updateQuoted((current) => current ?? quote);
         }
-        return { ok: false, failed: [], deferred: [], messageId };
+        return { ok: false, failed: [], deferred: [], messageId, prompts };
       }
       const deferred = mode === "queue" ? audience.filter(isEntryBusy).map((entry) => entry.bot.id) : [];
       const deferredSet = new Set(deferred);
       const sending = mode === "queue" ? audience.filter((entry) => !deferredSet.has(entry.bot.id)) : audience;
       const recipients = mentioned.length ? entries.filter((entry) => addressed.has(entry.bot.id)).map((entry) => entry.bot.name) : undefined;
+      for (const entry of audience) {
+        if (!prompts[entry.bot.id]) {
+          prompts[entry.bot.id] = groupPrompt({ chat: groupChat, self: entry.bot, bots, history, text: outgoing, recipients, router: !mentioned.length && entry.bot.id === roomLeadId, task: currentTask && history.length === 0 ? { title: currentTask.title, brief: currentTask.brief } : null });
+        }
+      }
       await Promise.all(
         sending.map(async (entry) => {
           try {
-            const prompt = groupPrompt({ chat: groupChat, self: entry.bot, bots, history, text: outgoing, recipients, router: !mentioned.length && entry.bot.id === roomLeadId, task: currentTask && history.length === 0 ? { title: currentTask.title, brief: currentTask.brief } : null });
+            const prompt = prompts[entry.bot.id]!;
             const agentId = threads.current[entry.bot.id] ?? entry.member.agentId;
             if (agentId) {
               await api.agents.ref(agentId).send(prompt, {
@@ -567,9 +573,9 @@ export function GroupChatPane({
           updateAttachments((current) => current.length ? current : files);
           updateQuoted((current) => current ?? quote);
         }
-        return { ok: false, failed: failedIds, deferred: [], messageId };
+        return { ok: false, failed: failedIds, deferred: [], messageId, prompts };
       }
-      return { ok: true, failed: failedIds, deferred, messageId };
+      return { ok: true, failed: failedIds, deferred, messageId, prompts };
     } finally {
       setBusy(false);
     }
@@ -588,6 +594,9 @@ export function GroupChatPane({
       return;
     }
     if (!queueReady || !chatsReady || !roomLeadId) return;
+    const lead = entries.find((entry) => entry.bot.id === roomLeadId);
+    if (!lead) return;
+    const prompt = groupPrompt({ chat: groupChat, self: lead.bot, bots, history, text: seed.text, recipients: undefined, router: true, task: null });
     enqueueGroupMessageOnce(queueKey, {
       id: seed.id,
       messageId: seed.id,
@@ -595,8 +604,9 @@ export function GroupChatPane({
       attachments: [],
       quote: null,
       targets: [roomLeadId],
+      prompts: { [roomLeadId]: prompt },
     });
-  }, [chatsReady, groupChat.id, onSeedSent, queueKey, queueReady, roomLeadId, rows, seed, thread.id]);
+  }, [bots, chatsReady, entries, groupChat, history, onSeedSent, queueKey, queueReady, roomLeadId, rows, seed, thread.id]);
   const submit = async () => {
     if (!api || busy || (!draft.trim() && attachments.length === 0)) return;
     const text = draft;
@@ -604,15 +614,16 @@ export function GroupChatPane({
     const quote = quoted;
     const result = await send(undefined, "queue");
     if (result.ok && result.deferred.length) {
-      enqueueGroupMessage(queueKey, { id: newAttachmentId(), messageId: result.messageId, text, attachments: files, quote, targets: result.deferred });
+      enqueueGroupMessage(queueKey, { id: newAttachmentId(), messageId: result.messageId, text, attachments: files, quote, targets: result.deferred, prompts: result.prompts });
     }
   };
   const steerQueued = async (item: GroupQueuedMessage) => {
     if (busy || !api || !takeGroupQueuedMessage(queueKey, item.id)) return;
-    const result = await send({ text: item.text, attachments: item.attachments, quote: item.quote, targets: item.targets, messageId: item.messageId }, "steer");
+    const result = await send({ text: item.text, attachments: item.attachments, quote: item.quote, targets: item.targets, messageId: newMessageId(), prompts: item.prompts }, "steer");
     const remaining = [...new Set([...result.failed, ...result.deferred])];
-    if (!result.ok) requeueGroupMessage(queueKey, item);
-    else if (remaining.length) requeueGroupMessage(queueKey, { ...item, targets: remaining });
+    const retry = { ...item, messageId: newMessageId(), prompts: result.prompts };
+    if (!result.ok) requeueGroupMessage(queueKey, retry);
+    else if (remaining.length) requeueGroupMessage(queueKey, { ...retry, targets: remaining });
   };
   const queuedByKeyDown = useRef(false);
   // Browsers don't fire keypress for Cmd/Ctrl+Enter, so the queue shortcut listens on keydown.
@@ -667,7 +678,10 @@ export function GroupChatPane({
     canDrain: !busy && chatsReady && !!api && !!firstQueued && firstQueuedReady && !editingId,
     take: (id) => takeGroupQueuedMessage(queueKey, id),
     send: async (next) => {
-      const result = await sendRef.current({ text: next.text, attachments: next.attachments, quote: next.quote, targets: next.targets, messageId: next.messageId }, "queue");
+      // A legacy queue item has no rendered prompt yet; give it a fresh receipt too.
+      if (!next.prompts) next.messageId = newMessageId();
+      const result = await sendRef.current({ text: next.text, attachments: next.attachments, quote: next.quote, targets: next.targets, messageId: next.messageId, prompts: next.prompts ?? {} }, "queue");
+      next.prompts = result.prompts;
       const remaining = [...new Set([...result.failed, ...result.deferred])];
       if (result.ok && remaining.length) requeueGroupMessage(queueKey, { ...next, targets: remaining });
       return result.ok;

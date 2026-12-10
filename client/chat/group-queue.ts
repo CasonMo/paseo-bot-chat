@@ -12,6 +12,8 @@ export interface GroupQueuedMessage {
   quote?: QuotedMessage | null;
   /** A partial send only retries the bots that failed. */
   targets?: string[];
+  /** The prompt rendered on the first attempt, reused so a retry keeps the same request fingerprint. */
+  prompts?: Record<string, string>;
 }
 
 const queue = createMemoryQueue<GroupQueuedMessage>();

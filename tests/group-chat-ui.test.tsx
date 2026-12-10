@@ -515,6 +515,54 @@ describe("group chat pane", () => {
     expect(takeGroupQueuedMessage("room-1:thread-1", "stale")).not.toBeNull();
   });
 
+  it("reuses a queued message's rendered prompt and receipt key on retry", async () => {
+    const send = vi.fn(async () => undefined);
+    uiState.api = { agents: { ref: () => ({ send }) } };
+    const active = { ...thread, members: [{ botId: me.id, agentId: "agent-1" }, { botId: tester.id, agentId: "agent-2" }] };
+    enqueueGroupMessage("room-1:thread-1", { id: "fixed", messageId: "fixed-message", text: "hello", attachments: [], targets: [me.id], prompts: { [me.id]: "FIXED PROMPT" } });
+    const props = {
+      colors: {} as never,
+      layout: { compact: false, platform: "web" as const },
+      groupChat: { ...chat, threads: [active] },
+      thread: active,
+      leadId: me.id,
+      bots: [me, tester] as readonly Bot[],
+      library: { skills: [], mcpServers: [] },
+      localHost: { id: "local", label: "Mac" },
+      bottomInset: 0,
+      onThreads: vi.fn(),
+    };
+    await act(async () => {
+      root = create(<AppI18n><GroupChatPane {...props} /></AppI18n>);
+    });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 100)); });
+    expect(send).toHaveBeenCalledWith("FIXED PROMPT", expect.objectContaining({ messageId: "fixed-message" }));
+  });
+
+  it("gives a legacy queue item a fresh receipt key before its first retry", async () => {
+    const send = vi.fn(async () => undefined);
+    uiState.api = { agents: { ref: () => ({ send }) } };
+    const active = { ...thread, members: [{ botId: me.id, agentId: "agent-1" }, { botId: tester.id, agentId: "agent-2" }] };
+    enqueueGroupMessage("room-1:thread-1", { id: "legacy", messageId: "legacy-message", text: "legacy text", attachments: [], targets: [me.id] });
+    const props = {
+      colors: {} as never,
+      layout: { compact: false, platform: "web" as const },
+      groupChat: { ...chat, threads: [active] },
+      thread: active,
+      leadId: me.id,
+      bots: [me, tester] as readonly Bot[],
+      library: { skills: [], mcpServers: [] },
+      localHost: { id: "local", label: "Mac" },
+      bottomInset: 0,
+      onThreads: vi.fn(),
+    };
+    await act(async () => {
+      root = create(<AppI18n><GroupChatPane {...props} /></AppI18n>);
+    });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 100)); });
+    expect(send).toHaveBeenCalledWith(expect.stringContaining("legacy text"), expect.objectContaining({ messageId: "m-1" }));
+  });
+
   it("does not drain a restored queue before the agent status is known", async () => {
     uiState.running = false;
     uiState.unknownAgents = ["agent-1", "agent-2"];
