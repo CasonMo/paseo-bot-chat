@@ -65,7 +65,8 @@ export type StreamRow =
   | (RowBase & { kind: "compaction"; status: "loading" | "completed"; trigger?: "auto" | "manual"; preTokens?: number })
   | (RowBase & { kind: "routine-run"; card: RoutineRunCard })
   | (RowBase & { kind: "interaction"; card: Interaction })
-  | (RowBase & { kind: "handoff"; card: HandoffCard });
+  | (RowBase & { kind: "handoff"; card: HandoffCard })
+  | (RowBase & { kind: "foreign-plugin"; pluginId: string; itemKind: string; code?: string; language?: string; complete?: boolean });
 
 export interface TurnFooterInfo {
   /** Key of the assistant row the footer belongs to. */
@@ -232,7 +233,23 @@ export function buildRows(entries: readonly StreamEntry[], running: boolean): St
         });
         break;
       case "plugin": {
-        if (item.pluginId !== PLUGIN_ID && item.pluginId !== FORMER_PLUGIN_ID) break;
+        if (item.pluginId !== PLUGIN_ID && item.pluginId !== FORMER_PLUGIN_ID) {
+          const data = (item.data ?? {}) as Record<string, unknown>;
+          if (item.pluginId === "genui" && item.kind === "genui-text" && typeof data.text === "string") {
+            rows.push({ ...base, kind: "assistant", text: data.text, phase: data.phase === "streaming" ? "streaming" : "complete" });
+          } else if (item.pluginId === "genui" && item.kind === "genui-block" && typeof data.code === "string") {
+            rows.push({
+              ...base,
+              kind: "foreign-plugin",
+              pluginId: item.pluginId,
+              itemKind: item.kind,
+              code: data.code,
+              language: data.language === "app" ? "app" : "ui",
+              complete: data.complete === true,
+            });
+          }
+          break;
+        }
         if (item.kind === HANDOFF_CARD.kind) {
           if (item.version !== HANDOFF_CARD.version) break;
           const card = HandoffCardSchema.safeParse(item.data);

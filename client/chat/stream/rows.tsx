@@ -114,6 +114,8 @@ export function RowContent({ row, context, compactBottom, hideActions = false, p
       return <InteractionCard colors={colors} compact={context.compact} initial={row.card} onUseDraft={context.useDraft} />;
     case "handoff":
       return <HandoffCard colors={colors} compact={context.compact} card={row.card} onOpenChat={context.openBotChat} onAdoptRoomAgent={context.adoptRoomAgent} />;
+    case "foreign-plugin":
+      return <ForeignPluginCard colors={colors} row={row} />;
   }
 }
 
@@ -121,6 +123,20 @@ export function RowContent({ row, context, compactBottom, hideActions = false, p
 export function RowActions({ row, context }: { row: StreamRow; context: RowContext }) {
   if (row.kind !== "user" && row.kind !== "assistant") return null;
   return <MessageActions row={row} context={context} />;
+}
+
+function ForeignPluginCard({ colors, row }: { colors: Colors; row: Extract<StreamRow, { kind: "foreign-plugin" }> }) {
+  return (
+    <View style={{ marginVertical: 12, padding: 12, borderRadius: 8, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface1, gap: 8 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+        <Icon name="LayoutGrid" size={16} color={colors.accent} />
+        <Text style={{ color: colors.foreground, fontSize: ui(14), fontWeight: "600" }}>{t("Generative UI")}</Text>
+        {row.complete === false ? <Spinner color={colors.foregroundMuted} /> : null}
+      </View>
+      <Text style={{ color: colors.foregroundMuted, fontSize: ui(12) }}>{t("Interactive card. Open this chat in Paseo to use it.")}</Text>
+      {row.code ? <Markdown text={`\`\`\`\`${row.language ?? "ui"}\n${capMessageForRender(row.code)}\n\`\`\`\``} /> : null}
+    </View>
+  );
 }
 
 function MessageActions({ row, context }: { row: Extract<StreamRow, { kind: "user" | "assistant" }>; context: RowContext }) {

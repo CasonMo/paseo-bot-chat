@@ -1001,6 +1001,8 @@ const zh: Record<string, string> = {
   "Show fewer": "收起",
   "Show all": "显示全部",
   "Interactive card": "交互卡片",
+  "Generative UI": "生成式 UI",
+  "Interactive card. Open this chat in Paseo to use it.": "交互卡片。请在 Paseo 中打开此会话使用。",
   "This saved card is no longer available.": "这张已保存的卡片已不存在。",
   "Pinned": "已置顶",
   "Bots & rooms on Paseo": "Paseo 上的 bot 与群聊",

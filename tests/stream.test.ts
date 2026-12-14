@@ -172,6 +172,18 @@ describe("turn footers", () => {
     expect(layout.items[1]!.footer).toMatchObject({ copy: "done", durationMs: 8000 });
   });
 
+  it("keeps Generative UI text and shows a fallback for its blocks", () => {
+    const rows = buildRows(
+      [
+        entry({ type: "plugin", pluginId: "genui", kind: "genui-text", version: 1, data: { text: "answer", phase: "complete" } }),
+        entry({ type: "plugin", pluginId: "genui", kind: "genui-block", version: 1, data: { language: "ui", code: "Text('hi')", complete: true, fenceIndex: 0 } }),
+      ],
+      false,
+    );
+    expect(rows[0]).toMatchObject({ kind: "assistant", text: "answer", phase: "complete" });
+    expect(rows[1]).toMatchObject({ kind: "foreign-plugin", pluginId: "genui", itemKind: "genui-block", code: "Text('hi')", complete: true });
+  });
+
   it("uses canonical turn ids when present", () => {
     const rows: StreamRow[] = [
       { key: "a", kind: "user", text: "q", turnId: "t1", timestamp: 0 },
