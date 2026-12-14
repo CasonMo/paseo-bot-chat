@@ -147,7 +147,7 @@ describe("agent config and prompt", () => {
       { name: "Slack", accounts: [], tools: "all" as const },
     ];
     const sections = promptSections(bot(), { memory: "", memoryPath: null, recentWork: [], playbooks: [], skills: [], paseoTools: false, botTools: false, apps });
-    expect(sections.map((section) => section.title)).toEqual(["Persona", "Connected apps"]);
+    expect(sections.map((section) => section.title)).toEqual(["Persona", "Connected apps", "Output"]);
     expect(sections[1]!.text).toBe(appsPrompt(apps));
     expect(sections[1]!.text).toContain("You may use: Gmail, Slack.");
     expect(sections[1]!.text).not.toContain('"account"');

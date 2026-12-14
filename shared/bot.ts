@@ -597,6 +597,10 @@ export function promptSections(bot: Bot, context: PromptContext): PromptSection[
   if (context.apps.length > 0) sections.push({ title: "Connected apps", text: appsPrompt(context.apps) });
   if (context.botTools) sections.push({ title: "Bot tools", text: botToolsPrompt(bot.contactBots !== "off") });
   if (context.paseoTools) sections.push({ title: "Paseo tools", text: PASEO_TOOLS_PROMPT });
+  sections.push({
+    title: "Output",
+    text: "Generative UI is not available in Paseo Bot Chat. Never use ```ui or ```app code blocks, never call the render_ui tool, and never emit genui cards. Answer in Markdown.",
+  });
   return sections;
 }
 
