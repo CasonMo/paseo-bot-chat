@@ -3,7 +3,8 @@ import * as fs from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import type { Routine } from "../shared/bot";
+import { BOT_LABEL, type Routine } from "../shared/bot";
+import { ROUTINE_LABEL } from "../shared/chat";
 import { upcomingRuns } from "../shared/routines";
 import { fakeHost, makeBot } from "./helpers";
 
@@ -117,10 +118,64 @@ describe("the routine scheduler", () => {
       expect(routines["rt-hook"]!.runs.map((run) => [run.trigger, run.status])).toEqual([["webhook", "succeeded"]]);
       expect(routines["rt-1"]!.runs.map((run) => run.status)).toEqual(["running", "skipped-busy"]);
 
+      // A muted results topic still runs schedules, but gets no more cards.
+      (await host.bot("bot-r"))!.mutedChatIds = ["results-chat"];
+      const beforeMuted = appended.length;
+      const mutedCall = await fetch(url, { method: "POST", headers: { "content-type": "text/plain" }, body: "order 43 shipped" });
+      expect(mutedCall.status).toBe(202);
+      expect(appended).toHaveLength(beforeMuted);
+      await scheduler.finished("rt-hook", (await mutedCall.json()).chat as string, { kind: "completed" }, "Shipped order 43 to Acme.");
+      expect(appended).toHaveLength(beforeMuted);
+
       // A rotated URL retires the old one.
       const { url: fresh } = await scheduler.webhookUrl("rt-hook", true);
       expect(fresh).not.toBe(url);
       expect((await fetch(url, { method: "POST" })).status).toBe(404);
+    } finally {
+      await scheduler.stop();
+      relay.stop();
+    }
+  });
+
+  it("reuses one routine chat and can archive finished run chats", async () => {
+    const { Relay } = await import("../server/relay");
+    const { RoutineScheduler } = await import("../server/scheduler");
+    const reuse = routine({ id: "rt-reuse", runChatMode: "reuse", createdAt: new Date().toISOString() });
+    const archive = routine({ id: "rt-archive", archiveRunChat: true, createdAt: new Date().toISOString() });
+    const host = fakeHost([makeBot({ id: "bot-r", routines: [reuse, archive] })]);
+    const sent: { agentId: string; prompt: string }[] = [];
+    const archived: string[] = [];
+    host.attach({ agents: { ref: (agentId: string) => ({
+      refresh: async () => ({
+        agent: {
+          id: agentId,
+          archivedAt: null,
+          labels: {
+            [BOT_LABEL]: "bot-r",
+            [ROUTINE_LABEL]: agentId.startsWith("rt-reuse") ? "rt-reuse" : "rt-archive",
+          },
+        },
+      }),
+      send: async (prompt: string) => { sent.push({ agentId, prompt }); },
+      archive: async () => { archived.push(agentId); },
+    }) } } as never);
+    const relay = new Relay(host, []);
+    const scheduler = new RoutineScheduler(host, relay, { autoStart: false });
+    let created = 0;
+    (scheduler as unknown as { newChat: (...args: unknown[]) => Promise<string> }).newChat = async (_bot, routine) => `${(routine as Routine).id}-chat-${++created}`;
+    try {
+      const first = await scheduler.runNow("bot-r", "rt-reuse");
+      expect(first.run.agentId).toBe("rt-reuse-chat-1");
+      await scheduler.finished("rt-reuse", "rt-reuse-chat-1", { kind: "completed" }, "First done.");
+      const second = await scheduler.runNow("bot-r", "rt-reuse");
+      expect(second.run.agentId).toBe("rt-reuse-chat-1");
+      expect(created).toBe(1);
+      expect(sent).toHaveLength(1);
+
+      const archivedRun = await scheduler.runNow("bot-r", "rt-archive");
+      expect(archivedRun.run.agentId).toBe("rt-archive-chat-2");
+      await scheduler.finished("rt-archive", "rt-archive-chat-2", { kind: "completed" }, "Archived.");
+      expect(archived).toEqual(["rt-archive-chat-2"]);
     } finally {
       await scheduler.stop();
       relay.stop();

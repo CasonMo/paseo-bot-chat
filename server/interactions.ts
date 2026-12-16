@@ -232,7 +232,12 @@ export function registerInteractions(server: PluginServerContext, host: BotsHost
   });
   server.handle(interactionRespondRpc, async ({ id, agentId, response }, context) => {
     host.attach(context.paseo);
-    return { interaction: await interactions.respond(id, agentId, response, host) };
+    const before = await interactions.get(id, agentId);
+    const interaction = await interactions.respond(id, agentId, response, host);
+    if (interaction.status === "answered" && before?.status !== "answered" && before?.status !== "dismissed" && host.hasChannels) {
+      void host.requireChannels().notifyCardResult(agentId).catch((error: unknown) => console.error("paseo-bot-chat: couldn't route a card result to its external chat", error));
+    }
+    return { interaction };
   });
   let stopped = false;
   // Native chat sessions resume without mounting Bots. Rebuild their card

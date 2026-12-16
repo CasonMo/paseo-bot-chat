@@ -81,6 +81,7 @@ export function newBot(provider: string, template?: BotTemplate): Bot {
     voice: { name: null, readReplies: false },
     contactBots: "ask",
     routines: [],
+    mutedChatIds: [],
     playbooks: [],
     cwd: null,
     pinned: false,

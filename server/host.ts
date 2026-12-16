@@ -4,6 +4,7 @@ import { BOT_LABEL, EMPTY_LIBRARY, type Bot, type BotSettingsValues, type botSet
 import type { MemoryJournal } from "./journal";
 import { ROUTINE_LABEL } from "../shared/chat";
 import type { RoutineService } from "./routine-service";
+import type { ExternalButton } from "../shared/channels";
 
 // What every server feature needs: the saved settings (read-only on the
 // server), and the plugin's Paseo API. The SDK only hands the API out inside
@@ -12,6 +13,12 @@ import type { RoutineService } from "./routine-service";
 
 type Listener = (paseo: PaseoApi) => void;
 
+export interface ExternalChannelNotifier {
+  notifyAgent(agentId: string, text: string, buttons?: readonly ExternalButton[]): Promise<{ sent: number; skipped: number; errors: string[] }>;
+  /** After a Paseo card is answered, send its final reply to the external subscribers without changing their selected topic. */
+  notifyCardResult(agentId: string): Promise<void>;
+}
+
 export class BotsHost {
   private api: PaseoApi | null = null;
   private readonly listeners = new Set<Listener>();
@@ -19,6 +26,7 @@ export class BotsHost {
   bootstrapError: string | null = null;
   private routineService: RoutineService | null = null;
   private memoryJournal: MemoryJournal | null = null;
+  private channels: ExternalChannelNotifier | null = null;
 
   constructor(readonly settings: PluginSettings<typeof botSettings.schema>) {}
 
@@ -32,6 +40,11 @@ export class BotsHost {
     return () => { if (this.memoryJournal === journal) this.memoryJournal = null; };
   }
 
+  attachChannels(channels: ExternalChannelNotifier): () => void {
+    this.channels = channels;
+    return () => { if (this.channels === channels) this.channels = null; };
+  }
+
   requireMemoryJournal(): MemoryJournal {
     if (!this.memoryJournal) throw new Error("The memory journal is not available. Reopen Bot Chat and try again.");
     return this.memoryJournal;
@@ -40,6 +53,15 @@ export class BotsHost {
   requireRoutines(): RoutineService {
     if (!this.routineService) throw new Error("The routine scheduler is not available. Reopen the Bots plugin and try again.");
     return this.routineService;
+  }
+
+  requireChannels(): ExternalChannelNotifier {
+    if (!this.channels) throw new Error("External chat is not available. Reopen Bot Chat and try again.");
+    return this.channels;
+  }
+
+  get hasChannels(): boolean {
+    return this.channels !== null;
   }
 
   attach(paseo: PaseoApi, fallback = false): void {

@@ -1,5 +1,5 @@
 import { useRpc } from "@getpaseo/plugin/client";
-import { copyText, Modal, SettingsAction, SettingsCard, SettingsRow, SettingsSection, SettingsSelect, useToast } from "@getpaseo/plugin/client/ui";
+import { copyText, Modal, SettingsAction, SettingsCard, SettingsRow, SettingsSection, SettingsSelect, SettingsSwitch, useToast } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Fragment, useRef, useState } from "react";
 import { View } from "react-native";
@@ -177,7 +177,7 @@ export function RoutinesSection({ colors, bot, localHost, onPatch, flush, onOpen
       ) : null}
       <SettingsSection
         title={t("Routines")}
-        info={t("Each run starts a new chat under this bot with the routine's prompt, at the bot's mode. Runs missed by under 12 hours catch up once.")}
+        info={t("Routines can create a new chat for each run or reuse one chat. Runs missed by under 12 hours catch up once.")}
         trailing={<SectionLink colors={colors} label={t("New routine")} onPress={() => setEditing("new")} />}
       >
         <SettingsCard>
@@ -277,6 +277,13 @@ export function RoutinesSection({ colors, bot, localHost, onPatch, flush, onOpen
           host={host}
           hostTimeZone={hostTimeZone}
           routine={editing === "new" ? null : editing}
+          mutedChatIds={bot.mutedChatIds ?? []}
+          onToggleMutedChat={(chatId, muted) => {
+            const next = new Set(bot.mutedChatIds ?? []);
+            if (muted) next.add(chatId);
+            else next.delete(chatId);
+            onPatch({ mutedChatIds: [...next] });
+          }}
           onCancel={() => setEditing(null)}
           onSubmit={(routine) => {
             setRoutines(editing === "new" ? [...bot.routines, routine] : bot.routines.map((entry) => (entry.id === routine.id ? routine : entry)));
@@ -308,11 +315,13 @@ interface RoutineFormProps {
   host: BotHost;
   routine: Routine | null;
   hostTimeZone: string;
+  mutedChatIds: readonly string[];
+  onToggleMutedChat(chatId: string, muted: boolean): void;
   onCancel(): void;
   onSubmit(routine: Routine): void;
 }
 
-function RoutineForm({ colors, bot, host, hostTimeZone, routine, onCancel, onSubmit }: RoutineFormProps) {
+function RoutineForm({ colors, bot, host, hostTimeZone, routine, mutedChatIds, onToggleMutedChat, onCancel, onSubmit }: RoutineFormProps) {
   const original: RoutineSchedule = routine?.schedule ?? { kind: "cron", expression: "0 9 * * 1-5" };
   // A new routine's id is picked now so its webhook URL can be shown before saving.
   const [id] = useState(() => routine?.id ?? newRoutineId());
@@ -320,6 +329,8 @@ function RoutineForm({ colors, bot, host, hostTimeZone, routine, onCancel, onSub
   const [prompt, setPrompt] = useState(routine?.prompt ?? "");
   const [schedule, setSchedule] = useState<RoutineSchedule>(original);
   const [resultsChatId, setResultsChatId] = useState<string | null>(routine?.resultsChatId ?? null);
+  const [runChatMode, setRunChatMode] = useState<"new" | "reuse">(routine?.runChatMode ?? "new");
+  const [archiveRunChat, setArchiveRunChat] = useState(routine?.archiveRunChat ?? false);
   const [timeZone, setTimeZone] = useState((original.kind === "daily" || original.kind === "cron" ? original.timeZone : undefined) ?? hostTimeZone);
   const [intervalText, setIntervalText] = useState(String(original.kind === "interval" ? original.minutes : 60));
   const [cronText, setCronText] = useState(() => scheduleToCron(original) ?? "0 9 * * *");
@@ -358,7 +369,7 @@ function RoutineForm({ colors, bot, host, hostTimeZone, routine, onCancel, onSub
       : interval ? { kind: "interval", minutes }
       : hook ? { kind: "webhook" }
       : { kind: "cron", expression: trimmedCron, timeZone };
-    onSubmit({ ...base, name: name.trim().slice(0, 80) || firstLine, prompt: prompt.trim(), schedule: savedSchedule, resultsChatId });
+    onSubmit({ ...base, name: name.trim().slice(0, 80) || firstLine, prompt: prompt.trim(), schedule: savedSchedule, resultsChatId, runChatMode, archiveRunChat });
   };
 
   return (
@@ -432,9 +443,37 @@ function RoutineForm({ colors, bot, host, hostTimeZone, routine, onCancel, onSub
             )}
           </SettingsCard>
         </SettingsSection>
-        <SettingsSection title={t("Results")} info={t("Every run has its own chat. A results chat also gets a card for each run with how it went.")}>
+        <SettingsSection title={t("Run chat")} info={t("Choose whether each run gets a new chat or all runs reuse one chat.")}>
+          <SettingsCard>
+            <SettingsSelect
+              label={t("Run chat")}
+              value={runChatMode}
+              options={[{ label: t("New chat for each run"), value: "new" }, { label: t("Reuse one chat"), value: "reuse" }]}
+              onValueChange={(value) => setRunChatMode(value === "reuse" ? "reuse" : "new")}
+            />
+            {runChatMode === "new" ? (
+              <SettingsSwitch
+                label={t("Archive run chats after they finish")}
+                hint={t("Hides successful run chats from the chat list. Failed runs stay visible.")}
+                value={archiveRunChat}
+                onValueChange={setArchiveRunChat}
+              />
+            ) : (
+              <CardNote colors={colors} text={t("The first run creates one chat; later runs reuse it.")} />
+            )}
+          </SettingsCard>
+        </SettingsSection>
+        <SettingsSection title={t("Results")} info={t("A results chat gets a card for each run with how it went.")}>
           <SettingsCard>
             <SettingsSelect label={t("Post results to")} value={resultsChatId ?? OWN_CHAT} options={resultOptions} onValueChange={(value) => setResultsChatId(value === OWN_CHAT ? null : value)} />
+            {resultsChatId ? (
+              <SettingsSwitch
+                label={t("Mute run cards in this topic")}
+                hint={t("Scheduled runs still happen, but this topic won't get a card for each run.")}
+                value={mutedChatIds.includes(resultsChatId)}
+                onValueChange={(muted) => onToggleMutedChat(resultsChatId, muted)}
+              />
+            ) : null}
           </SettingsCard>
         </SettingsSection>
         <SheetFooter>

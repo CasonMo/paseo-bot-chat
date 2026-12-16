@@ -30,6 +30,7 @@ function bot(id: string, patch: Partial<Bot> = {}): Bot {
     voice: { name: null, readReplies: false },
     contactBots: "ask",
     routines: [],
+    mutedChatIds: [],
     playbooks: [],
     cwd: null,
     pinned: false,

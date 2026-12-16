@@ -1,0 +1,180 @@
+import type { PluginTheme } from "@getpaseo/plugin";
+import { useRpc } from "@getpaseo/plugin/client";
+import { SettingsAction, SettingsCard, SettingsInput, SettingsRow, SettingsSection, useToast } from "@getpaseo/plugin/client/ui";
+import { useEffect, useRef, useState } from "react";
+import {
+  channelRemoveRpc,
+  channelSaveRpc,
+  channelStatusRpc,
+  channelTestRpc,
+  type ChannelPlatformStatus,
+  type ChannelStatus,
+  type ChannelTargetKind,
+} from "../../shared/channels";
+import { confirmDialog, errorText } from "../native";
+import { t } from "../i18n";
+
+type Colors = PluginTheme["colors"];
+
+function statusText(status: ChannelPlatformStatus): string {
+  if (!status.configured) return t("Not configured");
+  if (status.state === "connected") return t("Connected as {{account}}", { account: status.account ?? "" });
+  if (status.state === "connecting") return t("Connecting…");
+  if (status.state === "error") return t("Connection failed");
+  return t("Not configured");
+}
+
+/** A bot's or room's WeCom and Feishu connections, shown inside its own settings. */
+export function ChannelsSection({ colors, targetKind, targetId, room = false }: { colors: Colors; targetKind: ChannelTargetKind; targetId: string; room?: boolean }) {
+  const status = useRpc(channelStatusRpc);
+  const save = useRpc(channelSaveRpc);
+  const remove = useRpc(channelRemoveRpc);
+  const test = useRpc(channelTestRpc);
+  const toast = useToast();
+  const [statuses, setStatuses] = useState<ChannelStatus[]>([]);
+  const [wecomBotId, setWecomBotId] = useState("");
+  const [wecomSecret, setWecomSecret] = useState("");
+  const [feishuAppId, setFeishuAppId] = useState("");
+  const [feishuSecret, setFeishuSecret] = useState("");
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const mounted = useRef(true);
+
+  const current = statuses.find((entry) => entry.targetKind === targetKind && entry.targetId === targetId);
+  const wecom = current?.wecom;
+  const feishu = current?.feishu;
+
+  const refresh = async () => {
+    try {
+      const result = await status({});
+      if (mounted.current) setStatuses(result.bindings);
+    } catch (err) {
+      if (mounted.current) setError(errorText(err));
+    }
+  };
+
+  useEffect(() => {
+    mounted.current = true;
+    void refresh();
+    const timer = setInterval(() => void refresh(), 2500);
+    return () => {
+      mounted.current = false;
+      clearInterval(timer);
+    };
+  }, [targetKind, targetId]);
+
+  useEffect(() => {
+    setWecomBotId(wecom?.account ?? "");
+    setWecomSecret("");
+    setFeishuAppId(feishu?.account ?? "");
+    setFeishuSecret("");
+    setError(null);
+  }, [targetKind, targetId, wecom?.account, feishu?.account]);
+
+  const run = async (label: string, action: () => Promise<void>) => {
+    setBusy(label);
+    setError(null);
+    try {
+      await action();
+      await refresh();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      if (mounted.current) setBusy(null);
+    }
+  };
+
+  const saveWecom = () =>
+    run("wecom-save", async () => {
+      await save({ targetKind, targetId, wecom: { botId: wecomBotId, secret: wecomSecret.trim() || undefined } });
+      setWecomSecret("");
+      toast.show(t("WeCom connection saved."), { variant: "success" });
+    });
+
+  const saveFeishu = () =>
+    run("feishu-save", async () => {
+      await save({ targetKind, targetId, feishu: { appId: feishuAppId, appSecret: feishuSecret.trim() || undefined } });
+      setFeishuSecret("");
+      toast.show(t("Feishu connection saved."), { variant: "success" });
+    });
+
+  return (
+    <>
+      <SettingsSection title={t("WeCom")} info={t("Create an intelligent robot in WeCom, then paste its Bot ID and Secret here.")}>
+        <SettingsCard>
+          <SettingsInput
+            key={`wecom:${targetKind}:${targetId}:${wecom?.account ?? ""}`}
+            label={t("Bot ID")}
+            initialValue={wecomBotId}
+            placeholder="xxxxxxxx"
+            onChangeText={setWecomBotId}
+          />
+          <SettingsInput
+            key={`wecom-secret:${targetKind}:${targetId}:${wecom?.account ?? ""}`}
+            label={t("Secret")}
+            initialValue={wecomSecret}
+            placeholder={wecom?.configured ? t("Saved; leave blank to keep") : t("Bot secret")}
+            secureTextEntry
+            onChangeText={setWecomSecret}
+          />
+          <SettingsRow label={t("Status")} hint={wecom ? statusText(wecom) : t("Not configured")} error={wecom?.error ?? null} />
+          <SettingsAction label={t("WeCom connection")} hint={t("Secrets stay on this host.")} actionLabel={busy === "wecom-save" ? t("Saving…") : t("Save")} disabled={!!busy || !wecomBotId.trim()} onPress={() => void saveWecom()} />
+          {wecom?.configured ? (
+            <>
+              <SettingsAction label={t("Test connection")} actionLabel={busy === "wecom-test" ? t("Testing…") : t("Test")} disabled={!!busy} onPress={() => void run("wecom-test", async () => { await test({ targetKind, targetId }); })} />
+              <SettingsAction label={t("Remove WeCom")} hint={t("Stops this connection and deletes its secret.")} actionLabel={t("Remove")} disabled={!!busy} onPress={() => void confirmDialog({ title: t("Remove WeCom?"), message: t("Stops this connection and deletes its saved secret."), confirmLabel: t("Remove"), destructive: true }).then((confirmed) => { if (confirmed) void run("wecom-remove", async () => { await remove({ targetKind, targetId, platform: "wecom" }); }); })} />
+            </>
+          ) : null}
+        </SettingsCard>
+      </SettingsSection>
+
+      <SettingsSection title={t("Feishu")} info={t("Enable the bot capability and long-connection events in the Feishu developer console, then paste the App ID and App Secret.")}>
+        <SettingsCard>
+          <SettingsInput
+            key={`feishu:${targetKind}:${targetId}:${feishu?.account ?? ""}`}
+            label={t("App ID")}
+            initialValue={feishuAppId}
+            placeholder="cli_xxxxxxxxxxxxxxxx"
+            onChangeText={setFeishuAppId}
+          />
+          <SettingsInput
+            key={`feishu-secret:${targetKind}:${targetId}:${feishu?.account ?? ""}`}
+            label={t("App secret")}
+            initialValue={feishuSecret}
+            placeholder={feishu?.configured ? t("Saved; leave blank to keep") : t("App secret")}
+            secureTextEntry
+            onChangeText={setFeishuSecret}
+          />
+          <SettingsRow label={t("Status")} hint={feishu ? statusText(feishu) : t("Not configured")} error={feishu?.error ?? null} />
+          <SettingsAction label={t("Feishu connection")} hint={t("Requires event subscription mode: long connection.")} actionLabel={busy === "feishu-save" ? t("Saving…") : t("Save")} disabled={!!busy || !feishuAppId.trim()} onPress={() => void saveFeishu()} />
+          {feishu?.configured ? (
+            <>
+              <SettingsAction label={t("Test connection")} actionLabel={busy === "feishu-test" ? t("Testing…") : t("Test")} disabled={!!busy} onPress={() => void run("feishu-test", async () => { await test({ targetKind, targetId }); })} />
+              <SettingsAction label={t("Remove Feishu")} hint={t("Stops this connection and deletes its secret.")} actionLabel={t("Remove")} disabled={!!busy} onPress={() => void confirmDialog({ title: t("Remove Feishu?"), message: t("Stops this connection and deletes its saved secret."), confirmLabel: t("Remove"), destructive: true }).then((confirmed) => { if (confirmed) void run("feishu-remove", async () => { await remove({ targetKind, targetId, platform: "feishu" }); }); })} />
+            </>
+          ) : null}
+        </SettingsCard>
+      </SettingsSection>
+
+      <SettingsSection title={t("Topics")} info={targetKind === "global" ? t("In WeCom or Feishu, send /chats to pick a room or /bots to pick a bot, then /topics to list its topics; reply 1, 2, 3 or send /topic 2 to switch.") : room ? t("In WeCom or Feishu, send /topics to list this room's topics, then reply 1, 2, 3 or send /topic 2 to switch.") : t("In WeCom or Feishu, send /topics to list this bot's private chats, then reply 1, 2, 3 or send /topic 2 to switch.")}>
+        <SettingsCard>
+          <SettingsRow label="/chats" hint={t("List group chats (rooms).")} />
+          <SettingsRow label="/bots" hint={t("List bots.")} />
+          <SettingsRow label="/chats 2 或 /bots 2" hint={t("Select a room or bot, then use /topics.")} />
+          <SettingsRow label="/topics" hint={t("List all topics in the selected room or bot.")} />
+          <SettingsRow label="/topic 2" hint={t("Switch to the second topic in the list.")} />
+          <SettingsRow label="/current" hint={t("Show the selected scope and topic.")} />
+          {room ? null : <SettingsRow label="/new" hint={t("After /bots, start a new private chat on the next message.")} />}
+        </SettingsCard>
+      </SettingsSection>
+
+      {error ? (
+        <SettingsSection title={t("Error")}>
+          <SettingsCard>
+            <SettingsRow label={t("Couldn't update the connection")} error={error} />
+          </SettingsCard>
+        </SettingsSection>
+      ) : null}
+    </>
+  );
+}

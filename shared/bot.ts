@@ -2,7 +2,7 @@ import { validTimeZone } from "./routine-time";
 import { defineSettings } from "@getpaseo/plugin";
 import { z } from "zod";
 import { APPS_MCP_NAME, appsPrompt, type PromptApp } from "./apps";
-import { botToolsPrompt, QUIET_TOOLS, supportsToolGrants, TOOLS_MCP_NAME } from "./bot-tools";
+import { botToolsPrompt, externalChatPrompt, QUIET_TOOLS, supportsToolGrants, TOOLS_MCP_NAME } from "./bot-tools";
 import { PASEO_MCP_NAME, PASEO_TOOLS_PROMPT } from "./paseo-tools";
 import { renderPlaybooks } from "./playbooks";
 import { MAX_MESSAGE_BOOKMARKS, MessageBookmarkSchema } from "./bookmarks";
@@ -132,8 +132,12 @@ const RoutineSchema = z.object({
   prompt: z.string(),
   enabled: z.boolean().default(true),
   schedule: RoutineScheduleSchema,
-  /** A chat of the bot that gets a card for each run (a results thread); runs themselves always get their own chat. */
+  /** A chat of the bot that gets a card for each run (a results thread); separate from the run's own chat. */
   resultsChatId: z.string().nullable().default(null),
+  /** "new" creates a chat per run; "reuse" keeps one chat for every run. */
+  runChatMode: z.enum(["new", "reuse"]).optional(),
+  /** Archive a successful run's own chat after it finishes (new mode only). */
+  archiveRunChat: z.boolean().optional(),
   createdAt: z.string(),
 });
 export type Routine = z.infer<typeof RoutineSchema>;
@@ -198,6 +202,8 @@ export const BotSchema = z.object({
   /** Whether the bot may ask other bots for help: after the user approves each request, freely, or not at all. */
   contactBots: z.enum(["ask", "allow", "off"]).default("ask"),
   routines: z.array(RoutineSchema).default([]),
+  /** Chats used only for scheduled work: routine run cards are suppressed there. */
+  mutedChatIds: z.array(z.string()).default([]),
   playbooks: z.array(PlaybookSchema).default([]),
   /** Working folder. Null means the shared managed folder on the storing host. */
   cwd: z.string().nullable().default(null),
@@ -596,6 +602,7 @@ export function promptSections(bot: Bot, context: PromptContext): PromptSection[
   if (context.playbooks.length > 0) sections.push({ title: "Playbooks", text: renderPlaybooks(context.playbooks) });
   if (context.apps.length > 0) sections.push({ title: "Connected apps", text: appsPrompt(context.apps) });
   if (context.botTools) sections.push({ title: "Bot tools", text: botToolsPrompt(bot.contactBots !== "off") });
+  if (context.botTools) sections.push({ title: "External chat", text: externalChatPrompt() });
   if (context.paseoTools) sections.push({ title: "Paseo tools", text: PASEO_TOOLS_PROMPT });
   sections.push({
     title: "Output",

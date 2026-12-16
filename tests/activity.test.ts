@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { journalSummary, lastTurn, logLine, matchesAll, parseLog, parseSince, recentWork, redactSecrets, searchWords, snippet } from "../shared/activity";
+import { journalSummary, lastExchange, lastTurn, logLine, matchesAll, parseLog, parseSince, recentWork, redactSecrets, searchWords, snippet } from "../shared/activity";
 import { lineDiff } from "../shared/diff";
 import { newUuid } from "../shared/uuid";
 import { fakeHost, makeBot } from "./helpers";
@@ -26,6 +26,18 @@ describe("daily log lines", () => {
       { type: "assistant_message", text: "Three new mails." },
     ]);
     expect(turn).toEqual({ reply: "Three new mails.", tools: ["apps/COMPOSIO_SEARCH_TOOLS", "Read"] });
+  });
+
+  it("keeps only the latest user message and final reply for topic context", () => {
+    expect(lastExchange([
+      { type: "user_message", text: "old" },
+      { type: "assistant_message", text: "old answer" },
+      { type: "user_message", text: "请继续处理审批" },
+      { type: "thinking", text: "internal reasoning" },
+      { type: "tool_call", name: "Read" },
+      { type: "assistant_message", text: "正在处理。" },
+      { type: "assistant_message", text: "审批已通过。" },
+    ])).toEqual({ user: "请继续处理审批", reply: "审批已通过。" });
   });
 
   it("writes one folded, redacted line per turn", () => {

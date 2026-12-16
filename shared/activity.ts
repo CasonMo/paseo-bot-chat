@@ -53,6 +53,16 @@ export function lastTurn(items: readonly TimelineItemLike[]): { reply: string; t
   return { reply: String(reply?.text ?? ""), tools };
 }
 
+/** The latest user message and final assistant reply, ignoring tools, thinking and plugin items. */
+export function lastExchange(items: readonly TimelineItemLike[]): { user: string; reply: string } {
+  let start = items.length;
+  while (start > 0 && items[start - 1]!.type !== "user_message") start--;
+  const userItem = start > 0 ? items[start - 1] : undefined;
+  const turn = items.slice(start);
+  const reply = [...turn].reverse().find((item) => item.type === "assistant_message" && String(item.text ?? "").trim());
+  return { user: String(userItem?.text ?? "").trim(), reply: String(reply?.text ?? "").trim() };
+}
+
 const pad = (value: number) => String(value).padStart(2, "0");
 
 /** YYYY-MM-DD in the host's time zone. */

@@ -32,6 +32,7 @@ function bot(patch: Partial<Bot> = {}): Bot {
     contactBots: "ask",
     playbooks: [],
     routines: [],
+    mutedChatIds: [],
     cwd: null,
     pinned: false,
     archived: false,

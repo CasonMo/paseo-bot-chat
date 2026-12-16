@@ -19,6 +19,7 @@ import { registerMcpOAuthLifecycle } from "./server/mcp-oauth-lifecycle";
 import { mcpOAuthCancelRpc, mcpOAuthDisconnectRpc, mcpOAuthFinishRpc, mcpOAuthStartRpc, mcpOAuthStatusRpc } from "./shared/mcp-oauth";
 import { accounts, appTools, catalog, connect, disconnect, removeKey, renameAccount, startLogin, cancelLogin, status as appsStatus } from "./server/composio";
 import { BotsHost } from "./server/host";
+import { ChannelManager } from "./server/channel-manager";
 import { registerInteractions } from "./server/interactions";
 import { registerHandoffs } from "./server/handoffs";
 import { connectSchedulerHost } from "./server/connection";
@@ -31,6 +32,7 @@ import { BOT_TOOLS } from "./server/tools";
 import { saveUpload } from "./server/uploads";
 import { botSettings, EMPTY_LIBRARY, type Bot } from "./shared/bot";
 import { shellCommand } from "./shared/commands";
+import { channelRemoveRpc, channelSaveRpc, channelStatusRpc, channelTestRpc } from "./shared/channels";
 import {
   commandAllowRpc,
   commandListRpc,
@@ -142,10 +144,13 @@ export default function contribute(server: PluginServerContext) {
   const disconnectSchedulerHost = connectSchedulerHost(host);
   // Bots' tools and connected apps go through this relay; it reads the saved settings on every call.
   const relay = new Relay(host, BOT_TOOLS);
+  const channels = new ChannelManager(host, relay);
+  host.attachChannels(channels);
   const oauth = new McpOAuth(host, () => relay.start());
   const oauthProxy = new McpOAuthProxy(host, relay, oauth);
   registerMcpOAuthLifecycle(server, host, oauthProxy);
   void relay.start().catch((error: unknown) => console.error("paseo-bot-chat: couldn't start the relay", error));
+  void channels.start().catch((error: unknown) => console.error("paseo-bot-chat: couldn't start the external chat channels", error));
   const scheduler = new RoutineScheduler(host, relay);
   const journal = new MemoryJournal();
   host.attachMemoryJournal(journal);
@@ -157,6 +162,10 @@ export default function contribute(server: PluginServerContext) {
     attach(context);
     return { scheduler: scheduler.running };
   });
+  server.handle(channelStatusRpc, async () => ({ bindings: await channels.statuses() }));
+  server.handle(channelSaveRpc, (input) => channels.save(input));
+  server.handle(channelRemoveRpc, ({ targetKind, targetId, platform }) => channels.remove(targetKind, targetId, platform));
+  server.handle(channelTestRpc, ({ targetKind, targetId }) => channels.test(targetKind, targetId));
   server.handle(ensureBotHomeRpc, (input, context) => {
     attach(context);
     return ensureBotHome(input);
@@ -286,6 +295,7 @@ export default function contribute(server: PluginServerContext) {
   server.handle(uploadRpc, saveUpload);
   server.addHook("agent.turn.before", async (event, context) => {
     host.attach(context.paseo);
+    channels.turnStarted(event.agent.id);
     await turnStarted(host, journal, event).catch((error: unknown) => console.error("paseo-bot-chat: couldn't check memory before a turn", error));
   });
   // A bot's saved commands (exact command, exact folder) are approved here instead of asking.
@@ -303,6 +313,7 @@ export default function contribute(server: PluginServerContext) {
   server.addHook("agent.turn.after", async (event, context) => {
     host.attach(context.paseo);
     await turnEnded(host, journal, scheduler, event, relay).catch((error: unknown) => console.error("paseo-bot-chat: couldn't record a turn", error));
+    await channels.turnEnded(event.agent.id).catch((error: unknown) => console.error("paseo-bot-chat: couldn't deliver a finished external turn", error));
   });
 
   return async () => {
@@ -315,6 +326,7 @@ export default function contribute(server: PluginServerContext) {
     await stopProposalNotifications();
     await scheduler.stop();
     await disconnectSchedulerHost();
+    await channels.stop();
     relay.stop();
   };
 }

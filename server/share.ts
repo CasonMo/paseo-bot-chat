@@ -214,7 +214,8 @@ export async function importBot({ botId, json }: { botId: string; json: string }
     voice: { name: null, readReplies: false },
     // Contact with other bots starts at asking, as on a new bot.
     contactBots: "ask",
-    routines: parsed.bot.routines.map((routine) => ({ ...routine, id: newRoutineId(), enabled: false, resultsChatId: null, createdAt: now })),
+    routines: parsed.bot.routines.map((routine) => ({ ...routine, id: newRoutineId(), enabled: false, resultsChatId: null, runChatMode: "new" as const, archiveRunChat: false, createdAt: now })),
+    mutedChatIds: [],
     pinned: false,
     archived: false,
     createdAt: now,

@@ -205,7 +205,7 @@ export class RoutineScheduler {
 
   private async stopRun(botId: string, routineId: string, runId: string): Promise<{ run: RoutineRun; sessionReopened: boolean }> {
     if (this.stopped) throw new Error("The routine scheduler has stopped.");
-    const { routine } = await this.find(botId, routineId, false);
+    const { bot, routine } = await this.find(botId, routineId, false);
     const read = async () => {
       const run = (await this.status()).routines[routineId]?.runs.find((entry) => entry.id === runId);
       if (!run) throw new Error("This run is not in this routine's retained history.");
@@ -245,7 +245,7 @@ export class RoutineScheduler {
       if (found.status === "running") Object.assign(found, { status: "canceled", endedAt: new Date().toISOString(), error: "Stopped at the user's request." });
       return { ...found };
     });
-    await this.postCard(routine, latest);
+    await this.postCard(bot, routine, latest);
     return { run: latest, sessionReopened };
   }
 
@@ -284,8 +284,12 @@ export class RoutineScheduler {
       });
       return { ...found };
     });
-    const routine = (await this.host.bots()).flatMap((bot) => bot.routines).find((entry) => entry.id === routineId);
-    if (run && routine) await this.postCard(routine, run);
+    const bot = (await this.host.bots()).find((entry) => entry.routines.some((routine) => routine.id === routineId));
+    const routine = bot?.routines.find((entry) => entry.id === routineId);
+    if (run && bot && routine) await this.postCard(bot, routine, run);
+    if (run?.status === "succeeded" && routine && routine.runChatMode !== "reuse" && routine.archiveRunChat && run.agentId) {
+      await this.paseo?.agents.ref(run.agentId).archive().catch((error: unknown) => console.warn("[paseo-bot-chat] couldn't archive a finished routine chat", error));
+    }
   }
 
   private async find(botId: string, routineId: string, needsPrompt = true): Promise<{ bot: Bot; routine: Routine }> {
@@ -311,7 +315,17 @@ export class RoutineScheduler {
     return startChat(this.host, this.relay, bot, { agentId, prompt, title: routine.name, labels: { [ROUTINE_LABEL]: routine.id } });
   }
 
-  /** Starts a run in a new chat, or records why it didn't; the results chat gets a card either way. */
+  private async sendRoutinePrompt(bot: Bot, routine: Routine, chatId: string, prompt: string): Promise<void> {
+    const paseo = this.host.requirePaseo();
+    const snapshot = await paseo.agents.ref(chatId).refresh().catch(() => null);
+    const agent = snapshot?.agent;
+    if (!agent || agent.archivedAt || agent.labels?.[BOT_LABEL] !== bot.id || agent.labels?.[ROUTINE_LABEL] !== routine.id) {
+      throw new Error("The routine's reused chat is no longer available.");
+    }
+    await paseo.agents.ref(chatId).send(prompt, { activeTurnBehavior: "steer" });
+  }
+
+  /** Starts a run, or records why it didn't; the results chat gets a card either way. */
   private run(bot: Bot, routine: Routine, trigger: Trigger, due: Date, event?: WebhookEvent, receipt?: string): Promise<RoutineRun> {
     if (this.stopped) return Promise.reject(new Error("The routine scheduler has stopped."));
     const pending = this.startRun(bot, routine, trigger, due, event, receipt);
@@ -323,6 +337,7 @@ export class RoutineScheduler {
   private async startRun(bot: Bot, routine: Routine, trigger: Trigger, due: Date, event?: WebhookEvent, receipt?: string): Promise<RoutineRun> {
     let launch = false;
     let reserved: string | null = null;
+    let reuseChatId: string | null = null;
     const run = await this.update(async (records) => {
       if (this.stopped) throw new Error("The routine scheduler has stopped.");
       const record = records[routine.id] ?? { ...EMPTY_RECORD, runs: [] };
@@ -340,6 +355,10 @@ export class RoutineScheduler {
       }
       const now = new Date().toISOString();
       const run: RoutineRun = { id: `run-${randomBytes(12).toString("hex")}`, trigger, scheduledFor: due.toISOString(), startedAt: now, endedAt: null, status: "running", agentId: newUuid(), output: null, error: null };
+      if (routine.runChatMode === "reuse" && record.runChatId) {
+        run.agentId = record.runChatId;
+        reuseChatId = record.runChatId;
+      }
       if (receipt) (record.manualRequests ??= {})[receipt] = run.id;
       if (trigger === "schedule") record.lastRunAt = due.toISOString();
       try {
@@ -367,16 +386,35 @@ export class RoutineScheduler {
       if (reserved) this.launching.delete(reserved);
       throw error;
     });
-    if (!launch) { await this.postCard(routine, run); return run; }
+    if (!launch) { await this.postCard(bot, routine, run); return run; }
     try {
       if (this.stopped) throw new Error("Paseo stopped before this run could start.");
-      const agentId = await this.newChat(bot, routine, runPrompt(routine, event), run.agentId!);
+      const prompt = runPrompt(routine, event);
+      if (routine.runChatMode === "reuse" && reuseChatId) {
+        try {
+          await this.sendRoutinePrompt(bot, routine, reuseChatId, prompt);
+          return await this.update((records) => {
+            const found = records[routine.id]?.runs.find((entry) => entry.id === run.id);
+            if (!found) throw new Error("The run's saved history is missing.");
+            found.agentId = reuseChatId;
+            return { ...found };
+          });
+        } catch (error) {
+          console.warn("[paseo-bot-chat] reused routine chat is unavailable; creating a new one", error);
+        }
+      }
+      const agentId = await this.newChat(bot, routine, prompt, routine.runChatMode === "reuse" && reuseChatId ? newUuid() : run.agentId!);
       // Reserve the agent ID on disk before starting it: an immediate turn-ended
       // hook can now find this run, even before create() returns.
       return await this.update((records) => {
         const found = records[routine.id]?.runs.find((entry) => entry.id === run.id);
         if (!found) throw new Error("The run's saved history is missing.");
         found.agentId = agentId;
+        if (routine.runChatMode === "reuse") {
+          const record = records[routine.id] ?? { ...EMPTY_RECORD, runs: [] };
+          record.runChatId = agentId;
+          records[routine.id] = record;
+        }
         return { ...found };
       });
     } catch (error) {
@@ -389,13 +427,15 @@ export class RoutineScheduler {
     } finally {
       this.launching.delete(run.id);
       const latest = (await this.status()).routines[routine.id]?.runs.find((entry) => entry.id === run.id);
-      if (latest) await this.postCard(routine, latest);
+      if (latest) await this.postCard(bot, routine, latest);
     }
   }
 
   /** Puts (or updates) the run's card in the routine's results chat. */
-  private async postCard(routine: Routine, run: RoutineRun): Promise<void> {
+  private async postCard(bot: Bot, routine: Routine, run: RoutineRun): Promise<void> {
     if (!routine.resultsChatId || !this.paseo || run.status === "skipped-busy") return;
+    const current = (await this.host.bot(bot.id)) ?? bot;
+    if ((current.mutedChatIds ?? []).includes(routine.resultsChatId)) return;
     const chatId = routine.resultsChatId;
     const paseo = this.paseo;
     const key = `${chatId}\0${run.id}`;

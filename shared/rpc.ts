@@ -195,6 +195,8 @@ export const RoutineRecordSchema = z.object({
   runs: z.array(RoutineRunSchema),
   /** Hashes of manual tool requests survive history trimming, so an old retry never reruns work. */
   manualRequests: z.record(z.string(), z.string()).optional(),
+  /** The chat reused by every run when the routine uses reuse mode. */
+  runChatId: z.string().nullable().optional(),
 });
 export type RoutineRecord = z.infer<typeof RoutineRecordSchema>;
 
