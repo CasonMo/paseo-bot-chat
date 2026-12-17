@@ -122,6 +122,8 @@ describe("bot sidebar", () => {
     const text = root!.root.findAllByType("Text" as never).map((node) => node.props.children).flat().join(" ");
     expect(text).toContain("Scout");
     expect(text).toContain("Review room");
+    const subtitle = root!.root.findAllByType("Text" as never).find((node) => node.props.children === "Researcher");
+    expect(subtitle!.props.style.color).toBe("rgba(0,0,0,0.62)");
     expect(root!.root.findAll((node) => node.props.accessibilityLabel === "Skills & Tools").length).toBeGreaterThan(0);
     const botActions = root!.root.findAll((node) => node.props.accessibilityLabel === "Show chats");
     const roomActions = root!.root.findAll((node) => node.props.accessibilityLabel === "Show topics");

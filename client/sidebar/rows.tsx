@@ -7,7 +7,7 @@ import { displayTitle } from "../../shared/chat";
 import { aggregateBuckets, BUCKET_LABELS, displayBucket, orderChats, SIDEBAR_GROUP_LIMIT, type ChatBucket } from "../../shared/sidebar";
 import { Avatar } from "../Avatar";
 import { useBotChats, useBotHost } from "../data";
-import { useHover, type NativeTokens } from "../native";
+import { useHover, withAlpha, type NativeTokens } from "../native";
 import { ui } from "../typography";
 import { contextMenuProps, measureAnchor } from "../ui/Menu";
 import { t } from "../i18n";
@@ -183,7 +183,7 @@ function BotRow({ colors, tokens, bot, lead, touch, selected, isOpen, aggregate,
             <UnreadCount colors={colors} count={unreadCount} />
             {lead ? <Icon name="Crown" size={12} color={colors.accent} /> : null}
           </View>
-          <Text numberOfLines={1} style={{ fontSize: ui(12), color: colors.foregroundMuted }}>
+          <Text numberOfLines={1} style={{ fontSize: ui(12), color: withAlpha(colors.foreground, tokens.dark ? 0.78 : 0.62) }}>
             {hostLabel ? t("{{host}} offline", { host: hostLabel }) : t(bot.title || bot.model?.split("/").pop() || "Bot")}
           </Text>
         </View>
