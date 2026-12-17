@@ -253,7 +253,7 @@ export type BotListUi = z.infer<typeof BotListUiSchema>;
 
 export const DEFAULT_BOT_LIST_UI: BotListUi = BotListUiSchema.parse({});
 
-/** A team's logo: a generated pixel-art motif, or a picture instead. */
+/** A team's logo, selected from the built-in geometric marks or a custom picture. */
 const TeamLogoSchema = z.object({
   /** Seed for the generated logo. */
   seed: z.string(),

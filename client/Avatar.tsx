@@ -1,7 +1,10 @@
 import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
 import { Image, Platform, View } from "react-native";
+import { Icon } from "@getpaseo/plugin/client/ui";
 import { BOT_AVATAR_SIZE, botAvatar } from "../shared/bot-avatar";
-import { EMBLEM_SIZE, teamEmblem } from "../shared/team-emblem";
+import { teamEmblem } from "../shared/team-emblem";
+import { robotPortrait } from "../shared/robot-portrait";
+import { ROBOT_ART } from "./robot-art";
 import type { BotAvatar, BotGroup } from "../shared/bot";
 import { teamLogoOf } from "../shared/groups";
 import type { PixelRun } from "../shared/pixel";
@@ -12,11 +15,13 @@ interface AvatarProps {
   size: number;
   /** Overrides the surrounding AvatarTheme; sheets need it, as Paseo draws them outside the plugin's tree on phones. */
   dark?: boolean;
+  /** Chat markers retain the established pixel faces. */
+  variant?: "bot" | "chat";
 }
 
 const AvatarThemeContext = createContext(false);
 
-/** Tells every Avatar below it whether the theme is dark, so pastel backgrounds are toned down. */
+/** Supplies theme-aware backgrounds to the retained pixel chat markers. */
 export function AvatarTheme({ dark, children }: { dark: boolean; children: ReactNode }) {
   return <AvatarThemeContext.Provider value={dark}>{children}</AvatarThemeContext.Provider>;
 }
@@ -26,7 +31,7 @@ export function avatarRadius(shape: BotAvatar["shape"] | undefined, size: number
   return shape === "square" ? size * 0.12 : shape === "rounded" ? size * 0.28 : size / 2;
 }
 
-export function Avatar({ avatar, size, dark: darkProp }: AvatarProps) {
+export function Avatar({ avatar, size, dark: darkProp, variant = "bot" }: AvatarProps) {
   const themeDark = useContext(AvatarThemeContext);
   const dark = darkProp ?? themeDark;
   const palette = avatar.palette ?? null;
@@ -35,7 +40,22 @@ export function Avatar({ avatar, size, dark: darkProp }: AvatarProps) {
   if (avatar.imageUrl && avatar.imageUrl !== failedImage) {
     return <Image accessibilityIgnoresInvertColors source={{ uri: avatar.imageUrl }} onError={() => setFailedImage(avatar.imageUrl ?? null)} style={{ width: size, height: size, borderRadius: radius }} />;
   }
-  return <GeneratedAvatar seed={avatar.seed} palette={palette} dark={dark} size={size} radius={radius} />;
+  return variant === "chat"
+    ? <GeneratedAvatar seed={avatar.seed} palette={palette} dark={dark} size={size} radius={radius} />
+    : <RobotPortrait seed={avatar.seed} palette={palette} size={size} radius={radius} />;
+}
+
+/** Each bundled PNG decodes only one portrait on web and native clients. */
+function RobotPortrait({ seed, palette, size, radius }: { seed: string; palette: number | null; size: number; radius: number }) {
+  const portrait = robotPortrait(seed, palette);
+  return <Image
+    accessibilityElementsHidden
+    importantForAccessibility="no-hide-descendants"
+    accessibilityIgnoresInvertColors
+    source={{ uri: ROBOT_ART.images[portrait.palette * ROBOT_ART.columns + portrait.face]! }}
+    resizeMode="cover"
+    style={{ width: size, height: size, borderRadius: radius }}
+  />;
 }
 
 function GeneratedAvatar({ seed, palette, dark, size, radius }: { seed: string; palette: number | null; dark: boolean; size: number; radius: number }) {
@@ -43,18 +63,15 @@ function GeneratedAvatar({ seed, palette, dark, size, radius }: { seed: string; 
   return <PixelSprite sprite={sprite} size={size} radius={radius} inset={false} />;
 }
 
-/** A team's logo: its picture, or the generated pixel-art motif on a rounded tile. */
-export function TeamLogo({ group, size, dark: darkProp }: { group: Pick<BotGroup, "id" | "logo">; size: number; dark?: boolean }) {
-  const themeDark = useContext(AvatarThemeContext);
-  const dark = darkProp ?? themeDark;
+/** A team's custom picture or its seed-selected geometric mark. */
+export function TeamLogo({ group, size }: { group: Pick<BotGroup, "id" | "logo">; size: number; dark?: boolean }) {
   const logo = teamLogoOf(group);
-  const image = useMemo(() => teamEmblem(logo.seed, logo.palette, { dark }), [logo.seed, logo.palette, dark]);
+  const image = useMemo(() => teamEmblem(logo.seed, logo.palette), [logo.seed, logo.palette]);
   const radius = size / 4;
   if (logo.imageUrl) {
     return <Image accessibilityIgnoresInvertColors source={{ uri: logo.imageUrl }} style={{ width: size, height: size, borderRadius: radius }} />;
   }
-  // The motif has its margin drawn in, so it fills the tile.
-  return <PixelSprite sprite={image} size={size} radius={radius} grid={EMBLEM_SIZE} inset={false} />;
+  return <Icon icon={{ svg: image.svg }} size={size} />;
 }
 
 /**

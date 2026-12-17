@@ -26,7 +26,7 @@ export function GroupChatAvatar({ colors, groupChat, bots, size, borderColor = c
   const cell = Math.max(1, Math.floor((inner - gap * (columns - 1)) / columns));
   return (
     <View style={[frame, { padding, flexDirection: "row", flexWrap: "wrap", alignContent: "flex-start", gap }]}>
-      {members.map((bot) => <Avatar key={bot.id} avatar={bot.avatar} size={cell} />)}
+      {members.map((bot) => <Avatar key={bot.id} avatar={bot.avatar} size={cell} variant="chat" />)}
     </View>
   );
 }

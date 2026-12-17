@@ -1,27 +1,26 @@
 import { describe, expect, it } from "vitest";
-import { EMBLEM_SHAPES, EMBLEM_SIZE, EMBLEM_SYMBOLS, teamEmblem } from "../shared/team-emblem";
+import { findSvgIconProblem } from "@getpaseo/plugin";
+import { teamEmblem } from "../shared/team-emblem";
 
-describe("team emblems", () => {
-  it("is deterministic and fills a bounded grid", () => {
-    expect(teamEmblem("team-seed", 4)).toEqual(teamEmblem("team-seed", 4));
-    const emblem = teamEmblem("team-seed", 4);
-    expect(emblem.rows).toHaveLength(EMBLEM_SIZE);
-    expect(emblem.rows.some((row) => row.some((run) => run.color))).toBe(true);
-    for (const run of emblem.rows.flat()) {
-      expect(run.x).toBeGreaterThanOrEqual(0);
-      expect(run.x + run.width).toBeLessThanOrEqual(EMBLEM_SIZE);
+describe("geometric team marks", () => {
+  it("uses five distinct self-contained symbols with a circle background", () => {
+    const marks = Array.from({ length: 300 }, (_, index) => teamEmblem("team-" + index, 3));
+    expect(new Set(marks.map(mark => mark.symbol)).size).toBe(5);
+    for (const mark of marks) {
+      expect(findSvgIconProblem(mark.svg)).toBeNull();
+      expect(mark.svg).toContain('<circle cx="32" cy="32" r="32"');
     }
   });
 
-  it("covers every shape and symbol", () => {
-    const emblems = Array.from({ length: 300 }, (_, index) => teamEmblem(`emblem-${index}`, 1));
-    expect(new Set(emblems.map((emblem) => emblem.shape)).size).toBe(EMBLEM_SHAPES.length);
-    expect(new Set(emblems.map((emblem) => emblem.symbol)).size).toBe(EMBLEM_SYMBOLS.length);
-  });
-
-  it("keeps the crest when only the palette changes", () => {
-    expect(teamEmblem("same", 2).shape).toBe(teamEmblem("same", 8).shape);
-    expect(teamEmblem("same", 2).symbol).toBe(teamEmblem("same", 8).symbol);
-    expect(teamEmblem("same", 2).background).not.toBe(teamEmblem("same", 8).background);
+  it("keeps the symbol when changing colours and supports legacy indices", () => {
+    const first = teamEmblem("same", 0);
+    for (let index = 0; index < 12; index++) {
+      const changed = teamEmblem("same", index);
+      expect(changed.symbol).toBe(first.symbol);
+      expect(changed).toEqual(teamEmblem("same", index));
+    }
+    expect(teamEmblem("same", 0).svg).not.toBe(teamEmblem("same", 9).svg);
+    expect(teamEmblem("same", -1)).toEqual(teamEmblem("same", 11));
+    expect(teamEmblem("same", 12)).toEqual(teamEmblem("same", 0));
   });
 });

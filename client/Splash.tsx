@@ -1,9 +1,7 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import { useMemo } from "react";
 import { Text, View } from "react-native";
-import { BOT_AVATAR_SIZE, botAvatar } from "../shared/bot-avatar";
 import { PLUGIN_VERSION } from "../shared/version";
-import { PixelSprite } from "./Avatar";
+import { Avatar } from "./Avatar";
 import { BotTeamMark } from "./Brand";
 import { t } from "./i18n";
 import { nativeTokens } from "./native";
@@ -18,11 +16,6 @@ const SPLASH_PALETTES = [5, 3, 0, 2, 4, 9];
 /** Shown in the chat pane before a bot is picked: six generated bots over a small name and version footnote. */
 export function Splash({ colors, background }: { colors: Colors; background?: string }) {
   const dark = nativeTokens(colors).dark;
-  const lineup = useMemo(
-    () =>
-      SPLASH_SEEDS.map((seed, index) => ({ key: seed, sprite: botAvatar(seed, SPLASH_PALETTES[index], { dark }) })),
-    [dark],
-  );
 
   return (
     <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 24, gap: 16, backgroundColor: background ?? colors.surface0 }}>
@@ -32,8 +25,8 @@ export function Splash({ colors, background }: { colors: Colors; background?: st
         <Text style={{ fontSize: ui(12), color: colors.foregroundMuted }}>{t("Bots & rooms on Paseo")}</Text>
       </View>
       <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "center", gap: 12, maxWidth: 6 * AVATAR_SIZE + 5 * 12 }}>
-        {lineup.map((entry) => (
-          <PixelSprite key={entry.key} sprite={entry.sprite} size={AVATAR_SIZE} grid={BOT_AVATAR_SIZE} inset={false} />
+        {SPLASH_SEEDS.map((seed, index) => (
+          <Avatar key={seed} avatar={{ seed, palette: SPLASH_PALETTES[index] }} size={AVATAR_SIZE} dark={dark} />
         ))}
       </View>
       <View style={{ alignItems: "center", gap: 2 }}>

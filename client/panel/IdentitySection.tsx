@@ -81,7 +81,7 @@ export function IdentitySection({ colors, bot, onPatch }: PanelProps) {
 
 function pictureHint(bot: Bot): string {
   if (bot.avatar.imageUrl?.startsWith("data:")) return t("Your picture");
-  return bot.avatar.imageUrl ? t("The image from its URL") : t("Pixel animal generated from the seed");
+  return bot.avatar.imageUrl ? t("The image from its URL") : t("3D robot generated from the seed");
 }
 
 /** Everything about the picture: the face, its colour and shape, or a picture of your own. */

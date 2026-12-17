@@ -45,17 +45,17 @@ const APP_SLUG = /^[a-z0-9_-]{1,60}$/i;
 const TOOL_GRANT = /^[A-Za-z0-9_-]{1,64}\/\S{1,200}$/;
 
 const Colour = z.number().int().min(0).max(PALETTE_COUNT - 1).nullable().optional();
-const ImageUrl = z.string().max(2000).nullable().optional().describe("An https:// picture shown instead of the pixel art; null removes it.");
+const ImageUrl = z.string().max(2000).nullable().optional().describe("An https:// picture shown instead of the built-in artwork; null removes it.");
 
 const AvatarInput = z.object({
-  new_face: z.boolean().optional().describe("Draw a different pixel-art face."),
+  new_face: z.boolean().optional().describe("Draw a different 3D robot face."),
   colour: Colour.describe(`Colour of the face, 0 to ${PALETTE_COUNT - 1}; null lets the face pick one.`),
   shape: z.enum(["circle", "rounded", "square"]).optional(),
   image_url: ImageUrl,
 });
 
 const LogoInput = z.object({
-  new_logo: z.boolean().optional().describe("Draw a different pixel-art logo."),
+  new_logo: z.boolean().optional().describe("Draw a different geometric logo."),
   colour: Colour.describe(`Colour of the logo, 0 to ${PALETTE_COUNT - 1}; null lets the logo pick one.`),
   image_url: ImageUrl,
 });
@@ -747,7 +747,7 @@ function fieldsText(fields: BotFieldValues): string[] {
   }
   parts.push(...agentText(fields));
   if (fields.contact_bots !== undefined) parts.push({ ask: "asks before contacting other bots", allow: "contacts other bots freely", off: "doesn't contact other bots" }[fields.contact_bots]);
-  if (fields.avatar) parts.push(fields.avatar.image_url ? "a picture" : fields.avatar.image_url === null ? "the pixel face back" : "a different face");
+  if (fields.avatar) parts.push(fields.avatar.image_url ? "a picture" : fields.avatar.image_url === null ? "the default face back" : "a different face");
   if (fields.working_folder !== undefined) parts.push(fields.working_folder ? `working folder ${fields.working_folder}` : "its own working folder");
   if (fields.pinned !== undefined) parts.push(fields.pinned ? "pinned" : "unpinned");
   return parts;

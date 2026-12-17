@@ -265,7 +265,7 @@ export const ChatRow = memo(function ChatRow({ colors, tokens, chat, bot, select
         {hoisted ? (
           <View style={{ width: 16, height: 20, flexShrink: 0, alignItems: "center", justifyContent: "center" }}>
             <View style={{ position: "relative", width: 16, height: 16 }}>
-              <Avatar avatar={bot.avatar} size={16} />
+              <Avatar avatar={bot.avatar} size={16} variant="chat" />
               {bucket !== "done" ? <StatusBadge colors={colors} tokens={tokens} bucket={bucket} backdrop={selected ? tokens.surfaceSidebarSelected : hovered ? colors.surface1 : tokens.surfaceSidebar} /> : null}
             </View>
           </View>

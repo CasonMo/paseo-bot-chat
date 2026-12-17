@@ -4,9 +4,9 @@
   "description": "Bots and group rooms on Paseo, with external WeCom/Feishu chat, cards, a default global admin, private chats, local memory, routines, room tasks and tools.",
   "icon": "assets/icon.png",
   "media": [
+    "assets/screenshots/identity.png",
     "assets/screenshots/launch-room.png",
-    "assets/screenshots/private-queue.png",
-    "assets/screenshots/admin-settings.png"
+    "assets/screenshots/private-queue.png"
   ],
   "translations": {
     "zh-CN": {
@@ -15,7 +15,12 @@
     }
   },
   "build": [
-    ["npm", "ci", "--omit=dev", "--ignore-scripts"]
+    [
+      "npm",
+      "ci",
+      "--omit=dev",
+      "--ignore-scripts"
+    ]
   ],
   "requirements": {
     "paseo": ">=0.18.2"

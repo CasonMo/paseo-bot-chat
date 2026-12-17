@@ -1,31 +1,29 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
   <defs>
-    <linearGradient id="grad" gradientUnits="userSpaceOnUse" x1="96" y1="430" x2="404" y2="186">
-      <stop offset="0" stop-color="#1B5BE8"/>
-      <stop offset="1" stop-color="#2EE3E8"/>
+    <linearGradient id="bcTile" x1="102" y1="8" x2="361" y2="510" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#57BCFF"/><stop offset=".41" stop-color="#2785FD"/><stop offset=".77" stop-color="#2052EC"/><stop offset="1" stop-color="#1731BF"/>
+    </linearGradient>
+    <linearGradient id="bcRim" x1="240" y1="6" x2="244" y2="506" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#9CE5FF"/><stop offset=".44" stop-color="#4B9BFF"/><stop offset="1" stop-color="#2649D8"/>
+    </linearGradient>
+    <linearGradient id="bcShell" x1="223" y1="105" x2="266" y2="412" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFFFFF"/><stop offset=".48" stop-color="#F7FCFF"/><stop offset="1" stop-color="#D2EBFF"/>
+    </linearGradient>
+    <linearGradient id="bcVisor" x1="249" y1="170" x2="249" y2="321" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#091942"/><stop offset="1" stop-color="#143981"/>
+    </linearGradient>
+    <linearGradient id="bcStar" x1="380" y1="50" x2="413" y2="185" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#E3FFF8"/><stop offset=".36" stop-color="#86FFE8"/><stop offset="1" stop-color="#29EDCA"/>
     </linearGradient>
   </defs>
-  <circle cx="256" cy="256" r="244" fill="#0B1220" stroke="#1E2A3B" stroke-width="8"/>
-  <g transform="translate(112 -120) scale(0.86)">
-    <rect x="62" y="292" width="38" height="80" rx="19" fill="url(#grad)"/>
-    <rect x="86" y="302" width="18" height="60" rx="9" fill="#0A2A66"/>
-    <rect x="392" y="292" width="38" height="80" rx="19" fill="url(#grad)"/>
-    <rect x="388" y="302" width="18" height="60" rx="9" fill="#0A2A66"/>
-    <path d="M160 190H332C367 190 396 219 396 254V361C396 396 367 425 332 425C342 425 347 432 345 441L339 462C336 474 321 476 315 464L294 425H160C125 425 96 396 96 361V254C96 219 125 190 160 190Z" fill="none" stroke="#0A2A66" stroke-width="16" stroke-linejoin="round"/>
-    <path d="M160 190H332C367 190 396 219 396 254V361C396 396 367 425 332 425C342 425 347 432 345 441L339 462C336 474 321 476 315 464L294 425H160C125 425 96 396 96 361V254C96 219 125 190 160 190Z" fill="url(#grad)"/>
-    <rect x="150" y="246" width="192" height="136" rx="46" fill="#0A2A66"/>
-    <circle cx="202" cy="308" r="28" fill="#FFFFFF"/>
-    <circle cx="290" cy="308" r="25" fill="#FFFFFF"/>
-  </g>
-  <g>
-    <rect x="62" y="292" width="38" height="80" rx="19" fill="url(#grad)"/>
-    <rect x="86" y="302" width="18" height="60" rx="9" fill="#0A2A66"/>
-    <rect x="392" y="292" width="38" height="80" rx="19" fill="url(#grad)"/>
-    <rect x="388" y="302" width="18" height="60" rx="9" fill="#0A2A66"/>
-    <path d="M160 190H332C367 190 396 219 396 254V361C396 396 367 425 332 425C342 425 347 432 345 441L339 462C336 474 321 476 315 464L294 425H160C125 425 96 396 96 361V254C96 219 125 190 160 190Z" fill="none" stroke="#0A2A66" stroke-width="16" stroke-linejoin="round"/>
-    <path d="M160 190H332C367 190 396 219 396 254V361C396 396 367 425 332 425C342 425 347 432 345 441L339 462C336 474 321 476 315 464L294 425H160C125 425 96 396 96 361V254C96 219 125 190 160 190Z" fill="url(#grad)"/>
-    <rect x="150" y="246" width="192" height="136" rx="46" fill="#0A2A66"/>
-    <circle cx="202" cy="308" r="28" fill="#FFFFFF"/>
-    <circle cx="290" cy="308" r="25" fill="#FFFFFF"/>
-  </g>
+  <rect x="4" y="4" width="504" height="504" rx="124" fill="url(#bcTile)"/>
+  <rect x="7" y="7" width="498" height="498" rx="121" fill="none" stroke="url(#bcRim)" stroke-width="6"/>
+  <path d="M209 118H282C304 118 305 140 320 153C337 168 355 159 369 197C380 227 422 200 426 243C434 318 383 391 291 391H245L164 438C150 446 138 437 141 421L151 376C103 354 75 309 75 255C75 179 132 118 209 118Z" fill="#1136B6" opacity=".56"/>
+  <path d="M209 105H282C304 105 305 127 320 140C337 155 355 146 369 184C380 214 422 187 426 230C434 305 383 378 291 378H245L164 425C150 433 138 424 141 408L151 363C103 341 75 296 75 242C75 166 132 105 209 105Z" fill="url(#bcShell)"/>
+  <rect x="125" y="179" width="248" height="148" rx="74" fill="#FFF"/>
+  <rect x="125" y="174" width="248" height="148" rx="74" fill="url(#bcVisor)"/>
+  <path d="M145 220C156 195 179 182 207 182H294C312 182 330 189 341 200C262 188 198 198 145 220Z" fill="#4268B6" opacity=".38"/>
+  <rect x="183" y="211" width="44" height="74" rx="22" fill="#A3FFF5"/>
+  <rect x="272" y="211" width="44" height="74" rx="22" fill="#A3FFF5"/>
+  <path d="M380 61C382 51 394 51 397 61C408 98 415 105 449 115C460 118 460 130 449 133C414 143 406 152 397 186C394 196 382 196 380 186C370 152 360 142 328 133C317 130 317 118 328 115C361 105 370 96 380 61Z" fill="url(#bcStar)" transform="translate(32 1) scale(.94)"/>
 </svg>

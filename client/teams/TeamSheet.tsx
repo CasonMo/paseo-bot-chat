@@ -71,7 +71,7 @@ export function TeamSheet({
         </View>
         <SettingsSection title={t("Logo")}>
           <SettingsCard>
-            <SettingsRow label={t("Picture")} hint={logo.imageUrl?.startsWith("data:") ? t("Your picture") : logo.imageUrl ? t("The image from its URL") : t("Pixel crest drawn for this team")}>
+            <SettingsRow label={t("Picture")} hint={logo.imageUrl?.startsWith("data:") ? t("Your picture") : logo.imageUrl ? t("The image from its URL") : t("Geometric mark drawn for this team")}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
                 <TeamLogo group={{ id: group?.id ?? "", logo }} size={40} dark={nativeTokens(colors).dark} />
                 <Button colors={colors} variant="outline" size="sm" label={t("Reroll")} onPress={() => patchLogo({ seed: randomSeed(), imageUrl: null })} />
@@ -79,7 +79,7 @@ export function TeamSheet({
             </SettingsRow>
             {canPickImages() ? <SettingsAction label={t("Upload a picture")} hint={t("Cropped to a square")} actionLabel={t("Upload")} onPress={upload} /> : null}
             <ColourRow colors={colors} value={logo.palette} onChange={(palette) => patchLogo({ palette })} />
-            <PictureSource colors={colors} imageUrl={logo.imageUrl} hint={t("Optional. Replaces the pixel logo")} placeholder="https://example.com/logo.png" onChange={(imageUrl) => patchLogo({ imageUrl })} />
+            <PictureSource colors={colors} imageUrl={logo.imageUrl} hint={t("Optional. Replaces the geometric logo")} placeholder="https://example.com/logo.png" onChange={(imageUrl) => patchLogo({ imageUrl })} />
           </SettingsCard>
         </SettingsSection>
         <SettingsSection title={t("Members")} info={t("Every member gets the roster and the shared instructions in its prompt. A bot can be on one team at a time.")}>
