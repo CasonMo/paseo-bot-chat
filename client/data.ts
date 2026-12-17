@@ -1,12 +1,11 @@
 import { getPaseoClient, usePaseo, useHosts, useSettings } from "@getpaseo/plugin/client";
 import type { PaseoAgent, PaseoApi } from "./paseo";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo } from "react";
+import { useMemo } from "react";
 import { BOT_LABEL, botSettings } from "../shared/bot";
 import { groupChatThreadIds } from "../shared/group-chat";
 import { paseoToolsState, type PaseoToolsConfig } from "../shared/paseo-tools";
 import { listBotChats, type BotChat } from "./chat-directory";
-import { observeChatActivity } from "./chat-activity";
 
 export interface LocalHost {
   id: string;
@@ -102,44 +101,12 @@ export function useBotChats(host: BotHost, botId: string) {
   return useQuery({
     queryKey: ["paseo-bot-chat", "chats", host.key, botId, hiddenKey],
     enabled: !!host.api,
-    // The local host pushes agent updates (useChatInvalidation); other hosts are polled.
-    refetchInterval: host.isLocal ? false : 15_000,
+    // Poll the directory instead of invalidating every bot's list on every
+    // agent update; the latter can feed its own refetches.
+    refetchInterval: 15_000,
     queryFn: ({ signal }): Promise<BotChat[]> =>
       listBotChats(host.api!, botId, signal, host.key).then((chats) => (hidden.size ? chats.filter((chat) => !hidden.has(chat.id)) : chats)),
   });
-}
-
-/** Refetches chat lists shortly after any agent update, so chats routines start show up too. */
-export function useChatInvalidation() {
-  const paseo = usePaseo();
-  const queryClient = useQueryClient();
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    let closed = false;
-    let subscription: { release(): Promise<void> } | null = null;
-    const unsubscribe = paseo.agents.subscribe((update) => {
-      if (update.kind === "upsert") observeChatActivity(paseo.agents.ref(update.agent).address.serverId, update.agent);
-      if (timer) return;
-      timer = setTimeout(() => {
-        timer = null;
-        void queryClient.invalidateQueries({ queryKey: ["paseo-bot-chat", "chats"] });
-      }, 500);
-    });
-    // The daemon only sends agent updates to sessions that subscribed through a list request.
-    void paseo.agents
-      .list({ filter: { includeBackground: true }, page: { limit: 1 }, subscribe: {} })
-      .then((result) => {
-        if (closed) void result.subscription.release();
-        else subscription = result.subscription;
-      })
-      .catch(() => {});
-    return () => {
-      closed = true;
-      if (timer) clearTimeout(timer);
-      unsubscribe();
-      void subscription?.release();
-    };
-  }, [paseo, queryClient]);
 }
 
 /** The host's Paseo-tools settings for a provider, and a way to turn them on. */
