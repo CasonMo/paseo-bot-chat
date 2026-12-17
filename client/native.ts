@@ -114,11 +114,11 @@ export function nativeTokens(colors: Colors): NativeTokens {
   const tokens: NativeTokens = {
     dark,
     surfaceSidebar: dark ? mix(colors.surface0, "#000000", 0.83) : colors.surface2,
-    surfaceSidebarSelected: dark ? colors.surface2 : surface3,
+    surfaceSidebarSelected: dark ? mix(colors.accent, colors.surface0, 0.22) : mix(colors.accent, colors.surface0, 0.15),
     surface3,
     surface4: mix(colors.surface2, colors.foreground, dark ? 0.76 : 0.85),
     borderAccent: dark ? mix(colors.border, colors.foreground, 0.95) : mix(colors.border, colors.surface0, 0.7),
-    foregroundExtraMuted: mix(colors.foregroundMuted, colors.surface0, 0.65),
+    foregroundExtraMuted: colors.foregroundMuted,
     accentBright: mix(colors.accent, "#ffffff", dark ? 0.37 : 0.75),
     interactionHighlight: dark ? "rgba(255, 255, 255, 0.08)" : "rgba(0, 0, 0, 0.06)",
     statusDotRunning: dark ? "#5caaf6" : "#268ae0",
@@ -132,7 +132,7 @@ export function nativeTokens(colors: Colors): NativeTokens {
 
 /** Paseo's composer placeholder colour (surface4). */
 export function placeholderColor(colors: Colors): string {
-  return nativeTokens(colors).surface4;
+  return colors.foregroundMuted;
 }
 
 // ---------------------------------------------------------------- confirm

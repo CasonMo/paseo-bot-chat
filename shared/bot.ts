@@ -245,6 +245,8 @@ export const BotListUiSchema = z.object({
   botsCollapsed: z.boolean().default(false),
   /** Start each reply's execution process expanded instead of folded into one row. */
   processExpanded: z.boolean().default(false),
+  /** Portrait for the user's messages across this host's chats. */
+  userAvatar: z.enum(["1", "2", "3"]).default("1"),
   /** Desktop column widths, like Paseo's resizable sidebar (default 320) and explorer (default 320). */
   listWidth: z.number().default(320),
   panelWidth: z.number().default(320),

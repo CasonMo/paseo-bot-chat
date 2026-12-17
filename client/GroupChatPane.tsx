@@ -402,6 +402,10 @@ export function GroupChatPane({
     return !agentId || (!chat.loading && (chat.agent !== null || chat.error !== null));
   });
   const loading = chats.some((chat) => chat.loading);
+  const failedChats = entries.flatMap((entry, index) => {
+    const chat = chats[index];
+    return chat?.error && !chat.loading ? [{ entry, chat }] : [];
+  });
   const approvalGroups = entries
     .map((entry, index) => ({ entry, chat: chats[index]!, permissions: chats[index]?.agent?.pendingPermissions ?? [] }))
     .filter((group) => group.permissions.length > 0);
@@ -923,7 +927,7 @@ export function GroupChatPane({
           } : {})}
         >
         <ScrollView ref={scrollRef} style={{ flex: 1 }} contentContainerStyle={{ paddingVertical: 10 }} onScroll={onScroll} scrollEventThrottle={16} onScrollBeginDrag={() => { initialFollow.current = false; }} onLayout={onLayout} onContentSizeChange={onContentSizeChange}>
-          {rows.length === 0 && !loading ? (
+          {rows.length === 0 && !loading && failedChats.length === 0 ? (
             <View style={{ alignItems: "center", gap: 12, padding: 32 }}>
               <GroupChatAvatar colors={colors} groupChat={groupChat} bots={bots} size={72} />
               <Text style={{ color: colors.foreground, fontSize: ui(20), fontWeight: "600", letterSpacing: -0.3 }}>{groupChat.name}</Text>
@@ -940,10 +944,20 @@ export function GroupChatPane({
               </Text>
             </View>
           ) : null}
-          {loading ? <Text style={{ padding: 16, fontSize: ui(12), color: colors.foregroundMuted }}>{t("Loading…")}</Text> : null}
+          {loading ? <Text accessibilityLiveRegion="polite" style={{ padding: 16, fontSize: ui(13), color: colors.foregroundMuted }}>{t("Loading…")}</Text> : null}
+          {failedChats.map(({ entry, chat }) => (
+            <View key={entry.bot.id} accessibilityRole="alert" style={{ width: "100%", maxWidth: CONTENT_MAX_WIDTH, alignSelf: "center", paddingHorizontal: 16, paddingVertical: 8 }}>
+              <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 10, padding: 12, borderWidth: 1, borderColor: colors.statusDanger, borderRadius: 12, backgroundColor: colors.surface1 }}>
+                <Text style={{ flex: 1, minWidth: 180, color: colors.foreground, fontSize: ui(13) }}>{t("Couldn't refresh {{name}}'s chat history.", { name: entry.bot.name })}</Text>
+                <Pressable accessibilityRole="button" accessibilityLabel={t("Retry {{name}}'s chat sync", { name: entry.bot.name })} accessibilityState={{ disabled: chat.retrying }} disabled={chat.retrying} onPress={chat.retry} style={{ minHeight: 44, paddingHorizontal: 12, justifyContent: "center" }}>
+                  <Text style={{ color: colors.accent, fontSize: ui(13), fontWeight: "600" }}>{t(chat.retrying ? "Retrying…" : "Retry")}</Text>
+                </Pressable>
+              </View>
+            </View>
+          ))}
           {renderedRows}
           {runningNames.length ? (
-            <Text style={{ width: "100%", maxWidth: CONTENT_MAX_WIDTH, alignSelf: "center", paddingHorizontal: 16, paddingVertical: 10, fontSize: ui(12), color: colors.foregroundMuted }}>
+            <Text accessibilityLiveRegion="polite" style={{ width: "100%", maxWidth: CONTENT_MAX_WIDTH, alignSelf: "center", paddingHorizontal: 16, paddingVertical: 10, fontSize: ui(13), color: colors.foregroundMuted }}>
               {t("{{names}} are replying…", { names: runningNames.join(t("list separator")) })}
             </Text>
           ) : null}
@@ -1078,6 +1092,7 @@ export function GroupChatPane({
           ) : null}
           <TextInput
             ref={inputRef}
+            accessibilityLabel={t("Message the room")}
             value={draft}
             onChangeText={setDraftValue}
             placeholder={entries.length ? t("Message the lead bot (@everyone for all)…") : t("No available members")}
@@ -1109,7 +1124,7 @@ export function GroupChatPane({
           <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginHorizontal: -6 }}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
               {layout.platform === "web" ? (
-                <GroupAttachButton colors={colors} icon="Plus" label={t("Add attachment")} anchorRef={attachRef} disabled={!entries.length || busy} onPress={() => void openAttachMenu()} />
+                <GroupAttachButton colors={colors} compact={layout.compact} icon="Plus" label={t("Add attachment")} anchorRef={attachRef} disabled={!entries.length || busy} onPress={() => void openAttachMenu()} />
               ) : null}
             </View>
             <Pressable
@@ -1117,7 +1132,7 @@ export function GroupChatPane({
               accessibilityLabel={t("Send")}
               disabled={!canSend}
               onPress={() => void submit()}
-              style={({ pressed }) => ({ width: 28, height: 28, borderRadius: 14, alignItems: "center", justifyContent: "center", backgroundColor: canSend ? colors.accent : colors.surface2, opacity: pressed ? 0.8 : 1 })}
+              style={({ pressed }) => ({ width: layout.compact ? 44 : 32, height: layout.compact ? 44 : 32, borderRadius: layout.compact ? 14 : 10, alignItems: "center", justifyContent: "center", backgroundColor: canSend ? colors.accent : colors.surface2, opacity: pressed ? 0.8 : 1 })}
             >
               <Icon name="ArrowUp" size={16} color={canSend ? colors.accentForeground : colors.foregroundMuted} />
             </Pressable>
@@ -1129,7 +1144,7 @@ export function GroupChatPane({
   );
 }
 
-function GroupAttachButton({ colors, icon, label, disabled, anchorRef, onPress }: { colors: Colors; icon: string; label: string; disabled?: boolean; anchorRef?: RefObject<View | null>; onPress(): void }) {
+function GroupAttachButton({ colors, compact, icon, label, disabled, anchorRef, onPress }: { colors: Colors; compact: boolean; icon: string; label: string; disabled?: boolean; anchorRef?: RefObject<View | null>; onPress(): void }) {
   const hover = useHover();
   return (
     <Pressable
@@ -1138,7 +1153,7 @@ function GroupAttachButton({ colors, icon, label, disabled, anchorRef, onPress }
       disabled={disabled}
       onPress={onPress}
       {...hover.hoverProps}
-      style={({ pressed }) => ({ width: 28, height: 28, alignItems: "center", justifyContent: "center", borderRadius: 14, opacity: disabled ? 0.4 : 1, backgroundColor: pressed || hover.hovered ? colors.surface2 : "transparent" })}
+      style={({ pressed }) => ({ width: compact ? 44 : 32, height: compact ? 44 : 32, alignItems: "center", justifyContent: "center", borderRadius: 12, opacity: disabled ? 0.4 : 1, backgroundColor: pressed || hover.hovered ? colors.surface2 : "transparent" })}
     >
       <View ref={anchorRef} collapsable={false} style={{ width: 28, height: 28, alignItems: "center", justifyContent: "center" }}>
         <Icon name={icon} size={16} color={hover.hovered ? colors.foreground : colors.foregroundMuted} />

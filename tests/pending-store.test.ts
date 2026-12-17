@@ -56,5 +56,6 @@ describe("empty chat", () => {
     expect(isChatEmpty(chat(), [])).toBe(true);
     expect(isChatEmpty(chat(), [{ messageId: "m1", text: "hello", timestamp: Date.now() }])).toBe(false);
     expect(isChatEmpty(chat({ loading: true }), [])).toBe(false);
+    expect(isChatEmpty(chat({ agent: { status: "running", pendingPermissions: [] } as never }), [])).toBe(false);
   });
 });

@@ -74,15 +74,16 @@ export function AdminBar({ colors, bot, localHost, running, unread, unreadChats,
             <Text numberOfLines={1} style={{ minWidth: 0, flexShrink: 1, fontSize: ui(14), fontWeight: "600", color: colors.foreground }}>{bot.name}</Text>
             <UnreadCount colors={colors} count={unread} />
           </View>
-          <Text numberOfLines={1} style={{ fontSize: ui(9), letterSpacing: 1, color: colors.accent }}>{t("GLOBAL ADMIN")}</Text>
+          <Text numberOfLines={1} style={{ fontSize: ui(11), letterSpacing: 0.3, color: colors.accent }}>{t("GLOBAL ADMIN")}</Text>
         </View>
       </View>
-      <View style={{ position: "absolute", right: 8, top: 0, bottom: 0, flexDirection: "row", alignItems: "center", gap: 2, zIndex: 1, opacity: hovered || touch ? 1 : 0 }} pointerEvents={hovered || touch ? "auto" : "none"}>
+      <View style={{ position: "absolute", right: 8, top: 0, bottom: 0, flexDirection: "row", alignItems: "center", gap: 2, zIndex: 1 }} pointerEvents="auto">
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={chatsOpen ? t("Hide chats") : t("Show chats")}
           accessibilityState={{ expanded: chatsOpen }}
           onPress={() => setChatsOpen((open) => !open)}
+          hitSlop={8}
           style={({ pressed }) => ({ width: 24, height: 24, alignItems: "center", justifyContent: "center", borderRadius: 6, backgroundColor: pressed ? colors.surface2 : "transparent", opacity: chats.data?.length ? 1 : 0.4 })}
         >
           <Icon name={chatsOpen ? "ChevronDown" : "ChevronRight"} size={14} color={colors.foregroundMuted} />

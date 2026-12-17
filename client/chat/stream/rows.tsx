@@ -169,11 +169,10 @@ const UserMessage = memo(function UserMessage({ colors, compact, text, cardReply
       <HoverArea onHover={setHovered} style={{ flex: 1, minWidth: 0, maxWidth: "88%", alignItems: "flex-end", cursor: "auto" }}>
         <View
           style={{
-            backgroundColor: nativeTokens(colors).surface3,
-            borderRadius: 16,
-            borderTopRightRadius: 2,
-            paddingHorizontal: 16,
-            paddingVertical: 16,
+            backgroundColor: nativeTokens(colors).surfaceSidebarSelected,
+            borderRadius: 14,
+            paddingHorizontal: 14,
+            paddingVertical: 12,
             minWidth: 0,
             flexShrink: 1,
           }}

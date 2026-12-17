@@ -73,12 +73,6 @@ const GROUPS: { label: string; sections: SectionEntry[] }[] = [
 
 const SECTIONS = GROUPS.flatMap((group) => group.sections);
 
-const QUICK_HINTS: Record<"soul" | "identity" | "model" | "permissions", string> = {
-  soul: "Behavior and standing rules",
-  identity: "Name, face and voice",
-  model: "Provider, model and effort",
-  permissions: "Approvals and commands",
-};
 
 export function botSectionTitle(id: string | undefined): string | null {
   const label = SECTIONS.find((entry) => entry.id === id && !entry.modal)?.label;
@@ -88,39 +82,11 @@ export function botSectionTitle(id: string | undefined): string | null {
 function Badge({ colors, label }: { colors: Colors; label: string }) {
   return (
     <View style={{ paddingHorizontal: 7, paddingVertical: 2, borderRadius: 999, backgroundColor: withAlpha(colors.accent, 0.12) }}>
-      <Text style={{ fontSize: ui(10), color: colors.accent }}>{label}</Text>
+      <Text style={{ fontSize: ui(12), color: colors.accent }}>{label}</Text>
     </View>
   );
 }
 
-function QuickCard({ colors, entry, hint, onPress }: { colors: Colors; entry: SectionEntry; hint: string; onPress(): void }) {
-  const { hovered, hoverProps } = useHover();
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={t(entry.label)}
-      onPress={onPress}
-      {...hoverProps}
-      style={({ pressed }) => ({
-        flexGrow: 1,
-        flexBasis: "46%",
-        minWidth: 130,
-        padding: 12,
-        gap: 6,
-        borderRadius: 12,
-        borderWidth: 1,
-        borderColor: hovered ? colors.accent : colors.border,
-        backgroundColor: pressed ? colors.surface2 : colors.surface1,
-      })}
-    >
-      <View style={{ width: 26, height: 26, borderRadius: 8, alignItems: "center", justifyContent: "center", backgroundColor: withAlpha(colors.accent, 0.12) }}>
-        <Icon name={entry.icon} size={14} color={colors.accent} />
-      </View>
-      <Text style={{ fontSize: ui(13), fontWeight: "600", color: colors.foreground }}>{t(entry.label)}</Text>
-      <Text numberOfLines={2} style={{ fontSize: ui(11), color: colors.foregroundMuted }}>{hint}</Text>
-    </Pressable>
-  );
-}
 
 export interface PanelProps {
   colors: Colors;
@@ -207,12 +173,6 @@ export function BotPanel(props: BotPanelProps) {
                 <Button colors={colors} variant="outline" size="sm" label={t("Set up")} icon="Sparkles" onPress={props.onSetup} style={{ alignSelf: "flex-start", marginTop: 6 }} />
               </View>
             </View>
-            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-              {(["soul", "identity", "model", "permissions"] as const).map((id) => {
-                const entry = SECTIONS.find((section) => section.id === id)!;
-                return <QuickCard key={id} colors={colors} entry={entry} hint={t(QUICK_HINTS[id])} onPress={() => choose(entry)} />;
-              })}
-            </View>
           </View>
         )}
         {needle ? (
@@ -228,8 +188,8 @@ export function BotPanel(props: BotPanelProps) {
           <View style={{ paddingHorizontal: 12, paddingBottom: 8, gap: 12 }}>
             {GROUPS.map((group) => (
               <View key={group.label} style={{ gap: 6 }}>
-                <Text style={{ fontSize: ui(10), letterSpacing: 1, color: nativeTokens(colors).foregroundExtraMuted, paddingHorizontal: 4 }}>{t(group.label).toUpperCase()}</Text>
-                <View style={{ borderRadius: 14, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface1, overflow: "hidden" }}>
+                <Text style={{ fontSize: ui(12), fontWeight: "600", color: colors.foregroundMuted, paddingHorizontal: 4 }}>{t(group.label)}</Text>
+                <View style={{ borderRadius: 12, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface1, overflow: "hidden" }}>
                   {group.sections.map((entry) => (
                     <SectionRow key={entry.id} colors={colors} compact={compact} entry={entry} onPress={() => choose(entry)} />
                   ))}

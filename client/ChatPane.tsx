@@ -120,9 +120,7 @@ export function ChatPane({ colors, bot, host, chat, chatId, panelOpen, layout, k
           {bot.description ? (
             <Text style={{ color: colors.foregroundMuted, fontSize: ui(14), textAlign: "center", maxWidth: 420 }}>{t(bot.description)}</Text>
           ) : null}
-          <View style={{ paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999, backgroundColor: colors.surface1, borderWidth: 1, borderColor: colors.border }}>
-            <Text style={{ fontSize: ui(11), letterSpacing: 0.6, color: colors.foregroundMuted }}>{t("BOT CHAT · READY")}</Text>
-          </View>
+          <Text style={{ color: colors.foregroundMuted, fontSize: ui(14), textAlign: "center" }}>{t("Send a message to start the conversation.")}</Text>
         </View>
       ) : (
         <ChatStream key={chatId} colors={colors} chat={chat} api={host.api} agentId={chatId} compact={layout.compact} platform={layout.platform} typeVersion={typeVersion} processExpanded={processExpanded} author={{ name: bot.name, avatar: bot.avatar }} pending={pending} onOpenChat={onOpenChat} onOpenBotChat={onOpenBotChat} voice={bot.voice} findOpen={findOpen} onCloseFind={() => setFindOpen(false)} onUseDraft={(text) => void useDraft(text)}

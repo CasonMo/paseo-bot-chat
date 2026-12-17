@@ -14,6 +14,8 @@ import { startBotChat, syncBotWorkspaceTitle } from "../shared/chat";
 import { agentContextsSaveRpc, ensureBotHomeRpc, groupTaskUpdateRpc, groupTasksRpc, mountRpc, exportBotRpc, importBotRpc, importTeamRpc, legacyImportRpc, setAgentModeRpc, systemPromptRpc } from "../shared/rpc";
 import { botFromPreset, newAdminBot, newBot } from "../shared/templates";
 import { AvatarTheme } from "./Avatar";
+import { UserAvatarProvider } from "./UserAvatar";
+import { workbenchColors } from "./workbench-theme";
 import { ExportDialog, NewBotDialog, RenameDialog } from "./BotDialogs";
 import { BotSidebar, type ChatMenuContext, type MenuSource, type Selection } from "./BotSidebar";
 import { ChatPane, type OutgoingMessage } from "./ChatPane";
@@ -76,13 +78,13 @@ interface BotsSurfaceProps extends PluginScreenProps {
 }
 
 export function BotsSurface(props: BotsSurfaceProps) {
-  const { colors } = props.theme;
+  const colors = workbenchColors(props.theme.colors);
   useTooltipTheme(colors);
   return (
     <MenuProvider colors={colors} compact={props.layout.compact}>
       <AvatarTheme dark={nativeTokens(colors).dark}>
         <AppI18n>
-          <BotsSurfaceContent {...props} />
+          <BotsSurfaceContent {...props} theme={{ ...props.theme, colors }} />
         </AppI18n>
       </AvatarTheme>
     </MenuProvider>
@@ -160,7 +162,12 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
     const next = mutate(currentUi());
     uiRef.current = next;
     setUiOverride(next);
-    void commit((values) => ({ ...values, ui: uiRef.current ?? next }));
+    void commit((values) => ({ ...values, ui: uiRef.current ?? next })).then((saved) => {
+      if (!saved && uiRef.current === next) {
+        uiRef.current = null;
+        setUiOverride(null);
+      }
+    });
   };
 
   const {
@@ -334,7 +341,7 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
         {settings.status === "loading" ? (
           <ActivityIndicator size="large" color={colors.foregroundMuted} accessibilityLabel={t("Loading bots")} />
         ) : (
-          <Text style={{ fontSize: ui(14), color: colors.statusDanger }}>{t("Couldn't read bots:")} {settings.error}</Text>
+          <Text accessibilityRole="alert" style={{ fontSize: ui(14), color: colors.statusDanger }}>{t("Couldn't read bots:")} {settings.error}</Text>
         )}
         {settings.status === "invalid" ? (
           <SettingsCard>
@@ -693,6 +700,7 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
   }
 
   return (
+    <UserAvatarProvider value={listUi.userAvatar}>
     <LibraryNavigation.Provider value={(target = null) => enterLibrary(target)}>
     {/* The host gives plugin surfaces no keyboard handling; lift everything above the keyboard. */}
     <View
@@ -749,9 +757,11 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
           onSave={(draft) => {
             const id = editingTeam === "new" ? null : editingTeam.id;
             const teamId = id ?? newGroupId();
-            setEditingTeam(null);
             // A new team opens in its tab.
-            void commit((values) => ({ ...values, groups: saveTeam(values.groups ?? [], id, draft, teamId, new Date().toISOString()) })).then((saved) => saved && !id && updateUi((current) => ({ ...current, tab: teamId })));
+            return commit((values) => ({ ...values, groups: saveTeam(values.groups ?? [], id, draft, teamId, new Date().toISOString()) })).then((saved) => {
+              if (saved && !id) updateUi((current) => ({ ...current, tab: teamId }));
+              return saved;
+            });
           }}
           onDelete={editingTeam === "new" ? undefined : () => void botActions.deleteTeam(editingTeam).then((deleted) => deleted && setEditingTeam(null))}
         />
@@ -924,6 +934,7 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
       {exporting ? <ExportDialog colors={colors} bot={exporting} onClose={() => setExporting(null)} /> : null}
     </View>
     </LibraryNavigation.Provider>
+    </UserAvatarProvider>
   );
 }
 

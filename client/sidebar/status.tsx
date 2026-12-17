@@ -4,6 +4,8 @@ import { Animated, Easing, Platform, View } from "react-native";
 import { BUCKET_LABELS, type ChatBucket } from "../../shared/sidebar";
 import type { NativeTokens } from "../native";
 import type { Colors } from "./types";
+import { useReducedMotion } from "../reduced-motion";
+import { t } from "../i18n";
 
 /** Paseo's WorkspaceStatusIndicator: one 16×20 slot every status shares. */
 export function ChatStatusSlot({ colors, tokens, bucket }: { colors: Colors; tokens: NativeTokens; bucket: ChatBucket }) {
@@ -21,7 +23,7 @@ export function ChatStatusSlot({ colors, tokens, bucket }: { colors: Colors; tok
     );
   }
   return (
-    <View accessibilityLabel={BUCKET_LABELS[bucket]} style={{ position: "relative", width: 16, height: 20, flexShrink: 0, alignItems: "center", justifyContent: "center" }}>
+    <View accessibilityLabel={t(BUCKET_LABELS[bucket])} style={{ position: "relative", width: 16, height: 20, flexShrink: 0, alignItems: "center", justifyContent: "center" }}>
       {glyph}
     </View>
   );
@@ -59,14 +61,14 @@ export function StatusBadge({ colors, tokens, bucket, backdrop }: { colors: Colo
   if (bucket === "running") {
     const offset = BADGE_OFFSET - (RING_FRAME - BADGE_SIZE) / 2;
     return (
-      <View accessibilityLabel={BUCKET_LABELS[bucket]} style={{ position: "absolute", right: offset, bottom: offset }}>
+      <View accessibilityLabel={t(BUCKET_LABELS[bucket])} style={{ position: "absolute", right: offset, bottom: offset }}>
         <StatusRing color={tokens.statusDotRunning} backdrop={backdrop} />
       </View>
     );
   }
   return (
     <View
-      accessibilityLabel={BUCKET_LABELS[bucket]}
+      accessibilityLabel={t(BUCKET_LABELS[bucket])}
       style={{
         position: "absolute",
         right: BADGE_OFFSET,
@@ -97,8 +99,9 @@ const ringRotation = ringProgress.interpolate({ inputRange: [0, 1], outputRange:
 let ringUsers = 0;
 let ringLoop: Animated.CompositeAnimation | null = null;
 
-function useRingClock() {
+function useRingClock(reduced: boolean) {
   useEffect(() => {
+    if (reduced) return;
     ringUsers += 1;
     if (!ringLoop) {
       ringProgress.setValue(0);
@@ -114,7 +117,7 @@ function useRingClock() {
         ringLoop = null;
       }
     };
-  }, []);
+  }, [reduced]);
   return ringRotation;
 }
 
@@ -123,12 +126,13 @@ function useRingClock() {
  * quarter arc at 0.9 turning every 900ms, in a 14pt frame that knocks out `backdrop`.
  */
 function StatusRing({ color, backdrop }: { color: string; backdrop?: string }) {
-  const rotate = useRingClock();
+  const reduced = useReducedMotion();
+  const rotate = useRingClock(reduced);
   const circle = { width: 12, height: 12, borderRadius: 6, borderWidth: 1.5 } as const;
   return (
     <View style={{ width: RING_FRAME, height: RING_FRAME, borderRadius: RING_FRAME / 2, alignItems: "center", justifyContent: "center", backgroundColor: backdrop }}>
       <View style={{ ...circle, position: "absolute", borderColor: color, opacity: 0.3 }} />
-      <Animated.View style={{ position: "absolute", width: 12, height: 12, transform: [{ rotate }] }}>
+      <Animated.View style={{ position: "absolute", width: 12, height: 12, transform: [{ rotate: reduced ? "0deg" : rotate }] }}>
         <View style={{ ...circle, borderColor: "transparent", borderTopColor: color, opacity: 0.9 }} />
       </Animated.View>
       <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: color }} />

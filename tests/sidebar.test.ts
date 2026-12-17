@@ -88,7 +88,7 @@ describe("bot list UI state", () => {
   it("is optional in the settings document and fills its defaults", () => {
     expect(botSettings.schema.parse({}).ui).toBeUndefined();
     expect(botSettings.schema.parse({ ui: {} }).ui).toEqual(DEFAULT_BOT_LIST_UI);
-    expect(DEFAULT_BOT_LIST_UI).toEqual({ collapsed: [], expandedBots: [], expandedRooms: [], pinnedCollapsed: false, pinnedChats: [], chatOrder: {}, chatSort: "manual", showArchived: false, tab: null, groupChatsCollapsed: false, botsCollapsed: false, processExpanded: false, listWidth: 320, panelWidth: 320 });
+    expect(DEFAULT_BOT_LIST_UI).toEqual({ collapsed: [], expandedBots: [], expandedRooms: [], pinnedCollapsed: false, pinnedChats: [], chatOrder: {}, chatSort: "manual", showArchived: false, tab: null, groupChatsCollapsed: false, botsCollapsed: false, processExpanded: false, userAvatar: "1", listWidth: 320, panelWidth: 320 });
   });
 
   it("rejects an unknown sort", () => {

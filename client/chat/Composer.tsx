@@ -598,7 +598,7 @@ function ChatComposer({ colors, bot, host, agentId, running, layout, keyboardOpe
             ) : null}
             <TextInput
               ref={inputRef}
-              accessibilityLabel={`Message ${bot.name}`}
+              accessibilityLabel={t("Message {{name}}", { name: bot.name })}
               value={text}
               onChangeText={updateText}
               placeholder={placeholder}
@@ -616,7 +616,7 @@ function ChatComposer({ colors, bot, host, agentId, running, layout, keyboardOpe
             />
             <View style={{ flexShrink: 0, flexDirection: "row", alignItems: "flex-end", justifyContent: "space-between", marginHorizontal: -6 }}>
               <View style={{ minWidth: 0, flexShrink: 1, flexGrow: 1, flexDirection: "row", alignItems: "flex-end" }}>
-                <AttachButton colors={colors} anchorRef={attachRef} iconSize={buttonIconSize} disabled={!host.api || creationPending} onPress={() => void openAttachMenu()} />
+                <AttachButton colors={colors} anchorRef={attachRef} iconSize={buttonIconSize} compact={layout.compact} disabled={!host.api || creationPending} onPress={() => void openAttachMenu()} />
               </View>
               <View style={{ flexShrink: 0, flexDirection: "row", alignItems: "center", gap: 4 }}>
                 {agentId ? (
@@ -632,6 +632,7 @@ function ChatComposer({ colors, bot, host, agentId, running, layout, keyboardOpe
                 {primary === "send" ? (
                   <RoundButton
                     label={t(submitAccessibilityLabel({ canPressLoading, behavior, running }))}
+                    compact={layout.compact}
                     background={colors.accent}
                     disabled={sendDisabled}
                     onPress={canPressLoading ? () => void stop() : defaultAction}
@@ -639,7 +640,7 @@ function ChatComposer({ colors, bot, host, agentId, running, layout, keyboardOpe
                     {loading ? <ActivityIndicator size="small" color={colors.accentForeground} /> : <Icon name="ArrowUp" size={buttonIconSize} color={colors.accentForeground} />}
                   </RoundButton>
                 ) : primary === "active" && canInterrupt ? (
-                  <RoundButton label={stopping ? t("Canceling agent") : t("Stop agent")} background={RED_600} disabled={stopping} onPress={() => void stop()}>
+                  <RoundButton label={stopping ? t("Canceling agent") : t("Stop agent")} compact={layout.compact} background={RED_600} disabled={stopping} onPress={() => void stop()}>
                     {stopping ? <ActivityIndicator size="small" color="#ffffff" /> : <FilledSquare size={buttonIconSize} />}
                   </RoundButton>
                 ) : null}
@@ -667,7 +668,7 @@ function ChatComposer({ colors, bot, host, agentId, running, layout, keyboardOpe
 }
 
 /** Paseo's "Add attachment" trigger: 28 round, Plus muted, foreground and surface2 on hover. */
-function AttachButton({ colors, anchorRef, iconSize, disabled, onPress }: { colors: Colors; anchorRef: RefObject<View | null>; iconSize: number; disabled: boolean; onPress(): void }) {
+function AttachButton({ colors, anchorRef, iconSize, compact, disabled, onPress }: { colors: Colors; anchorRef: RefObject<View | null>; iconSize: number; compact: boolean; disabled: boolean; onPress(): void }) {
   const { hovered, hoverProps } = useHover();
   return (
     <Pressable
@@ -677,7 +678,7 @@ function AttachButton({ colors, anchorRef, iconSize, disabled, onPress }: { colo
       disabled={disabled}
       onPress={onPress}
       {...hoverProps}
-      style={{ width: 28, height: 28, borderRadius: 14, alignItems: "center", justifyContent: "center", backgroundColor: hovered ? colors.surface2 : "transparent", opacity: disabled ? 0.5 : 1 }}
+      style={{ width: compact ? 44 : 32, height: compact ? 44 : 32, borderRadius: 12, alignItems: "center", justifyContent: "center", backgroundColor: hovered ? colors.surface2 : "transparent", opacity: disabled ? 0.5 : 1 }}
     >
       <View ref={anchorRef} collapsable={false} style={{ width: 28, height: 28, alignItems: "center", justifyContent: "center" }}>
         <Icon name="Plus" size={iconSize} color={hovered ? colors.foreground : colors.foregroundMuted} />
@@ -687,7 +688,7 @@ function AttachButton({ colors, anchorRef, iconSize, disabled, onPress }: { colo
 }
 
 /** Paseo's 28pt round send / stop button. */
-function RoundButton({ label, background, disabled, onPress, children }: { label: string; background: string; disabled: boolean; onPress(): void; children: ReactNode }) {
+function RoundButton({ label, background, compact, disabled, onPress, children }: { label: string; background: string; compact: boolean; disabled: boolean; onPress(): void; children: ReactNode }) {
   return (
     <Pressable
       accessibilityRole="button"
@@ -695,7 +696,7 @@ function RoundButton({ label, background, disabled, onPress, children }: { label
       {...tooltip(label)}
       disabled={disabled}
       onPress={onPress}
-      style={{ width: 28, height: 28, borderRadius: 14, marginLeft: 4, alignItems: "center", justifyContent: "center", backgroundColor: background, opacity: disabled ? 0.5 : 1 }}
+      style={{ width: compact ? 44 : 32, height: compact ? 44 : 32, borderRadius: compact ? 14 : 10, marginLeft: 4, alignItems: "center", justifyContent: "center", backgroundColor: background, opacity: disabled ? 0.5 : 1 }}
     >
       {children}
     </Pressable>

@@ -8,6 +8,7 @@ import { ui } from "../../typography";
 import { tooltip } from "../../ui/Tooltip";
 import { ensureStyle } from "../../web";
 import { t } from "../../i18n";
+import { useReducedMotion } from "../../reduced-motion";
 
 type Colors = PluginTheme["colors"];
 
@@ -15,11 +16,12 @@ export const isWeb = Platform.OS === "web";
 
 /** view.tsx scroll-to-bottom: 48 round surface2 button with ChevronDown 24, fading in and out. */
 export function ScrollToBottomButton({ colors, visible, onPress }: { colors: Colors; visible: boolean; onPress(): void }) {
+  const reduced = useReducedMotion();
   const opacity = useRef(new Animated.Value(visible ? 1 : 0)).current;
   const [mounted, setMounted] = useState(visible);
   useEffect(() => {
     if (visible) setMounted(true);
-    if (Platform.OS === "android") {
+    if (Platform.OS === "android" || reduced) {
       opacity.setValue(visible ? 1 : 0);
       if (!visible) setMounted(false);
       return;
@@ -27,7 +29,7 @@ export function ScrollToBottomButton({ colors, visible, onPress }: { colors: Col
     const animation = Animated.timing(opacity, { toValue: visible ? 1 : 0, duration: 200, useNativeDriver: Platform.OS !== "web" });
     animation.start(({ finished }) => finished && !visible && setMounted(false));
     return () => animation.stop();
-  }, [visible, opacity]);
+  }, [visible, opacity, reduced]);
   if (!mounted) return null;
   const tokens = nativeTokens(colors);
   return (

@@ -32,9 +32,9 @@ export function GroupChatSection({ colors, tokens, bots, groupChats, openGroupCh
           style={[{ minHeight: 28, flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 4, paddingLeft: 8, paddingVertical: 4 }, noSelect]}
         >
           <Icon name="MessagesSquare" size={12} color={colors.foregroundMuted} />
-          <Text style={{ fontSize: ui(11), letterSpacing: 0.9, color: colors.foregroundMuted }}>{t("Group chats")}</Text>
-          <Text style={{ fontSize: ui(10), color: colors.foregroundMuted, opacity: 0.6 }}>{groupChats.length}</Text>
-          {header.hovered || touch ? <Icon name={collapsed ? "ChevronRight" : "ChevronDown"} size={12} color={colors.foregroundMuted} /> : null}
+          <Text style={{ fontSize: ui(12), fontWeight: "600", color: colors.foregroundMuted }}>{t("Group chats")}</Text>
+          <Text style={{ fontSize: ui(12), color: colors.foregroundMuted }}>{groupChats.length}</Text>
+          <Icon name={collapsed ? "ChevronRight" : "ChevronDown"} size={12} color={colors.foregroundMuted} />
         </Pressable>
         <Pressable
           accessibilityRole="button"
@@ -170,7 +170,7 @@ function GroupChatRow({ colors, tokens, chat, bots, running, unreadCount, touch,
           {t("{{count}} topics", { count: chat.threads.length })} · {members.join(t("list separator")) || t("No members")}
         </Text>
       </View>
-      <View style={{ position: "relative", zIndex: 1, flexDirection: "row", alignItems: "center", gap: 2, opacity: hovered || touch ? 1 : 0 }} pointerEvents={hovered || touch ? "auto" : "none"}>
+      <View style={{ position: "relative", zIndex: 1, flexDirection: "row", alignItems: "center", gap: 2 }} pointerEvents="auto">
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={expanded ? t("Hide topics") : t("Show topics")}
@@ -229,7 +229,7 @@ function GroupThreadRow({ colors, tokens, title, running, unread, touch, selecte
       </Text>
       {running ? <RunningDot tokens={tokens} /> : null}
       {!running && unread ? <View accessibilityLabel={t("Unread")} style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: tokens.statusDotSuccess }} /> : null}
-      <View style={{ position: "relative", zIndex: 1, opacity: hovered || touch ? 1 : 0 }} pointerEvents={hovered || touch ? "auto" : "none"}>
+      <View style={{ position: "relative", zIndex: 1 }} pointerEvents="auto">
         <KebabButton colors={colors} buttonRef={kebabRef} label={t("Topic actions")} onPress={() => void measureAnchor(kebabRef).then((anchor) => anchor && onMenu(anchor, "kebab"))} />
       </View>
     </View>

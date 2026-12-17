@@ -7,7 +7,7 @@ import { clearGroupQueue, enqueueGroupMessage, takeGroupQueuedMessage } from "..
 import type { Bot, GroupChat, GroupChatThread } from "../shared/bot";
 import { makeBot } from "./helpers";
 
-const uiState = vi.hoisted(() => ({ api: null as unknown, running: false, busyAgents: [] as string[], unknownAgents: [] as string[], hasOlder: false, loadOlder: vi.fn(), scrollToEnd: vi.fn() }));
+const uiState = vi.hoisted(() => ({ api: null as unknown, running: false, busyAgents: [] as string[], unknownAgents: [] as string[], errorAgents: [] as string[], retry: vi.fn(), hasOlder: false, loadOlder: vi.fn(), scrollToEnd: vi.fn() }));
 const draftStore = vi.hoisted(() => ({ get: () => null, set: () => {}, load: async () => {}, subscribe: () => () => {}, flush: async () => {} }));
 const hydratedKeys = vi.hoisted(() => new Set<string>());
 
@@ -44,7 +44,7 @@ vi.mock("../client/useChat", () => ({
   useChat: (_api: unknown, agentId: string | null) => {
     const unknown = !!agentId && uiState.unknownAgents.includes(agentId);
     const running = uiState.running || (!!agentId && uiState.busyAgents.includes(agentId));
-    return { entries: [], agent: unknown ? null : { status: running ? "running" : "idle", pendingPermissions: [] }, loading: false, error: null, hasOlder: uiState.hasOlder, loadingOlder: false, retrying: false, loadOlder: uiState.loadOlder, retry: vi.fn() };
+    return { entries: [], agent: unknown ? null : { status: running ? "running" : "idle", pendingPermissions: [] }, loading: false, error: agentId && uiState.errorAgents.includes(agentId) ? "offline" : null, hasOlder: uiState.hasOlder, loadingOlder: false, retrying: false, loadOlder: uiState.loadOlder, retry: uiState.retry };
   },
 }));
 vi.mock("../client/useBotSettings", () => ({ useBotSettings: () => ({ settings: { status: "loading" }, commit: vi.fn() }) }));
@@ -75,6 +75,8 @@ afterEach(async () => {
   uiState.running = false;
   uiState.busyAgents = [];
   uiState.unknownAgents = [];
+  uiState.errorAgents = [];
+  uiState.retry.mockReset();
   uiState.hasOlder = false;
   uiState.loadOlder.mockReset();
   uiState.scrollToEnd.mockReset();
@@ -105,6 +107,15 @@ const chat: GroupChat = {
 };
 
 describe("group chat pane", () => {
+  it("shows a retry for each member whose timeline failed", async () => {
+    uiState.errorAgents = ["agent-1"];
+    const active = { ...thread, members: [{ botId: me.id, agentId: "agent-1" }, { botId: tester.id, agentId: null }] };
+    const props = { colors: {} as never, layout: { compact: false, platform: "web" as const }, groupChat: chat, thread: active, bots: [me, tester] as readonly Bot[], library: { skills: [], mcpServers: [] }, localHost: { id: "local", label: "Mac" }, bottomInset: 0, onThreads: vi.fn() };
+    await act(async () => { root = create(<AppI18n><GroupChatPane {...props} /></AppI18n>); });
+    const retry = root!.root.findByProps({ accessibilityLabel: "重试 Alice 的聊天同步" });
+    await act(async () => { retry.props.onPress(); });
+    expect(uiState.retry).toHaveBeenCalledTimes(1);
+  });
   it("renders the room and its bots before the first message", async () => {
     const props = {
       colors: {} as never,

@@ -13,6 +13,7 @@ import { contextMenuProps, measureAnchor } from "../ui/Menu";
 import { t } from "../i18n";
 import { KebabButton, UnreadCount } from "./primitives";
 import { ChatStatusSlot, StatusBadge } from "./status";
+import { useReducedMotion } from "../reduced-motion";
 import { noSelect, type BotSidebarProps, type Colors, type MenuSource } from "./types";
 
 type PinnedProps = BotSidebarProps & { pins: BotListUi["pinnedChats"]; botById: ReadonlyMap<string, Bot>; tokens: NativeTokens };
@@ -133,7 +134,6 @@ export function BotGroup(props: GroupProps) {
 function BotRow({ colors, tokens, bot, lead, touch, selected, isOpen, aggregate, unreadCount, hostLabel, onToggle, onBotMenu, onOpenLatest }: GroupProps & { selected: boolean; isOpen: boolean; aggregate: ChatBucket | null; unreadCount: number; hostLabel: string | null; onOpenLatest(): void }) {
   const [hovered, setHovered] = useState(false);
   const kebabRef = useRef<View>(null);
-  const actionsVisible = hovered || touch;
   const backdrop = selected ? tokens.surfaceSidebarSelected : hovered ? colors.surface1 : tokens.surfaceSidebar;
   // The row's press target sits behind its content and the + / ⋮ buttons are its siblings,
   // not children: nested pressables let a button press leak into the row on react-native-web.
@@ -161,6 +161,9 @@ function BotRow({ colors, tokens, bot, lead, touch, selected, isOpen, aggregate,
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={bot.name}
+        accessibilityState={{ selected }}
+        onFocus={() => setHovered(true)}
+        onBlur={() => setHovered(false)}
         onPress={onOpenLatest}
         {...contextMenuProps((anchor) => onBotMenu(bot, anchor, "context"))}
         style={({ pressed }) => ({ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, borderRadius: 12, backgroundColor: pressed ? colors.surface2 : "transparent" })}
@@ -180,17 +183,18 @@ function BotRow({ colors, tokens, bot, lead, touch, selected, isOpen, aggregate,
             <UnreadCount colors={colors} count={unreadCount} />
             {lead ? <Icon name="Crown" size={12} color={colors.accent} /> : null}
           </View>
-          <Text numberOfLines={1} style={{ fontSize: ui(11), color: colors.foregroundMuted }}>
+          <Text numberOfLines={1} style={{ fontSize: ui(12), color: colors.foregroundMuted }}>
             {hostLabel ? t("{{host}} offline", { host: hostLabel }) : t(bot.title || bot.model?.split("/").pop() || "Bot")}
           </Text>
         </View>
       </View>
-      <View style={{ position: "relative", zIndex: 1, flexDirection: "row", alignItems: "center", gap: 2, flexShrink: 0, marginRight: -6, opacity: actionsVisible ? 1 : 0 }} pointerEvents={actionsVisible ? "auto" : "none"}>
+      <View style={{ position: "relative", zIndex: 1, flexDirection: "row", alignItems: "center", gap: 2, flexShrink: 0, marginRight: -6 }} pointerEvents="auto">
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={isOpen ? t("Hide chats") : t("Show chats")}
           accessibilityState={{ expanded: isOpen }}
           onPress={() => onToggle(bot.id)}
+          hitSlop={8}
           style={({ pressed }) => ({ width: 24, height: 24, borderRadius: 6, alignItems: "center", justifyContent: "center", backgroundColor: pressed ? colors.surface1 : "transparent" })}
         >
           <Icon name={isOpen ? "ChevronDown" : "ChevronRight"} size={14} color={colors.foregroundMuted} />
@@ -227,7 +231,6 @@ export const ChatRow = memo(function ChatRow({ colors, tokens, chat, bot, select
   const kebabRef = useRef<View>(null);
   const bucket = displayBucket(chat, unread);
   const title = displayTitle(chat.title);
-  const showKebab = hovered || touch;
   const background = selected ? tokens.surfaceSidebarSelected : hovered ? colors.surface1 : "transparent";
   // As in BotRow: the press target sits behind the content and the ⋮ is its sibling, so a
   // kebab press can't also select the chat.
@@ -255,7 +258,7 @@ export const ChatRow = memo(function ChatRow({ colors, tokens, chat, bot, select
     >
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={`${title}, ${BUCKET_LABELS[bucket]}${unread ? `, ${t("Unread")}` : ""}`}
+        accessibilityLabel={`${title}, ${t(BUCKET_LABELS[bucket])}${unread ? `, ${t("Unread")}` : ""}`}
         accessibilityState={{ selected }}
         onPress={onPress}
         {...contextMenuProps((anchor) => onMenu(anchor, "context"))}
@@ -286,14 +289,11 @@ export const ChatRow = memo(function ChatRow({ colors, tokens, chat, bot, select
           ) : null}
         </View>
       </View>
-      {showKebab ? (
-        <View style={{ position: "absolute", top: 8, right: 12, flexDirection: "row" }}>
-          {touch ? null : <View pointerEvents="none" style={{ width: 16, backgroundColor: background }} />}
+      <View style={{ position: "absolute", top: 8, right: 12, flexDirection: "row" }}>
           <View style={{ backgroundColor: background }}>
             <KebabButton colors={colors} buttonRef={kebabRef} label={t("Chat actions")} onPress={() => void measureAnchor(kebabRef).then((anchor) => anchor && onMenu(anchor, "kebab"))} />
           </View>
-        </View>
-      ) : null}
+      </View>
     </View>
   );
 });
@@ -381,8 +381,10 @@ function ShowMoreRow({ colors, expanded, onPress }: { colors: Colors; expanded: 
 
 /** Paseo's SidebarAgentListSkeleton rows, pulsing 0.4–0.8 over a second each way. */
 function SkeletonRows({ colors }: { colors: Colors }) {
+  const reduced = useReducedMotion();
   const pulse = useRef(new Animated.Value(0)).current;
   useEffect(() => {
+    if (reduced) return;
     const native = Platform.OS !== "web";
     const animation = Animated.loop(
       Animated.sequence([
@@ -392,7 +394,7 @@ function SkeletonRows({ colors }: { colors: Colors }) {
     );
     animation.start();
     return () => animation.stop();
-  }, [pulse]);
+  }, [pulse, reduced]);
   const opacity = pulse.interpolate({ inputRange: [0, 1], outputRange: [0.4, 0.8] });
   return (
     <View accessibilityLabel={t("Loading chats")} style={{ gap: 4 }}>

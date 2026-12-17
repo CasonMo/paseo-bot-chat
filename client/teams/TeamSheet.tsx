@@ -1,6 +1,6 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Modal, SettingsAction, SettingsCard, SettingsRow, SettingsSection, SettingsSelect, SettingsSwitch, useToast } from "@getpaseo/plugin/client/ui";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { View } from "react-native";
 import { randomSeed } from "../../shared/random";
 import type { Bot, BotGroup, TeamLogo as Logo } from "../../shared/bot";
@@ -34,10 +34,12 @@ export function TeamSheet({
   groups: readonly BotGroup[];
   bots: readonly Bot[];
   onClose(): void;
-  onSave(team: TeamDraft): void;
+  onSave(team: TeamDraft): Promise<boolean>;
   onDelete?: () => void;
 }) {
   const toast = useToast();
+  const [saving, setSaving] = useState(false);
+  const saveLock = useRef(false);
   const admin = bots.find((bot) => bot.isAdmin) ?? null;
   const [name, setName] = useState(group?.name ?? "");
   const [logo, setLogo] = useState<Logo>(() => (group ? teamLogoOf(group) : { seed: randomSeed(), palette: null, imageUrl: null }));
@@ -60,6 +62,19 @@ export function TeamSheet({
     void pickPicture()
       .then((imageUrl) => imageUrl && patchLogo({ imageUrl }))
       .catch((error: unknown) => toast.error(errorText(error)));
+  const save = async () => {
+    if (saveLock.current) return;
+    saveLock.current = true;
+    setSaving(true);
+    try {
+      if (await onSave({ name: name.trim().slice(0, 60), logo, leadId: admin?.id ?? lead, memberIds: members.map((bot) => bot.id), instructions })) onClose();
+    } catch (error) {
+      toast.error(errorText(error));
+    } finally {
+      saveLock.current = false;
+      setSaving(false);
+    }
+  };
 
   return (
     <Modal title={group ? t("Edit team") : t("New team")} open onOpenChange={(open) => !open && onClose()}>
@@ -122,7 +137,8 @@ export function TeamSheet({
             variant="default"
             label={group ? t("Save") : t("Create team")}
             disabled={!name.trim()}
-            onPress={() => onSave({ name: name.trim().slice(0, 60), logo, leadId: admin?.id ?? lead, memberIds: members.map((bot) => bot.id), instructions })}
+            loading={saving}
+            onPress={() => void save()}
           />
         </SheetActions>
       </Modal.Content>

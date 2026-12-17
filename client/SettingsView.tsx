@@ -1,11 +1,16 @@
 import type { PluginSurfaceProps } from "@getpaseo/plugin/client";
-import { ScrollView, SettingsAction, SettingsCard, SettingsSection, SettingsSelect, SettingsSwitch } from "@getpaseo/plugin/client/ui";
-import { View } from "react-native";
+import { ScrollView, SettingsAction, SettingsCard, SettingsRow, SettingsSection, SettingsSelect, SettingsSwitch } from "@getpaseo/plugin/client/ui";
+import { Platform, Pressable, View } from "react-native";
 import { useState } from "react";
 import type { BotListUi } from "../shared/bot";
 import { ChannelsScreen } from "./ChannelsScreen";
 import { t } from "./i18n";
 import { BackBar, PAGE_STYLE, PageTitle } from "./library/parts";
+import { UserAvatar, UserAvatarProvider } from "./UserAvatar";
+import { withAlpha } from "./native";
+
+const PORTRAITS = ["1", "2", "3"] as const;
+const PORTRAIT_LABELS = ["Portrait 1", "Portrait 2", "Portrait 3"] as const;
 
 /** Bot Chat's own settings: chat display and sidebar preferences, not one bot's settings. */
 export function SettingsView({
@@ -22,6 +27,7 @@ export function SettingsView({
   onBack(): void;
 }) {
   const [connectionsOpen, setConnectionsOpen] = useState(false);
+  const [focusedPortrait, setFocusedPortrait] = useState<BotListUi["userAvatar"] | null>(null);
   if (connectionsOpen) {
     return <ChannelsScreen colors={colors} bottomInset={bottomInset} onBack={() => setConnectionsOpen(false)} />;
   }
@@ -32,6 +38,25 @@ export function SettingsView({
         <PageTitle colors={colors} title={t("Bot Chat settings")} />
         <SettingsSection title={t("Chat")} info={t("How each bot reply shows its work.")}>
           <SettingsCard>
+            <SettingsRow label={t("Your avatar")} hint={t("Choose the portrait shown beside your messages.")}>
+              <View style={{ flexDirection: "row", gap: 8 }}>
+                {PORTRAITS.map((portrait, index) => (
+                  <Pressable
+                    key={portrait}
+                    accessibilityRole="button"
+                    accessibilityLabel={t(PORTRAIT_LABELS[index]!)}
+                    accessibilityState={{ selected: ui.userAvatar === portrait }}
+                    aria-pressed={ui.userAvatar === portrait}
+                    onPress={() => onChange({ userAvatar: portrait })}
+                    onFocus={() => setFocusedPortrait(portrait)}
+                    onBlur={() => setFocusedPortrait(null)}
+                    style={{ width: 52, height: 52, borderWidth: 2, borderColor: ui.userAvatar === portrait || focusedPortrait === portrait ? colors.accent : "transparent", backgroundColor: ui.userAvatar === portrait ? withAlpha(colors.accent, 0.12) : "transparent", borderRadius: 12, alignItems: "center", justifyContent: "center", ...(Platform.OS === "web" && focusedPortrait === portrait ? { outlineStyle: "solid", outlineWidth: 2, outlineColor: colors.accent, outlineOffset: 2 } as object : {}) }}
+                  >
+                    <UserAvatarProvider value={portrait}><UserAvatar size={40} /></UserAvatarProvider>
+                  </Pressable>
+                ))}
+              </View>
+            </SettingsRow>
             <SettingsSwitch
               label={t("Expand execution process")}
               hint={t("Show thinking and tool calls under each reply instead of folding them into one collapsible row.")}

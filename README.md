@@ -23,7 +23,8 @@ Synthetic UI renders with example data:
 - While a bot is working, new messages queue on the host, so every connected device sees the same queue. Each queued message has a Steer action that sends only that message into the current turn; Stop cancels the turn.
 - Each bot gets one of five 3D robots from its seed and a choice of twelve colour palettes. The transparent portraits sit directly on the chat background. Group chats show a mosaic of member avatars and teams use geometric marks. Use a custom image URL or upload a picture on the web. The Shape setting applies to custom pictures and pixel icons for pinned chats.
 - Quote messages into a reply (shown as a compact block above it) or save them for later in private chats and rooms.
-- Room-style message blocks: your messages on the right with a fixed pixel person avatar, bot replies on the left with the bot's avatar, and quote/save actions outside the block.
+- Room-style message blocks place your messages on the right and bot replies on the left, with quote and save actions outside each block. Choose one of three transparent 3D portraits under Bot Chat settings. It applies to private and group chats. Pinned chat markers keep their pixel artwork.
+- A light or dark workbench follows Paseo's appearance. Chat loading, errors, retries, approvals, activity and unread indicators remain visible across the sidebar and conversation.
 - Sidebar: clicking a bot opens its latest chat and clicking a room opens its latest topic; the chevron expands the full chat or topic list.
 - The Bot Chat entry in Paseo's sidebar shows a blue ring while a chat is working and a green dot when a reply is ready.
 - Status colors stay consistent across the sidebar, team map, tasks and routines: blue = working, green = done or ready, amber = needs input, red = failed, grey = idle or stopped.

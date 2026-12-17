@@ -101,7 +101,7 @@ describe("bot sidebar", () => {
           onTeamMap={noop}
           onOpenSettings={noop}
           groupChats={[room]}
-          openGroupChatId={null}
+          openGroupChatId={room.id}
           openThreadId={null}
           onOpenGroupChat={noop}
           onNewGroupChat={noop}
@@ -123,5 +123,15 @@ describe("bot sidebar", () => {
     expect(text).toContain("Scout");
     expect(text).toContain("Review room");
     expect(root!.root.findAll((node) => node.props.accessibilityLabel === "Skills & Tools").length).toBeGreaterThan(0);
+    const botActions = root!.root.findAll((node) => node.props.accessibilityLabel === "Show chats");
+    const roomActions = root!.root.findAll((node) => node.props.accessibilityLabel === "Show topics");
+    expect(botActions).toHaveLength(1);
+    expect(roomActions).toHaveLength(1);
+    expect(botActions[0]!.parent!.props.pointerEvents).toBe("auto");
+    expect(roomActions[0]!.parent!.props.pointerEvents).toBe("auto");
+    const scout = root!.root.findByProps({ testID: "bot-group-bot-1" });
+    const openButton = scout.findAllByProps({ accessibilityLabel: "Scout" }).find((node) => node.props.accessibilityRole === "button")!;
+    await act(async () => { openButton.props.onFocus(); });
+    expect(botActions[0]!.parent!.props.pointerEvents).toBe("auto");
   });
 });

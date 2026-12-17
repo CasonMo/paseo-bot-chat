@@ -1,40 +1,25 @@
-import { PixelSprite } from "./Avatar";
-import { toRuns } from "../shared/pixel";
+import { createContext, useContext, type ReactNode } from "react";
+import { Image } from "react-native";
+import type { BotListUi } from "../shared/bot";
+import { USER_ART } from "./user-art";
 
-const GRID = 16;
-const COLORS: Record<string, string> = {
-  H: "#2b2528",
-  S: "#e6b98f",
-  E: "#20242b",
-  M: "#b56b5a",
-  C: "#5b8def",
-};
+const UserAvatarContext = createContext<BotListUi["userAvatar"]>("1");
 
-const ROWS = [
-  "................",
-  ".....HHHHHH.....",
-  "....HHHHHHHH....",
-  "....HSSSSSSH....",
-  "....HSSSSSSH....",
-  "....HSESSESH....",
-  "....HSSSSSSH....",
-  ".....SSMMSS.....",
-  "....CCCCCCCC....",
-  "...CCCCCCCCCC...",
-  "..CCCCCCCCCCCC..",
-  "..CCCCCCCCCCCC..",
-  "..CCCCCCCCCCCC..",
-  "...CCCCCCCCCC...",
-  "................",
-  "................",
-];
+/** Applies the host's selected portrait to private and group message rows. */
+export function UserAvatarProvider({ value, children }: { value: BotListUi["userAvatar"]; children: ReactNode }) {
+  return <UserAvatarContext.Provider value={value}>{children}</UserAvatarContext.Provider>;
+}
 
-const sprite = {
-  background: "#333a46",
-  rows: toRuns(ROWS.map((row) => [...row].map((pixel) => COLORS[pixel] ?? null))),
-};
-
-/** The fixed pixel person used for the user's own messages. */
 export function UserAvatar({ size }: { size: number }) {
-  return <PixelSprite sprite={sprite} size={size} radius={size / 2} grid={GRID} inset={false} />;
+  const selected = useContext(UserAvatarContext);
+  return (
+    <Image
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      accessibilityIgnoresInvertColors
+      source={{ uri: USER_ART[Number(selected) - 1]! }}
+      resizeMode="contain"
+      style={{ width: size, height: size }}
+    />
+  );
 }

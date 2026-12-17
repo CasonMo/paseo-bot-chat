@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Animated, Dimensions, Easing, PanResponder, Platform, View } from "react-native";
 import { t } from "../i18n";
+import { useReducedMotion } from "../reduced-motion";
 
 // This plugin typechecks without the DOM library. Declare only what this module uses.
 type PointerListener = (event: { clientX: number }) => void;
@@ -69,8 +70,9 @@ const layers: object[] = [];
  * list), otherwise the level slides away and closes.
  */
 export function SlideOver({ onClose, onBack, children }: { onClose(): void; onBack?: () => boolean; children: ReactNode }) {
+  const reduced = useReducedMotion();
   const width = Dimensions.get("window").width;
-  const offset = useRef(new Animated.Value(width)).current;
+  const offset = useRef(new Animated.Value(reduced ? 0 : width)).current;
   const [closing, setClosing] = useState(false);
   const handlers = useRef({ onClose, onBack });
   handlers.current = { onClose, onBack };
@@ -78,14 +80,17 @@ export function SlideOver({ onClose, onBack, children }: { onClose(): void; onBa
 
   useEffect(() => {
     layers.push(layer);
-    Animated.timing(offset, { toValue: 0, duration: 250, easing: Easing.out(Easing.cubic), useNativeDriver: native }).start();
-    return () => void layers.splice(layers.indexOf(layer), 1);
-  }, [offset, layer]);
+    const animation = reduced ? null : Animated.timing(offset, { toValue: 0, duration: 250, easing: Easing.out(Easing.cubic), useNativeDriver: native });
+    if (reduced) offset.setValue(0);
+    else animation?.start();
+    return () => { animation?.stop(); layers.splice(layers.indexOf(layer), 1); };
+  }, [offset, layer, reduced]);
 
-  const settle = () => Animated.spring(offset, { toValue: 0, useNativeDriver: native, bounciness: 0 }).start();
+  const settle = () => reduced ? offset.setValue(0) : Animated.spring(offset, { toValue: 0, useNativeDriver: native, bounciness: 0 }).start();
   const dismiss = () => {
     if (closing) return;
     setClosing(true);
+    if (reduced) { handlers.current.onClose(); return; }
     Animated.timing(offset, { toValue: width, duration: 200, easing: Easing.in(Easing.cubic), useNativeDriver: native }).start(() => handlers.current.onClose());
   };
   const finish = useRef(dismiss);

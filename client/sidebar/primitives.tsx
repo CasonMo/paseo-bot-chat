@@ -1,7 +1,7 @@
 import { Icon } from "@getpaseo/plugin/client/ui";
 import type { RefObject } from "react";
 import { Pressable, Text, View } from "react-native";
-import { nativeTokens, useHover, withAlpha, type NativeTokens } from "../native";
+import { useHover, type NativeTokens } from "../native";
 import { t } from "../i18n";
 import { ui } from "../typography";
 import { tooltip } from "../ui/Tooltip";
@@ -9,10 +9,9 @@ import type { Colors } from "./types";
 
 export function UnreadCount({ colors, count }: { colors: Colors; count: number }) {
   if (count <= 0) return null;
-  const tokens = nativeTokens(colors);
   return (
-    <View accessibilityLabel={t("{{count}} unread", { count })} style={{ minWidth: 18, height: 18, paddingHorizontal: 5, borderRadius: 9, alignItems: "center", justifyContent: "center", backgroundColor: withAlpha(tokens.statusDotSuccess, 0.14) }}>
-      <Text style={{ fontSize: ui(10), fontWeight: "600", color: tokens.statusDotSuccess }}>{count > 99 ? "99+" : count}</Text>
+    <View accessibilityLabel={t("{{count}} unread", { count })} style={{ minWidth: 18, height: 18, paddingHorizontal: 5, borderRadius: 9, alignItems: "center", justifyContent: "center", backgroundColor: colors.accent }}>
+      <Text style={{ fontSize: ui(11), fontWeight: "600", color: colors.accentForeground }}>{count > 99 ? "99+" : count}</Text>
     </View>
   );
 }

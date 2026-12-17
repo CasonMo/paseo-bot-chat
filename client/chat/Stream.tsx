@@ -411,8 +411,9 @@ export function ChatStream({ colors, chat, api, agentId, compact, platform, type
       {chat.error && !chat.loading ? <SyncErrorCallout colors={colors} retrying={chat.retrying} onRetry={chat.retry} /> : null}
       {chat.agent?.archivedAt ? <ArchivedCallout colors={colors} compact={compact} /> : null}
       {chat.loading ? (
-        <View style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0, backgroundColor: colors.surface0, alignItems: "center", justifyContent: "center", zIndex: 40 }}>
-          <ActivityIndicator size="large" color={colors.foregroundMuted} />
+        <View accessibilityLiveRegion="polite" style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0, backgroundColor: colors.surface0, alignItems: "center", justifyContent: "center", gap: 12, zIndex: 40 }}>
+          <ActivityIndicator size="large" color={colors.accent} accessibilityLabel={t("Loading messages…")} />
+          <Text style={{ color: colors.foregroundMuted, fontSize: ui(14) }}>{t("Loading messages…")}</Text>
         </View>
       ) : null}
     </View>
@@ -435,7 +436,7 @@ const StreamItem = memo(function StreamItem({ item, context, typeVersion }: { it
 /** agent-panel.tsx TimelineSyncErrorCallout. */
 function SyncErrorCallout({ colors, retrying, onRetry }: { colors: Colors; retrying: boolean; onRetry(): void }) {
   return (
-    <View style={{ width: "100%", alignItems: "center", paddingHorizontal: 16, paddingTop: 8 }}>
+    <View accessibilityRole="alert" style={{ width: "100%", alignItems: "center", paddingHorizontal: 16, paddingTop: 8 }}>
       <View style={{ width: "100%", maxWidth: CONTENT_MAX_WIDTH }}>
         <View
           style={{

@@ -10,7 +10,7 @@ type Colors = PluginTheme["colors"];
 export function HeaderButton({ colors, compact, icon, label, expanded, onPress }: { colors: Colors; compact: boolean; icon: string; label: string; expanded?: boolean; onPress(): void }) {
   const tokens = nativeTokens(colors);
   const { hovered, hoverProps } = useHover();
-  const size = compact ? 32 : 26;
+  const size = compact ? 44 : 32;
   return (
     <Pressable
       accessibilityRole="button"
