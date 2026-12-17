@@ -50,11 +50,14 @@ describe("avatar presentation", () => {
     expect(image().props.source.uri).toBe("https://example.com/team.png");
   });
 
-  it("keeps nine pixel member faces inside a group chat avatar", async () => {
+  it("composes nine current bot portraits inside a group chat avatar", async () => {
     const bots = Array.from({ length: 10 }, (_, index) => makeBot({ id: "bot-" + index }));
     await act(async () => { root = create(<GroupChatAvatar colors={{} as never} groupChat={{ members: bots.map(bot => ({ botId: bot.id })) }} bots={bots} size={30} />); });
     const pictures = root!.root.findAllByType("Image" as never);
     expect(pictures).toHaveLength(9);
-    for (const picture of pictures) expect(picture.props.source.uri).toMatch(/^data:image\/svg\+xml/);
+    for (const picture of pictures) {
+      expect(picture.props.source.uri).toMatch(/^data:image\/png;base64,/);
+      expect(picture.props.resizeMode).toBe("cover");
+    }
   });
 });
