@@ -24,6 +24,7 @@ async function mount(initial: ReturnType<typeof entry>[]) {
   let pauseBefore: Promise<void> | null = null;
   let beforeFlags: { gap?: boolean; epoch?: string } | null = null;
   let afterFlag: "reset" | "staleCursor" | "gap" | null = null;
+  let failNext = 0;
   const handle = {
     current: () => null,
     subscribe: () => () => {},
@@ -31,6 +32,10 @@ async function mount(initial: ReturnType<typeof entry>[]) {
     timeline: {
       subscribe: (next: typeof listener) => { listener = next; return () => {}; },
       refetch: vi.fn(async (options: { direction: string; cursor?: { epoch: string; seq: number }; limit: number }) => {
+        if (failNext > 0) {
+          failNext -= 1;
+          throw new Error("timeline temporarily unavailable");
+        }
         if (failBefore && options.direction === "before") throw new Error("history temporarily unavailable");
         if (options.direction === "before" && pauseBefore) await pauseBefore;
         if (options.direction === "before" && beforeFlags) {
@@ -56,6 +61,9 @@ async function mount(initial: ReturnType<typeof entry>[]) {
     replace: async (next = entries, nextEpoch = epoch) => { entries = next; epoch = nextEpoch; await act(async () => listener({ event: { type: "replacement" } })); },
     older: async () => { await act(async () => state.loadOlder()); },
     fail: () => { failBefore = true; },
+    failNext: (count: number) => { failNext = count; },
+    seed: (next: ReturnType<typeof entry>[]) => { entries = next; },
+    append: async () => { await act(async () => listener({ event: { type: "append" } })); },
     requests: handle.timeline.refetch,
     pauseOlder: () => {
       let release!: () => void;
@@ -172,5 +180,39 @@ describe("chat history synchronization", () => {
     expect(rebuilt).toBeLessThanOrEqual(2);
     expect(chat.state().entries.length).toBeLessThanOrEqual(440);
     expect(chat.state().entries.at(-1)!.item).toMatchObject({ text: "new answer" });
+  });
+
+  it("retries a failed timeline sync and recovers the newest tail", async () => {
+    vi.useFakeTimers();
+    const chat = await mount([entry(1, "user_message", "one")]);
+    chat.seed([entry(1, "user_message", "one"), entry(2, "assistant_message", "two")]);
+    chat.failNext(1);
+    await chat.append();
+    await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+    expect(chat.state().error).toContain("timeline temporarily unavailable");
+    expect(chat.state().retrying).toBe(true);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+    expect(chat.state().retrying).toBe(false);
+    expect(chat.state().error).toBeNull();
+    expect(chat.state().entries.at(-1)!.item).toMatchObject({ text: "two" });
+  });
+
+  it("clears a pending auto-retry when the user retries manually", async () => {
+    vi.useFakeTimers();
+    const chat = await mount([entry(1, "user_message", "one")]);
+    chat.seed([entry(1, "user_message", "one"), entry(2, "assistant_message", "two")]);
+    chat.failNext(1);
+    await chat.append();
+    await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+    expect(chat.state().retrying).toBe(true);
+    const before = chat.requests.mock.calls.filter(([request]) => request.direction === "tail").length;
+    await act(async () => {
+      chat.state().retry();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+    const after = chat.requests.mock.calls.filter(([request]) => request.direction === "tail").length;
+    expect(after).toBe(before + 1);
   });
 });

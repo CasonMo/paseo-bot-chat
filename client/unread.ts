@@ -4,12 +4,13 @@ import { useMemo } from "react";
 import { botSettings } from "../shared/bot";
 import { countUnread, EMPTY_UNREAD, type UnreadCounts } from "../shared/unread";
 import { listBotChats, listRoomAgents } from "./chat-directory";
-import type { LocalHost } from "./data";
+import { useChatActivity, type LocalHost } from "./data";
 
 /** Unread conversations for the bots and group topics on this host. */
 export function useUnreadCounts(host: LocalHost): UnreadCounts {
   const api = usePaseo();
   const settings = useSettings(botSettings);
+  useChatActivity();
   const values = settings.status === "ready" ? settings.values : null;
   const bots = values?.bots.filter((bot) => !bot.archived && (!bot.hostId || bot.hostId === host.id)) ?? [];
   const botKey = bots.map((bot) => bot.id).sort().join(",");

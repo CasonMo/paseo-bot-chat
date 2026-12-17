@@ -1,11 +1,12 @@
 import { getPaseoClient, usePaseo, useHosts, useSettings } from "@getpaseo/plugin/client";
 import type { PaseoAgent, PaseoApi } from "./paseo";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import { BOT_LABEL, botSettings } from "../shared/bot";
 import { groupChatThreadIds } from "../shared/group-chat";
 import { paseoToolsState, type PaseoToolsConfig } from "../shared/paseo-tools";
 import { listBotChats, type BotChat } from "./chat-directory";
+import { observeChatActivity } from "./chat-activity";
 
 export interface LocalHost {
   id: string;
@@ -107,6 +108,30 @@ export function useBotChats(host: BotHost, botId: string) {
     queryFn: ({ signal }): Promise<BotChat[]> =>
       listBotChats(host.api!, botId, signal, host.key).then((chats) => (hidden.size ? chats.filter((chat) => !hidden.has(chat.id)) : chats)),
   });
+}
+
+/** Keeps activity timestamps fresh without invalidating every chat directory. */
+export function useChatActivity() {
+  const paseo = usePaseo();
+  useEffect(() => {
+    let closed = false;
+    let subscription: { release(): Promise<void> } | null = null;
+    const unsubscribe = paseo.agents.subscribe((update) => {
+      if (update.kind === "upsert") observeChatActivity(paseo.agents.ref(update.agent).address.serverId, update.agent);
+    });
+    void paseo.agents
+      .list({ filter: { includeBackground: true }, page: { limit: 1 }, subscribe: {} })
+      .then((result) => {
+        if (closed) void result.subscription.release();
+        else subscription = result.subscription;
+      })
+      .catch(() => {});
+    return () => {
+      closed = true;
+      unsubscribe();
+      void subscription?.release();
+    };
+  }, [paseo]);
 }
 
 /** The host's Paseo-tools settings for a provider, and a way to turn them on. */

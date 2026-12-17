@@ -87,7 +87,14 @@ export function useChat(api: PaseoApi | null, agentId: string | null, restoreCar
     let queued: "tail" | "after" | null = null;
     let olderBusy = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    let retryAttempt = 0;
     let entries: ChatEntry[] = [];
+    const clearRetry = () => {
+      if (!retryTimer) return;
+      clearTimeout(retryTimer);
+      retryTimer = null;
+    };
 
     const agentFrom = (page: TimelinePage, current: PaseoAgent | null) => (page.agent as PaseoAgent | null) ?? handle.current() ?? current;
 
@@ -128,6 +135,7 @@ export function useChat(api: PaseoApi | null, agentId: string | null, restoreCar
     };
 
     const sync = async (mode: "tail" | "after"): Promise<void> => {
+      clearRetry();
       if (busy || olderBusy) {
         if (queued !== "tail") queued = mode;
         return;
@@ -149,7 +157,15 @@ export function useChat(api: PaseoApi | null, agentId: string | null, restoreCar
           if (page.error) throw new Error(page.error);
           // A new epoch or a gap means our cursor no longer lines up: the page is a fresh tail.
           const reset = replace || page.reset || page.staleCursor || page.gap;
-          if (reset) page = await restoreWindow(page);
+          if (reset) {
+            try {
+              page = await restoreWindow(page);
+            } catch (error) {
+              // Keep an already displayed history window; a fresh chat can
+              // still show the newest tail while the retry runs.
+              if (entries.length > 0) throw error;
+            }
+          }
           if (disposed) return;
           if (reset) {
             startCursor = page.startCursor;
@@ -165,11 +181,26 @@ export function useChat(api: PaseoApi | null, agentId: string | null, restoreCar
             retrying: false,
             hasOlder: reset ? page.hasOlder : current.hasOlder,
           }));
+          clearRetry();
+          retryAttempt = 0;
           if (!page.hasNewer || page.entries.length === 0) break;
           replace = false;
         }
       } catch (error) {
-        if (!disposed) setState((current) => ({ ...current, loading: false, retrying: false, error: message(error) }));
+        if (!disposed) {
+          const permanent = /archived|not found|permission|unauthorized|forbidden|invalid/i.test(message(error));
+          const retry = !permanent && retryAttempt < 4;
+          setState((current) => ({ ...current, loading: false, retrying: retry, error: message(error) }));
+          if (retry) {
+            const delay = Math.min(1_000 * 2 ** retryAttempt, 8_000);
+            retryAttempt += 1;
+            clearRetry();
+            retryTimer = setTimeout(() => {
+              retryTimer = null;
+              void sync("tail");
+            }, delay);
+          }
+        }
       } finally {
         busy = false;
         if (queued && !disposed) {
@@ -181,6 +212,7 @@ export function useChat(api: PaseoApi | null, agentId: string | null, restoreCar
     };
 
     const schedule = () => {
+      clearRetry();
       if (timer) return;
       timer = setTimeout(() => {
         timer = null;
@@ -209,6 +241,8 @@ export function useChat(api: PaseoApi | null, agentId: string | null, restoreCar
           }
           if (page.startCursor) startCursor = page.startCursor;
           entries = mergeEntries(entries, page.entries);
+          clearRetry();
+          retryAttempt = 0;
           setState((current) => ({
             ...current,
             entries,
@@ -230,6 +264,8 @@ export function useChat(api: PaseoApi | null, agentId: string | null, restoreCar
     };
 
     const retry = () => {
+      clearRetry();
+      retryAttempt = 0;
       setState((current) => ({ ...current, retrying: true }));
       void sync("tail");
     };
@@ -244,6 +280,7 @@ export function useChat(api: PaseoApi | null, agentId: string | null, restoreCar
       const now = Date.now();
       if (now - (visibleRefreshes.get(agentId) ?? 0) < 500) return;
       visibleRefreshes.set(agentId, now);
+      clearRetry();
       void sync("tail");
     };
     if (doc && typeof doc.addEventListener === "function") doc.addEventListener("visibilitychange", refreshWhenVisible);
@@ -269,6 +306,7 @@ export function useChat(api: PaseoApi | null, agentId: string | null, restoreCar
     return () => {
       disposed = true;
       if (timer) clearTimeout(timer);
+      clearRetry();
       if (doc && typeof doc.removeEventListener === "function") doc.removeEventListener("visibilitychange", refreshWhenVisible);
       if (win && typeof win.removeEventListener === "function") win.removeEventListener("focus", refreshWhenVisible);
       timeline();

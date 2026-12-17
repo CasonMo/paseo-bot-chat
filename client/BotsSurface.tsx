@@ -309,6 +309,7 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
 
   // Hooks must stay above the settings-ready early return: the first render is "loading".
   const adminEnsured = useRef(false);
+  const taskThreadsInFlight = useRef(new Map<string, Promise<string | null>>());
   useEffect(() => {
     if (settings.status !== "ready" || adminEnsured.current) return;
     const existing = settings.values.bots.find((bot) => bot.isAdmin);
@@ -356,7 +357,6 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
   const library = settings.values.library ?? EMPTY_LIBRARY;
   const openGroupChat = openGroupChatId ? groupChats.find((chat) => chat.id === openGroupChatId) ?? null : null;
   const openThread = openGroupChat ? threadOf(openGroupChat, openThreadId) ?? latestThread(openGroupChat) : null;
-  const taskThreadsInFlight = useRef(new Map<string, Promise<string | null>>());
   const ensureTaskThread = (task: GroupTask): Promise<string | null> => {
     const running = taskThreadsInFlight.current.get(task.id);
     if (running) return running;
