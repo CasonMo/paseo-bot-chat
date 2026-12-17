@@ -51,7 +51,7 @@ vi.mock("../client/ui/Menu", () => ({
 }));
 vi.mock("../client/ui/Tooltip", () => ({ tooltip: () => ({}) }));
 vi.mock("../client/i18n", () => ({ t: (key: string) => key }));
-vi.mock("../client/Avatar", () => ({ Avatar: "Avatar", TeamLogo: "TeamLogo", avatarRadius: () => 0 }));
+vi.mock("../client/Avatar", () => ({ Avatar: "Avatar", TeamLogo: "TeamLogo" }));
 vi.mock("../client/GroupChatAvatar", () => ({ GroupChatAvatar: "GroupChatAvatar" }));
 vi.mock("../client/Brand", () => ({ BotTeamBrand: "Brand" }));
 vi.mock("../client/Splash", () => ({ Splash: "Splash" }));

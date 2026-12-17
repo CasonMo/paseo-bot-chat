@@ -309,6 +309,7 @@ const zh: Record<string, string> = {
   "Avatar": "头像",
   "Colour": "颜色",
   "Shape": "形状",
+  "Applies to custom pictures and pinned chat icons": "适用于自定义图片和置顶聊天图标",
   "Image URL": "图片 URL",
   "Title": "标题",
   "Blurb": "简介",

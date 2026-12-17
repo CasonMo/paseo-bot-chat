@@ -5,7 +5,7 @@ import type { PaseoAgent } from "../paseo";
 import type { Bot, BotListUi } from "../../shared/bot";
 import { displayTitle } from "../../shared/chat";
 import { aggregateBuckets, BUCKET_LABELS, displayBucket, orderChats, SIDEBAR_GROUP_LIMIT, type ChatBucket } from "../../shared/sidebar";
-import { Avatar, avatarRadius } from "../Avatar";
+import { Avatar } from "../Avatar";
 import { useBotChats, useBotHost } from "../data";
 import { useHover, type NativeTokens } from "../native";
 import { ui } from "../typography";
@@ -167,8 +167,8 @@ function BotRow({ colors, tokens, bot, lead, touch, selected, isOpen, aggregate,
       />
       <View pointerEvents="none" style={{ flexDirection: "row", alignItems: "center", gap: 8, flex: 1, minWidth: 0 }}>
         <View style={{ width: 20, height: 32, flexShrink: 0, alignItems: "center", justifyContent: "center" }}>
-          <View style={{ position: "relative", width: 30, height: 30, borderRadius: avatarRadius(bot.avatar.shape, 28), alignItems: "center", justifyContent: "center", backgroundColor: colors.surface1, borderWidth: 1, borderColor: selected ? colors.accent : colors.border }}>
-            <Avatar avatar={bot.avatar} size={28} />
+          <View style={{ position: "relative" }}>
+            <Avatar avatar={bot.avatar} size={30} pictureFrame={{ imageSize: 28, backgroundColor: colors.surface1, borderColor: selected ? colors.accent : colors.border }} />
             {aggregate ? <StatusBadge colors={colors} tokens={tokens} bucket={aggregate} backdrop={backdrop} /> : null}
           </View>
         </View>

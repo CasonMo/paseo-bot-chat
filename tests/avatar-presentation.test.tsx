@@ -15,12 +15,12 @@ const avatar = { seed: "chat-preserved", palette: 2, shape: "circle" as const, i
 const image = () => root!.root.findByType("Image" as never);
 
 describe("avatar presentation", () => {
-  it.each(["web", "ios", "android"])("renders the 3D artwork on %s", async (os) => {
+  it.each(["web", "ios", "android"])("shows the full 28px robot silhouette on %s", async (os) => {
     platform.OS = os;
-    await act(async () => { root = create(<Avatar avatar={avatar} size={60} />); });
+    await act(async () => { root = create(<Avatar avatar={avatar} size={28} />); });
     expect(image().props.source.uri).toMatch(/^data:image\/png;base64,/);
-    expect(image().props.resizeMode).toBe("cover");
-    expect(image().props.style).toMatchObject({ width: 60, height: 60 });
+    expect(image().props.resizeMode).toBe("contain");
+    expect(image().props.style).toEqual({ width: 28, height: 28 });
   });
 
   it("keeps the previous pixel face in chat mode", async () => {
@@ -39,6 +39,23 @@ describe("avatar presentation", () => {
     expect(image().props.style.borderRadius).toBe(4.8);
     await act(async () => { image().props.onError(); });
     expect(image().props.source.uri).toMatch(/^data:image\/png;base64,/);
+    expect(image().props.style).toEqual({ width: 40, height: 40 });
+  });
+
+  it("frames only the custom picture, even when a broken URL falls back to a robot", async () => {
+    const pictureFrame = { imageSize: 28, backgroundColor: "white", borderColor: "blue" };
+    const custom = { ...avatar, imageUrl: "https://example.com/picture.png" };
+    await act(async () => { root = create(<Avatar avatar={custom} size={30} pictureFrame={pictureFrame} />); });
+    expect(image().props.style).toEqual({ width: 28, height: 28, borderRadius: 14 });
+    expect(root!.root.findByType("View" as never).props.style).toMatchObject({
+      width: 30, height: 30, borderRadius: 14, backgroundColor: "white", borderColor: "blue", borderWidth: 1,
+    });
+    await act(async () => { image().props.onError(); });
+    expect(root!.root.findAllByType("View" as never)).toHaveLength(0);
+    expect(image().props.style).toEqual({ width: 30, height: 30 });
+    await act(async () => { root!.update(<Avatar avatar={avatar} size={30} pictureFrame={pictureFrame} />); });
+    expect(root!.root.findAllByType("View" as never)).toHaveLength(0);
+    expect(image().props.style).toEqual({ width: 30, height: 30 });
   });
 
   it("renders geometric team marks and keeps custom team pictures", async () => {
@@ -50,14 +67,15 @@ describe("avatar presentation", () => {
     expect(image().props.source.uri).toBe("https://example.com/team.png");
   });
 
-  it("composes nine current bot portraits inside a group chat avatar", async () => {
+  it.each([[26, 6], [30, 7]])("fits nine current robots in a %ipx group avatar", async (size, cell) => {
     const bots = Array.from({ length: 10 }, (_, index) => makeBot({ id: "bot-" + index }));
-    await act(async () => { root = create(<GroupChatAvatar colors={{} as never} groupChat={{ members: bots.map(bot => ({ botId: bot.id })) }} bots={bots} size={30} />); });
+    await act(async () => { root = create(<GroupChatAvatar colors={{} as never} groupChat={{ members: bots.map(bot => ({ botId: bot.id })) }} bots={bots} size={size} />); });
     const pictures = root!.root.findAllByType("Image" as never);
     expect(pictures).toHaveLength(9);
     for (const picture of pictures) {
       expect(picture.props.source.uri).toMatch(/^data:image\/png;base64,/);
-      expect(picture.props.resizeMode).toBe("cover");
+      expect(picture.props.resizeMode).toBe("contain");
+      expect(picture.props.style).toEqual({ width: cell, height: cell });
     }
   });
 });

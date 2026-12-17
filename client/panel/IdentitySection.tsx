@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { randomSeed } from "../../shared/random";
 import type { Bot, BotAvatar, BotVoice } from "../../shared/bot";
-import { Avatar, avatarRadius } from "../Avatar";
+import { Avatar } from "../Avatar";
 import type { PanelProps } from "./BotPanel";
 import { errorText, nativeTokens } from "../native";
 import { canSpeak, speak, useVoices } from "../speech";
@@ -29,8 +29,8 @@ export function IdentitySection({ colors, bot, onPatch }: PanelProps) {
   return (
     <View style={{ gap: 14 }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 14, padding: 14, borderRadius: 16, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface1 }}>
-        <Pressable accessibilityRole="button" accessibilityLabel={t("Change bot picture")} onPress={() => setSheet(true)} style={{ width: 64, height: 64, borderRadius: avatarRadius(bot.avatar.shape, 60), alignItems: "center", justifyContent: "center", backgroundColor: colors.surface0, borderWidth: 1, borderColor: colors.accent }}>
-          <Avatar avatar={bot.avatar} size={60} dark={nativeTokens(colors).dark} />
+        <Pressable accessibilityRole="button" accessibilityLabel={t("Change bot picture")} onPress={() => setSheet(true)}>
+          <Avatar avatar={bot.avatar} size={64} pictureFrame={{ imageSize: 60, backgroundColor: colors.surface0, borderColor: colors.accent }} />
         </Pressable>
         <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
           <Text style={{ fontSize: ui(20), fontWeight: "600", letterSpacing: -0.3, color: colors.foreground }}>{t("Identity")}</Text>
@@ -115,6 +115,7 @@ function AvatarEditor({ colors, bot, setAvatar, onClose }: { colors: PanelProps[
           </> : null}
           <SettingsSelect
             label={t("Shape")}
+            hint={t("Applies to custom pictures and pinned chat icons")}
             value={bot.avatar.shape}
             options={[
               { label: t("Circle"), value: "circle" },

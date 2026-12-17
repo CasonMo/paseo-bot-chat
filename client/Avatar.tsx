@@ -17,6 +17,8 @@ interface AvatarProps {
   dark?: boolean;
   /** Chat markers retain the established pixel faces. */
   variant?: "bot" | "chat";
+  /** Custom pictures sit inside the frame. Built-in robots use the entire slot. */
+  pictureFrame?: { imageSize: number; backgroundColor: string; borderColor: string; borderWidth?: number };
 }
 
 const AvatarThemeContext = createContext(false);
@@ -26,35 +28,48 @@ export function AvatarTheme({ dark, children }: { dark: boolean; children: React
   return <AvatarThemeContext.Provider value={dark}>{children}</AvatarThemeContext.Provider>;
 }
 
-/** The generated avatar's corner radius, shared by the avatar and the frame around it. */
-export function avatarRadius(shape: BotAvatar["shape"] | undefined, size: number): number {
+/** Custom pictures and pixel chat markers follow the saved shape. */
+function avatarRadius(shape: BotAvatar["shape"] | undefined, size: number): number {
   return shape === "square" ? size * 0.12 : shape === "rounded" ? size * 0.28 : size / 2;
 }
 
-export function Avatar({ avatar, size, dark: darkProp, variant = "bot" }: AvatarProps) {
+export function Avatar({ avatar, size, dark: darkProp, variant = "bot", pictureFrame }: AvatarProps) {
   const themeDark = useContext(AvatarThemeContext);
   const dark = darkProp ?? themeDark;
   const palette = avatar.palette ?? null;
   const [failedImage, setFailedImage] = useState<string | null>(null);
-  const radius = avatarRadius(avatar.shape, size);
   if (avatar.imageUrl && avatar.imageUrl !== failedImage) {
-    return <Image accessibilityIgnoresInvertColors source={{ uri: avatar.imageUrl }} onError={() => setFailedImage(avatar.imageUrl ?? null)} style={{ width: size, height: size, borderRadius: radius }} />;
+    const imageSize = pictureFrame?.imageSize ?? size;
+    const borderRadius = avatarRadius(avatar.shape, imageSize);
+    const picture = <Image
+      accessibilityIgnoresInvertColors
+      source={{ uri: avatar.imageUrl }}
+      onError={() => setFailedImage(avatar.imageUrl ?? null)}
+      style={{ width: imageSize, height: imageSize, borderRadius }}
+    />;
+    if (!pictureFrame) return picture;
+    const { backgroundColor, borderColor, borderWidth = 1 } = pictureFrame;
+    return (
+      <View style={{ width: size, height: size, alignItems: "center", justifyContent: "center", borderRadius, backgroundColor, borderColor, borderWidth }}>
+        {picture}
+      </View>
+    );
   }
   return variant === "chat"
-    ? <GeneratedAvatar seed={avatar.seed} palette={palette} dark={dark} size={size} radius={radius} />
-    : <RobotPortrait seed={avatar.seed} palette={palette} size={size} radius={radius} />;
+    ? <GeneratedAvatar seed={avatar.seed} palette={palette} dark={dark} size={size} radius={avatarRadius(avatar.shape, size)} />
+    : <RobotPortrait seed={avatar.seed} palette={palette} size={size} />;
 }
 
 /** Each bundled PNG decodes only one portrait on web and native clients. */
-function RobotPortrait({ seed, palette, size, radius }: { seed: string; palette: number | null; size: number; radius: number }) {
+function RobotPortrait({ seed, palette, size }: { seed: string; palette: number | null; size: number }) {
   const portrait = robotPortrait(seed, palette);
   return <Image
     accessibilityElementsHidden
     importantForAccessibility="no-hide-descendants"
     accessibilityIgnoresInvertColors
     source={{ uri: ROBOT_ART.images[portrait.palette * ROBOT_ART.columns + portrait.face]! }}
-    resizeMode="cover"
-    style={{ width: size, height: size, borderRadius: radius }}
+    resizeMode="contain"
+    style={{ width: size, height: size }}
   />;
 }
 

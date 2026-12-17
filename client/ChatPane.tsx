@@ -6,7 +6,7 @@ import type { toWire } from "../shared/attachments";
 import type { Bot } from "../shared/bot";
 import { displayTitle } from "../shared/chat";
 import type { MessageBookmark } from "../shared/bookmarks";
-import { Avatar, avatarRadius } from "./Avatar";
+import { Avatar } from "./Avatar";
 import { Composer } from "./chat/Composer";
 import { ChatStream } from "./chat/Stream";
 import { BookmarksSheet, useMessageBookmarks } from "./chat/Bookmarks";
@@ -115,9 +115,7 @@ export function ChatPane({ colors, bot, host, chat, chatId, panelOpen, layout, k
       />
       {chatId === null || (empty && !revealBookmark) ? (
         <View style={{ flex: 1, alignItems: "center", justifyContent: "center", gap: 14, padding: 24 }}>
-          <View style={{ width: 84, height: 84, borderRadius: avatarRadius(bot.avatar.shape, 80), alignItems: "center", justifyContent: "center", backgroundColor: colors.surface1, borderWidth: 2, borderColor: colors.accent }}>
-            <Avatar avatar={bot.avatar} size={80} />
-          </View>
+          <Avatar avatar={bot.avatar} size={84} pictureFrame={{ imageSize: 80, backgroundColor: colors.surface1, borderWidth: 2, borderColor: colors.accent }} />
           <Text style={{ color: colors.foreground, fontSize: ui(22), fontWeight: "600", letterSpacing: -0.3 }}>{bot.name}</Text>
           {bot.description ? (
             <Text style={{ color: colors.foregroundMuted, fontSize: ui(14), textAlign: "center", maxWidth: 420 }}>{t(bot.description)}</Text>
@@ -183,9 +181,7 @@ function Header({ colors, bot, title, subtitle, teamBadge, hostBadge, compact, p
           <Icon name="ArrowLeft" size={20} color={colors.foregroundMuted} />
         </Pressable>
       ) : null}
-      <View style={{ width: 30, height: 30, borderRadius: avatarRadius(bot.avatar.shape, 28), alignItems: "center", justifyContent: "center", backgroundColor: colors.surface1, borderWidth: 1, borderColor: colors.border }}>
-        <Avatar avatar={bot.avatar} size={28} />
-      </View>
+      <Avatar avatar={bot.avatar} size={30} pictureFrame={{ imageSize: 28, backgroundColor: colors.surface1, borderColor: colors.border }} />
       <View style={{ minWidth: 0, flexShrink: 1, gap: 1 }}>
         <View style={{ minWidth: 0, flexDirection: "row", alignItems: "center", gap: 6 }}>
           <Text numberOfLines={1} style={{ minWidth: 0, flexShrink: 1, fontSize: ui(15), fontWeight: "600", letterSpacing: -0.1, color: colors.foreground }}>

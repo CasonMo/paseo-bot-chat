@@ -3,7 +3,7 @@ import { Icon, Modal, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useState, type ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
 import { botProblems, type Bot, type BotGroup, type HistoryEntry, type Library } from "../../shared/bot";
-import { Avatar, avatarRadius } from "../Avatar";
+import { Avatar } from "../Avatar";
 import { useBotHost, type LocalHost } from "../data";
 import { nativeTokens, useHover, withAlpha } from "../native";
 import { ui } from "../typography";
@@ -83,10 +83,6 @@ const QUICK_HINTS: Record<"soul" | "identity" | "model" | "permissions", string>
 export function botSectionTitle(id: string | undefined): string | null {
   const label = SECTIONS.find((entry) => entry.id === id && !entry.modal)?.label;
   return label ? t(label) : null;
-}
-
-function AvatarForPanel({ colors, bot }: { colors: Colors; bot: Bot }) {
-  return <Avatar avatar={bot.avatar} size={50} dark={nativeTokens(colors).dark} />;
 }
 
 function Badge({ colors, label }: { colors: Colors; label: string }) {
@@ -200,9 +196,7 @@ export function BotPanel(props: BotPanelProps) {
         {needle ? null : (
           <View style={{ padding: 12, gap: 10 }}>
             <View style={{ borderRadius: 16, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface1, padding: 14, flexDirection: "row", alignItems: "center", gap: 12 }}>
-              <View style={{ width: 56, height: 56, flexShrink: 0, borderRadius: avatarRadius(bot.avatar.shape, 50), alignItems: "center", justifyContent: "center", backgroundColor: colors.surface0, borderWidth: 1, borderColor: colors.accent }}>
-                <AvatarForPanel colors={colors} bot={bot} />
-              </View>
+              <Avatar avatar={bot.avatar} size={56} pictureFrame={{ imageSize: 50, backgroundColor: colors.surface0, borderColor: colors.accent }} />
               <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
                 <Text numberOfLines={1} style={{ fontSize: ui(17), fontWeight: "600", letterSpacing: -0.2, color: colors.foreground }}>{bot.name || t("Untitled bot")}</Text>
                 <Text numberOfLines={1} style={{ fontSize: ui(12), color: colors.foregroundMuted }}>{t(bot.title || "A Bot Chat member")}</Text>

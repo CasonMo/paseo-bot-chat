@@ -3,7 +3,7 @@ import { useRef, useState } from "react";
 import { Pressable, Text, View, type LayoutRectangle } from "react-native";
 import type { Bot, BotGroup } from "../../shared/bot";
 import type { TeamTab } from "../../shared/groups";
-import { Avatar, avatarRadius, TeamLogo } from "../Avatar";
+import { Avatar, TeamLogo } from "../Avatar";
 import { useBotChats, useBotHost, type LocalHost } from "../data";
 import { nativeTokens, useHover, withAlpha } from "../native";
 import { useOpenLibrary } from "../navigation";
@@ -65,8 +65,8 @@ export function AdminBar({ colors, bot, localHost, running, unread, unreadChats,
         style={({ pressed }) => ({ position: "absolute", top: 0, right: 0, bottom: 0, left: 0, borderRadius: 14, backgroundColor: pressed ? colors.surface2 : "transparent" })}
       />
       <View pointerEvents="none" style={{ flexDirection: "row", alignItems: "center", gap: 10, padding: 9, paddingRight: 64 }}>
-        <View style={{ position: "relative", width: 32, height: 32, borderRadius: avatarRadius(bot.avatar.shape, 30), alignItems: "center", justifyContent: "center", backgroundColor: colors.surface0, borderWidth: 1, borderColor: colors.accent }}>
-          <Avatar avatar={bot.avatar} size={30} />
+        <View style={{ position: "relative" }}>
+          <Avatar avatar={bot.avatar} size={32} pictureFrame={{ imageSize: 30, backgroundColor: colors.surface0, borderColor: colors.accent }} />
           {running ? <StatusBadge colors={colors} tokens={tokens} bucket="running" backdrop={withAlpha(colors.accent, 0.08)} /> : null}
         </View>
         <View style={{ flex: 1, minWidth: 0 }}>
