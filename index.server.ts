@@ -4,6 +4,7 @@ import { setAgentMode } from "./server/agent-mode";
 import { syncBotAgentConfig } from "./server/agent-config";
 import { importFromPaseoBots } from "./server/legacy-import";
 import { setLocale } from "./server/i18n";
+import { configureOutboundNetwork } from "./server/network";
 import { turnEnded, turnStarted } from "./server/activity";
 import { CommandAllowlist } from "./server/commands";
 import { MemoryJournal } from "./server/journal";
@@ -94,6 +95,7 @@ import {
 } from "./shared/rpc";
 
 export default function contribute(server: PluginServerContext) {
+  configureOutboundNetwork();
   try {
     migrateRenamedPluginSettings();
   } catch (error) {

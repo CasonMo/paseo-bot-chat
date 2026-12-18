@@ -68,7 +68,7 @@ Built-in avatars render offline from artwork and code bundled with the plugin.
 - Legacy import reads `~/.paseo/plugin-settings/paseo-bots` and
   `~/.paseo/plugin-data/paseo-bots` once, on an explicit user action, and copies
   bot folders and skills into Bot Chat. The old installation is not modified.
-- Imports from GitHub skill URLs, MCP servers, Composio, and configured external chat transports (WeCom, Feishu, and Telegram `api.telegram.org`) are the only network paths; credentials stay in the host stores and the browser sign-in flow. There is no telemetry and no hidden call to a Bot Chat service.
+- Imports from GitHub skill URLs, MCP servers, Composio, and configured external chat transports (WeCom, Feishu, and Telegram `api.telegram.org`) are the only network paths; credentials stay in the host stores and the browser sign-in flow. There is no telemetry and no hidden call to a Bot Chat service. The plugin process resolves outbound connections with IPv4 first and disables family auto-selection, because Paseo's Electron Node runtime can time out on the unreachable IPv6 address of the Telegram API.
 - Group topics are Paseo background agents. Their labels are
   `paseo-bot-team.bot` and `paseo-bot-team.group`; imported legacy chats keep their
   `paseo-bots.*` labels and are filtered from bot chat lists by label.
