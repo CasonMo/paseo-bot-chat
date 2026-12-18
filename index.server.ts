@@ -3,6 +3,7 @@ import { ensureBotHome, ensureBotsHome, migrateRenamedPluginData, migrateRenamed
 import { setAgentMode } from "./server/agent-mode";
 import { syncBotAgentConfig } from "./server/agent-config";
 import { importFromPaseoBots } from "./server/legacy-import";
+import { setLocale } from "./server/i18n";
 import { turnEnded, turnStarted } from "./server/activity";
 import { CommandAllowlist } from "./server/commands";
 import { MemoryJournal } from "./server/journal";
@@ -68,6 +69,7 @@ import {
   proposalDismissRpc,
   proposalGetRpc,
   proposalPrepareRpc,
+  reportLocaleRpc,
   appsAccountsRpc,
   appsCatalogRpc,
   appsConnectRpc,
@@ -157,6 +159,11 @@ export default function contribute(server: PluginServerContext) {
   const commands = new CommandAllowlist();
   // Every handler and hook receives the plugin's Paseo API; features that start chats need it.
   const attach = ({ paseo }: PluginHandlerContext) => host.attach(paseo);
+
+  server.handle(reportLocaleRpc, ({ locale }) => {
+    setLocale(locale);
+    return { ok: true };
+  });
 
   server.handle(helloRpc, (_input, context) => {
     attach(context);

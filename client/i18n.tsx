@@ -1,6 +1,7 @@
-import { defineTranslations, useTranslation, type PluginText } from "@getpaseo/plugin/client";
-import { Fragment, type ReactNode } from "react";
+import { defineTranslations, useRpc, useTranslation, type PluginText } from "@getpaseo/plugin/client";
+import { Fragment, useEffect, type ReactNode } from "react";
 import type { RoutineSchedule } from "../shared/bot";
+import { reportLocaleRpc } from "../shared/rpc";
 import { describeCron } from "../shared/routines";
 
 // English source text is the key: a string without a translation stays English,
@@ -1361,6 +1362,10 @@ export function describeScheduleText(schedule: RoutineSchedule): string {
 /** Follows Paseo's language; remounts the surface so plain t() calls update too. */
 export function AppI18n({ children }: { children: ReactNode }) {
   const { locale: hostLocale } = useTranslation(screenMessages);
+  const reportLocale = useRpc(reportLocaleRpc);
+  useEffect(() => {
+    void reportLocale({ locale: hostLocale });
+  }, [hostLocale, reportLocale]);
   locale = hostLocale;
   return <Fragment key={hostLocale}>{children}</Fragment>;
 }
