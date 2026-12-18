@@ -42,6 +42,7 @@ import {
 import { FeishuChannel, feishuButtonCard } from "./feishu-channel";
 import type { BotsHost } from "./host";
 import type { Relay } from "./relay";
+import { fetchTelegramBotAccount, TelegramChannel } from "./telegram-channel";
 import { WecomChannel, wecomButtonCard } from "./wecom-channel";
 import { decodeBotCardAction, encodeBotCardAction, type BotCardAction } from "./bot-cards";
 
@@ -85,7 +86,9 @@ function ownedByConversation(labels: Record<string, string> | undefined, convers
 }
 
 function platformLabel(platform: ChannelPlatform): string {
-  return platform === "wecom" ? "WeCom" : "Feishu";
+  if (platform === "wecom") return "WeCom";
+  if (platform === "feishu") return "Feishu";
+  return "Telegram";
 }
 
 function resolveTarget(values: BotSettingsValues, binding: ChannelBinding): { bot: Bot | null; room: GroupChat | null } {
@@ -300,10 +303,11 @@ async function listRoomThreadAgents(host: BotsHost, roomId: string, botId: strin
   return found;
 }
 
-/** Runs every configured WeCom and Feishu account, and routes each conversation to its selected topic. */
+/** Runs every configured WeCom, Feishu, and Telegram account, and routes each conversation to its selected topic. */
 export class ChannelManager {
   private readonly wecom = new Map<string, AccountEntry<WecomChannel>>();
   private readonly feishu = new Map<string, AccountEntry<FeishuChannel>>();
+  private readonly telegram = new Map<string, AccountEntry<TelegramChannel>>();
   private readonly chains = new Map<string, Promise<void>>();
   private readonly cardNotified = new Map<string, { text: string; at: number }>();
   private readonly botActionRuns = new Map<string, number>();
@@ -328,12 +332,35 @@ export class ChannelManager {
     this.started = false;
     for (const entry of this.wecom.values()) await entry.channel.shutdown();
     for (const entry of this.feishu.values()) entry.channel.stop();
+    for (const entry of this.telegram.values()) await entry.channel.shutdown();
     this.wecom.clear();
     this.feishu.clear();
+    this.telegram.clear();
+  }
+
+  private channelEntry(platform: ChannelPlatform, account: string): AccountEntry<WecomChannel | FeishuChannel | TelegramChannel> | undefined {
+    if (platform === "wecom") return this.wecom.get(account);
+    if (platform === "feishu") return this.feishu.get(account);
+    const direct = this.telegram.get(account);
+    if (direct) return direct;
+    for (const entry of this.telegram.values()) {
+      if (entry.channel.account === account) return entry;
+    }
+    return undefined;
   }
 
   async statuses(): Promise<ChannelStatus[]> {
-    return redactedChannelStatuses((platform, account) => {
+    return redactedChannelStatuses((platform, account, key) => {
+      if (platform === "telegram") {
+        const entry = this.telegram.get(key) ?? this.channelEntry("telegram", account);
+        const error = entry?.channel.error;
+        const resolvedAccount = (entry?.channel as TelegramChannel | undefined)?.account ?? undefined;
+        return {
+          state: entry?.channel.state ?? "connecting",
+          error: error ? redactSecrets(error) : null,
+          ...(resolvedAccount ? { account: resolvedAccount } : {}),
+        };
+      }
       const entry = platform === "wecom" ? this.wecom.get(account) : this.feishu.get(account);
       const error = entry?.channel.error;
       return { state: entry?.channel.state ?? "connecting", error: error ? redactSecrets(error) : null };
@@ -346,7 +373,28 @@ export class ChannelManager {
   }
 
   async save(input: SaveChannelInput): Promise<ChannelStatus> {
-    await saveChannelBinding(input);
+    let resolvedInput = input;
+    if (input.telegram && input.telegram !== null && input.telegram.token !== undefined) {
+      const trimmed = input.telegram.token.trim();
+      if (!trimmed) throw new Error("Enter the Telegram bot token.");
+      const account = input.telegram.account ?? (await fetchTelegramBotAccount(trimmed)) ?? undefined;
+      if (account) {
+        const selfKey = targetKey(input.targetKind, input.targetId);
+        for (const [entryKey, entry] of this.telegram) {
+          if (entryKey === selfKey) continue;
+          if (input.targetKind === "global" && !entryKey.startsWith("global:")) continue;
+          if (entry.channel.account?.toLocaleLowerCase() === account.toLocaleLowerCase()) {
+            const [otherKind, ...rest] = entryKey.split(":");
+            throw new Error(`This Telegram bot is already bound to ${otherKind} ${rest.join(":")}. One Telegram bot can only run one connection.`);
+          }
+        }
+      }
+      resolvedInput = {
+        ...input,
+        telegram: { token: trimmed, ...(account ? { account } : {}) },
+      };
+    }
+    await saveChannelBinding(resolvedInput);
     await this.sync();
     await settle();
     return this.status(input.targetKind, input.targetId);
@@ -376,21 +424,28 @@ export class ChannelManager {
     for (const target of targets) {
       if (seen.has(target.key)) continue;
       seen.add(target.key);
-      const entry = target.platform === "wecom" ? this.wecom.get(target.account) : this.feishu.get(target.account);
+      const entry = this.channelEntry(target.platform, target.account);
       if (!entry) {
         skipped += 1;
+        errors.push(redactSecrets(`${platformLabel(target.platform)} connection "${target.account}" is not connected.`));
         continue;
       }
       try {
-        await entry.channel.sendText(target.externalChatId, text);
-        if (keys.length) {
-          if (target.platform === "wecom") await (entry.channel as WecomChannel).sendCard(target.externalChatId, wecomButtonCard("需要你处理", text, keys));
-          else await (entry.channel as FeishuChannel).sendCard(target.externalChatId, feishuButtonCard("需要你处理", text, keys));
+        if (target.platform === "telegram") {
+          const telegram = entry.channel as TelegramChannel;
+          if (keys.length) await telegram.sendButtonCard(target.externalChatId, text, keys);
+          else await telegram.sendText(target.externalChatId, text);
+        } else {
+          await entry.channel.sendText(target.externalChatId, text);
+          if (keys.length) {
+            if (target.platform === "wecom") await (entry.channel as WecomChannel).sendCard(target.externalChatId, wecomButtonCard("需要你处理", text, keys));
+            else await (entry.channel as FeishuChannel).sendCard(target.externalChatId, feishuButtonCard("需要你处理", text, keys));
+          }
         }
         sent += 1;
       } catch (error) {
         skipped += 1;
-        errors.push(error instanceof Error ? error.message : String(error));
+        errors.push(redactSecrets(error instanceof Error ? error.message : String(error)));
       }
     }
     return { sent, skipped, errors };
@@ -506,6 +561,11 @@ export class ChannelManager {
       entry.channel.stop();
       this.feishu.delete(appId);
     }
+    for (const [entryKey, entry] of this.telegram) {
+      if (entry.targetKey !== key) continue;
+      await entry.channel.shutdown();
+      this.telegram.delete(entryKey);
+    }
     await this.sync();
   }
 
@@ -521,39 +581,55 @@ export class ChannelManager {
     if (!this.started) return;
     const wantedWecom = new Map<string, AccountEntry<WecomChannel>>();
     const wantedFeishu = new Map<string, AccountEntry<FeishuChannel>>();
+    const wantedTelegram = new Map<string, AccountEntry<TelegramChannel>>();
     for (const binding of bindings) {
       const key = targetKey(binding.targetKind, binding.targetId);
       if (binding.wecom) {
         const existing = this.wecom.get(binding.wecom.botId);
         if (existing && existing.secret === binding.wecom.secret && existing.targetKey === key) {
           wantedWecom.set(binding.wecom.botId, existing);
-          continue;
+        } else {
+          await existing?.channel.shutdown();
+          const channel = new WecomChannel(
+            binding.wecom.botId,
+            binding.wecom.secret,
+            (message) => { this.route("wecom", binding.wecom!.botId, binding, message); },
+            (action) => { void this.routeCard("wecom", binding.wecom!.botId, binding, action); },
+          );
+          channel.start();
+          wantedWecom.set(binding.wecom.botId, { channel, secret: binding.wecom.secret, targetKey: key });
         }
-        await existing?.channel.shutdown();
-        const channel = new WecomChannel(
-          binding.wecom.botId,
-          binding.wecom.secret,
-          (message) => { this.route("wecom", binding.wecom!.botId, binding, message); },
-          (action) => { void this.routeCard("wecom", binding.wecom!.botId, binding, action); },
-        );
-        channel.start();
-        wantedWecom.set(binding.wecom.botId, { channel, secret: binding.wecom.secret, targetKey: key });
       }
       if (binding.feishu) {
         const existing = this.feishu.get(binding.feishu.appId);
         if (existing && existing.secret === binding.feishu.appSecret && existing.targetKey === key) {
           wantedFeishu.set(binding.feishu.appId, existing);
-          continue;
+        } else {
+          existing?.channel.stop();
+          const channel = new FeishuChannel(
+            binding.feishu.appId,
+            binding.feishu.appSecret,
+            (message) => { this.route("feishu", binding.feishu!.appId, binding, message); },
+            (action) => this.routeCard("feishu", binding.feishu!.appId, binding, action),
+          );
+          channel.start();
+          wantedFeishu.set(binding.feishu.appId, { channel, secret: binding.feishu.appSecret, targetKey: key });
         }
-        existing?.channel.stop();
-        const channel = new FeishuChannel(
-          binding.feishu.appId,
-          binding.feishu.appSecret,
-          (message) => { this.route("feishu", binding.feishu!.appId, binding, message); },
-          (action) => this.routeCard("feishu", binding.feishu!.appId, binding, action),
-        );
-        channel.start();
-        wantedFeishu.set(binding.feishu.appId, { channel, secret: binding.feishu.appSecret, targetKey: key });
+      }
+      if (binding.telegram) {
+        const existing = this.telegram.get(key);
+        if (existing && existing.secret === binding.telegram.token && existing.targetKey === key) {
+          wantedTelegram.set(key, existing);
+        } else {
+          await existing?.channel.shutdown();
+          const channel: TelegramChannel = new TelegramChannel(
+            binding.telegram.token,
+            (message) => { this.route("telegram", channel.account ?? binding.telegram!.account ?? key, binding, message); },
+            (action) => this.routeCard("telegram", channel.account ?? binding.telegram!.account ?? key, binding, action),
+          );
+          channel.start();
+          wantedTelegram.set(key, { channel, secret: binding.telegram.token, targetKey: key });
+        }
       }
     }
     for (const [botId, entry] of this.wecom) {
@@ -564,10 +640,16 @@ export class ChannelManager {
       if (wantedFeishu.get(appId) === entry) continue;
       entry.channel.stop();
     }
+    for (const [entryKey, entry] of this.telegram) {
+      if (wantedTelegram.get(entryKey) === entry) continue;
+      await entry.channel.shutdown();
+    }
     this.wecom.clear();
     for (const [id, entry] of wantedWecom) this.wecom.set(id, entry);
     this.feishu.clear();
     for (const [id, entry] of wantedFeishu) this.feishu.set(id, entry);
+    this.telegram.clear();
+    for (const [id, entry] of wantedTelegram) this.telegram.set(id, entry);
   }
 
   private route(platform: ChannelPlatform, account: string, binding: ChannelBinding, message: ChannelInbound): void {
@@ -577,8 +659,8 @@ export class ChannelManager {
       try {
         await this.handle(platform, account, binding, message, key);
       } catch (error) {
-        const reason = error instanceof Error ? error.message : String(error);
-        console.error("[paseo-bot-chat] external message failed", error);
+        const reason = redactSecrets(error instanceof Error ? error.message : String(error));
+        console.error("[paseo-bot-chat] external message failed", reason);
         await message.reply(`发送失败 — ${reason}`).catch((replyError: unknown) => console.error("[paseo-bot-chat] couldn't report a channel error", replyError));
       }
     });
@@ -602,7 +684,7 @@ export class ChannelManager {
         await action.ack("已收到，正在处理…").catch((error: unknown) => console.warn("[paseo-bot-chat] couldn't acknowledge a card action", error));
         void this.handleBotCardAction(platform, account, action, botAction).catch(async (error: unknown) => {
           action.ok = false;
-          const reason = error instanceof Error ? error.message : String(error);
+          const reason = redactSecrets(error instanceof Error ? error.message : String(error));
           await action.ack(`处理失败 — ${reason}`).catch((ackError: unknown) => console.error("[paseo-bot-chat] couldn't report a card action error", ackError));
         });
       })();
@@ -647,7 +729,7 @@ export class ChannelManager {
   }
 
   private async sendTextToChat(platform: ChannelPlatform, account: string, chatId: string, text: string): Promise<void> {
-    const entry = platform === "wecom" ? this.wecom.get(account) : this.feishu.get(account);
+    const entry = this.channelEntry(platform, account);
     if (!entry) throw new Error("External chat is not connected.");
     await entry.channel.sendText(chatId, text);
   }
@@ -957,13 +1039,14 @@ export class ChannelManager {
     let roomDelivery: RoomDelivery | null = null;
 
     if (topic.kind === "new") {
-      if (!bot) throw new Error("这个话题没有可回复的 bot。");
-      agentId = await startChat(this.host, this.relay, bot, {
+      const chatBot = topic.botId ? values.bots.find((entry) => entry.id === topic.botId && !entry.archived) ?? null : bot;
+      if (!chatBot) throw new Error("这个话题没有可回复的 bot。");
+      agentId = await startChat(this.host, this.relay, chatBot, {
         prompt: text,
         title: `${platformLabel(conversation.platform)} · ${foldText(text, 40)}`,
         labels: {
           [CHANNEL_LABEL]: conversation.platform,
-          [CHANNEL_TARGET_LABEL]: targetKey(conversation.targetKind, conversation.targetId || bot.id),
+          [CHANNEL_TARGET_LABEL]: targetKey(conversation.targetKind, conversation.targetId || chatBot.id),
           [CHANNEL_CONVERSATION_LABEL]: conversation.externalChatId,
         },
         systemPromptSuffix: channelSystemSuffix(conversation.platform),
@@ -1167,6 +1250,7 @@ function emptyStatus(kind: ChannelTargetKind, id: string): ChannelStatus {
     targetId: id,
     wecom: { configured: false, state: "off", account: null, error: null },
     feishu: { configured: false, state: "off", account: null, error: null },
+    telegram: { configured: false, state: "off", account: null, error: null },
   };
 }
 
