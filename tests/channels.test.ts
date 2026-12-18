@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ChannelManager, listBotTopics, pickRoomBot } from "../server/channel-manager";
+import { setLocale } from "../server/i18n";
 import { decodeBotCardAction, encodeBotCardAction } from "../server/bot-cards";
 import { feishuButtonCard, feishuMenuCard } from "../server/feishu-channel";
 import { wecomButtonCard, wecomCardActionKey, wecomMenuCard } from "../server/wecom-channel";
@@ -29,6 +30,9 @@ const previousHome = process.env.PASEO_HOME;
 beforeEach(async () => {
   home = await mkdtemp(join(tmpdir(), "paseo-bot-chat-channels-"));
   process.env.PASEO_HOME = home;
+  // Existing assertions in this file describe the Chinese wording; keep that
+  // locale fixed here. New English cases set it explicitly.
+  setLocale("zh");
 });
 
 afterEach(async () => {
@@ -828,5 +832,28 @@ describe("external channel routing helpers", () => {
     await handle("帮我检查");
     expect(sends).toEqual(["chat-1:帮我检查"]);
     expect(replies[4]).toBe("已处理。");
+  });
+
+  it("renders help and scope status in English when Paseo's locale is English", async () => {
+    setLocale("en");
+    const settings = { read: async () => ({ status: "ready" as const, values, revision: "1" }) };
+    const host = new BotsHost(settings as never);
+    const manager = new ChannelManager(host, {} as never);
+    const replies: string[] = [];
+    const message = (text: string) => ({
+      id: `en-${text}`,
+      conversationId: "en-chat",
+      text,
+      ack: async () => {},
+      reply: async (value: string) => { replies.push(value); },
+    });
+    const binding = { targetKind: "global" as const, targetId: "global", wecom: null, feishu: null, telegram: null };
+    const handle = (text: string) => (manager as unknown as { handle: (...args: unknown[]) => Promise<void> }).handle("wecom", "account-en", binding, message(text), "wecom:account-en:global:global:en-chat");
+
+    await handle("/help");
+    expect(replies[0]).toContain("Available commands:");
+    expect(replies[0]).toContain("/chats — list rooms");
+    await handle("/current");
+    expect(replies[1]).toContain("Current scope: No scope selected");
   });
 });

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { decodeBotCardAction, encodeBotCardAction } from "../server/bot-cards";
 import type { ChannelInbound } from "../server/channel-inbound";
 import { ChannelManager } from "../server/channel-manager";
+import { setLocale } from "../server/i18n";
 import {
   channelSubscriptionsForAgent,
   listChannelBindings,
@@ -118,6 +119,8 @@ function createRpcBridge(manager: ChannelManager) {
 beforeEach(async () => {
   home = await mkdtemp(join(tmpdir(), "paseo-bot-chat-tg-"));
   process.env.PASEO_HOME = home;
+  // The C-series assertions describe the Chinese wording; English cases set it explicitly.
+  setLocale("zh");
 });
 
 afterEach(async () => {
@@ -1002,6 +1005,27 @@ describe("Telegram external chat", () => {
     expect(replies[5]).toContain("Daily");
     await handle("/new");
     expect(replies[6]).toContain("新的私聊");
+  });
+
+  it("C21-EN Telegram /new replies in English when Paseo's locale is English", async () => {
+    setLocale("en");
+    const host = fakeHost([makeBot({ id: "bot-1", name: "Alpha" })]);
+    const manager = new ChannelManager(host, {} as never);
+    activeManagers.push(manager);
+    const replies: string[] = [];
+    const binding = { targetKind: "global" as const, targetId: "global", wecom: null, feishu: null, telegram: null };
+    const handle = (text: string) =>
+      (manager as unknown as { handle: (...args: unknown[]) => Promise<void> }).handle(
+        "telegram",
+        "@cmd_bot",
+        binding,
+        { id: `en-${replies.length}`, conversationId: "9001", text, ack: async () => {}, reply: async (v: string) => { replies.push(v); } },
+        "telegram:@cmd_bot:global:global:9001",
+      );
+
+    await handle("/bots 1");
+    await handle("/new");
+    expect(replies[replies.length - 1]).toContain("new private chat");
   });
 
   it("C22 Telegram topic selection records subscription and send_external_message delivers", async () => {
