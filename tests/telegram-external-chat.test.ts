@@ -1645,8 +1645,13 @@ describe("Telegram external chat", () => {
     );
   });
 
-  it("C30 duplicate Telegram button click within 30s acks duplicate once", async () => {
-    setLocale("en");
+  for (const [locale, firstText, duplicateText] of [
+    ["en", "Received, working on it…", "Already received; no need to click again."],
+    ["zh", "已收到，正在处理…", "这个操作已经收到，无需重复点击。"],
+    ["pt", "Recebido, processando…", "Já recebido; não é preciso clicar de novo."],
+  ] as const) {
+    it(`C30 duplicate Telegram button click within 30s acks duplicate once (${locale})`, async () => {
+      setLocale(locale);
     const sentPrompts: string[] = [];
     const host = fakeHost([makeBot({ id: "bot-1" })]);
     host.attach({
@@ -1733,14 +1738,25 @@ describe("Telegram external chat", () => {
         calls.some(
           (call) =>
             call.method === "answerCallbackQuery"
+            && call.body.callback_query_id === "cq-dup-1"
+            && call.body.text === firstText,
+        ),
+      ).toBe(true),
+    );
+    await vi.waitFor(() =>
+      expect(
+        calls.some(
+          (call) =>
+            call.method === "answerCallbackQuery"
             && call.body.callback_query_id === "cq-dup-2"
-            && call.body.text === "Already received; no need to click again.",
+            && call.body.text === duplicateText,
         ),
       ).toBe(true),
     );
     await new Promise((resolve) => setTimeout(resolve, 25));
     expect(sentPrompts).toHaveLength(1);
-  });
+    });
+  }
 
   it("C31 Telegram menu button tokens resolve items and pagination", async () => {
     const bot = makeBot({ id: "bot-1", name: "MenuBot" });

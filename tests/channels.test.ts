@@ -869,4 +869,25 @@ describe("external channel routing helpers", () => {
     await handle("/current");
     expect(replies[1]).toContain("Current scope: No scope selected");
   });
+
+  it("renders help in Brazilian Portuguese when Paseo's locale is pt-BR", async () => {
+    setLocale("pt-BR");
+    const settings = { read: async () => ({ status: "ready" as const, values, revision: "1" }) };
+    const host = new BotsHost(settings as never);
+    const manager = new ChannelManager(host, {} as never);
+    const replies: string[] = [];
+    const message = (text: string) => ({
+      id: `pt-${text}`,
+      conversationId: "pt-chat",
+      text,
+      ack: async () => {},
+      reply: async (value: string) => { replies.push(value); },
+    });
+    const binding = { targetKind: "global" as const, targetId: "global", wecom: null, feishu: null, telegram: null };
+    const handle = (text: string) => (manager as unknown as { handle: (...args: unknown[]) => Promise<void> }).handle("wecom", "account-pt", binding, message(text), "wecom:account-pt:global:global:pt-chat");
+
+    await handle("/help");
+    expect(replies[0]).toContain("Comandos disponíveis:");
+    expect(replies[0]).toContain("/chats — listar salas");
+  });
 });

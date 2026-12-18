@@ -36,4 +36,17 @@ describe("AppI18n locale reporting", () => {
     expect(state.report).toHaveBeenCalledWith({ locale: "zh" });
     expect(state.report).toHaveBeenCalledTimes(2);
   });
+
+  it("reports pt-BR unchanged to the server", () => {
+    let tree!: ReactTestRenderer;
+    act(() => {
+      tree = create(<AppI18n>{null}</AppI18n>);
+    });
+    state.report.mockClear();
+    act(() => {
+      state.locale = "pt-BR";
+      tree.update(<AppI18n>{null}</AppI18n>);
+    });
+    expect(state.report).toHaveBeenCalledWith({ locale: "pt-BR" });
+  });
 });
