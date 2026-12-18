@@ -50,6 +50,12 @@ describe("daily log lines", () => {
     expect(redactSecrets("Bearer test-token-000000000000 and ghp_abcdefghijklmnopqrstuvwxyz")).toBe("Bearer [redacted] and [redacted]");
   });
 
+  it("redactSecrets masks Telegram bot tokens", () => {
+    expect(
+      redactSecrets("Telegram error 123456789:ABCdef_GHI-jklMNOpqrsTUVwxyz at https://api.telegram.org/bot123456789:ABCdef_GHI-jklMNOpqrsTUVwxyz/getUpdates"),
+    ).toBe("Telegram error [redacted] at https://api.telegram.org/bot[redacted]/getUpdates");
+  });
+
   it("briefs the newest line from each chat of the last two days", () => {
     const today = parseLog(
       "2026-09-27",
