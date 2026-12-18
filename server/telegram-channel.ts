@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { randomBytes } from "node:crypto";
 import { foldText, redactSecrets } from "../shared/activity";
 import type { ChannelState } from "../shared/channels";
@@ -240,7 +241,7 @@ function convertMarkdownV2(clean: string): string {
  * and ensures the encoded payload stays within the 4096-character Bot API limit.
  */
 export function formatTelegramMarkdownV2(raw: string): string {
-  const clean = stripUiAndAppFences(raw).trim() || "已完成。";
+  const clean = stripUiAndAppFences(raw).trim() || t("Finished.");
   const full = convertMarkdownV2(clean);
   if (full.length <= MAX_MESSAGE_LENGTH) return full;
 
@@ -426,17 +427,17 @@ export class TelegramChannel {
     const start = menu.page * menu.pageSize;
     const items = menu.items.slice(start, start + menu.pageSize);
     const totalPages = Math.max(1, Math.ceil(menu.items.length / menu.pageSize));
-    const body = `${menu.title}\n${items.map((label, index) => `${index + 1}. ${label}`).join("\n")}\n\n第 ${menu.page + 1}/${totalPages} 页`;
+    const body = `${menu.title}\n${items.map((label, index) => `${index + 1}. ${label}`).join("\n")}\n\n${t("Page {{page}} of {{total}}", { page: menu.page + 1, total: totalPages })}`;
     const row1 = items.map((_, index) => ({
       text: String(index + 1),
       callback_data: this.callbacks.register(`item:${start + index}`),
     }));
     const row2: { text: string; callback_data: string }[] = [];
     if (menu.page > 0) {
-      row2.push({ text: "上一页", callback_data: this.callbacks.register(`page:${menu.page - 1}`) });
+      row2.push({ text: t("Previous"), callback_data: this.callbacks.register(`page:${menu.page - 1}`) });
     }
     if ((menu.page + 1) * menu.pageSize < menu.items.length) {
-      row2.push({ text: "下一页", callback_data: this.callbacks.register(`page:${menu.page + 1}`) });
+      row2.push({ text: t("Next"), callback_data: this.callbacks.register(`page:${menu.page + 1}`) });
     }
     const inline_keyboard = [row1, ...(row2.length ? [row2] : [])].filter((row) => row.length > 0);
     await this.api("sendMessage", {
@@ -634,7 +635,7 @@ export class TelegramChannel {
     const data = query.data ?? "";
     const resolved = this.callbacks.resolve(data);
     if (!resolved) {
-      await this.answerCallbackQuery(query.id, "这个按钮已过期，请重新发送消息获取新按钮。").catch(() => {});
+      await this.answerCallbackQuery(query.id, t("This button has expired; send a new message to get fresh buttons.")).catch(() => {});
       return;
     }
 
@@ -657,7 +658,7 @@ export class TelegramChannel {
       ack: async (text) => {
         if (!answered) {
           await answerOnce(foldText(text, 180));
-          if (text !== "已收到，正在处理…" && text !== "这个操作已经收到，无需重复点击。") {
+          if (text !== t("Received, working on it…") && text !== t("Already received; no need to click again.")) {
             await this.sendText(conversationId, text);
           }
           return;
@@ -668,7 +669,7 @@ export class TelegramChannel {
 
     await this.onCardAction?.(action);
     if (!answered) {
-      await answerOnce(action.ok === false ? "操作失败" : "已翻页").catch(() => {});
+      await answerOnce(action.ok === false ? t("Action failed") : t("Page changed")).catch(() => {});
     }
   }
 

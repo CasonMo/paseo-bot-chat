@@ -223,6 +223,19 @@ describe("external channel routing helpers", () => {
     ]);
   });
 
+  it("builds menu cards in the locale Paseo reports", () => {
+    const menu = { kind: "topics" as const, title: "Choose a topic", items: ["a", "b", "c", "d", "e"], page: 0, pageSize: 4 };
+    setLocale("en");
+    expect(wecomMenuCard(menu).button_list?.map((button) => button.text)).toEqual(["1", "2", "3", "4", "Next"]);
+    const feishu = feishuMenuCard(menu) as { elements: { text?: { content?: string } }[] };
+    expect(feishu.elements[0]?.text?.content).toContain("Page 1 of 2");
+
+    setLocale("zh");
+    expect(wecomMenuCard(menu).button_list?.map((button) => button.text)).toEqual(["1", "2", "3", "4", "下一页"]);
+    const chinese = feishuMenuCard(menu) as { elements: { text?: { content?: string } }[] };
+    expect(chinese.elements[0]?.text?.content).toContain("第 1/2 页");
+  });
+
   it("round-trips generic card buttons and builds both card formats", () => {
     const button = { text: "同意", action: "approval:approve:12:34" };
     const key = encodeBotCardAction("agent-1", button);

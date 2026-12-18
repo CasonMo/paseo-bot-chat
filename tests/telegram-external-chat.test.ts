@@ -1646,6 +1646,7 @@ describe("Telegram external chat", () => {
   });
 
   it("C30 duplicate Telegram button click within 30s acks duplicate once", async () => {
+    setLocale("en");
     const sentPrompts: string[] = [];
     const host = fakeHost([makeBot({ id: "bot-1" })]);
     host.attach({
@@ -1733,7 +1734,7 @@ describe("Telegram external chat", () => {
           (call) =>
             call.method === "answerCallbackQuery"
             && call.body.callback_query_id === "cq-dup-2"
-            && call.body.text === "这个操作已经收到，无需重复点击。",
+            && call.body.text === "Already received; no need to click again.",
         ),
       ).toBe(true),
     );
