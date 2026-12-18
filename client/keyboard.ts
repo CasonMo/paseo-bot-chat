@@ -1,14 +1,14 @@
 import { useEffect, useState } from "react";
-import { Dimensions, Keyboard, LayoutAnimation, Platform, TurboModuleRegistry, NativeModules, type KeyboardEvent } from "react-native";
+import { Dimensions, Keyboard, LayoutAnimation, Platform, TurboModuleRegistry, NativeModules, type KeyboardEvent, type View } from "react-native";
 
 /** Paseo's keyboard shift (keyboard/shift/internal/policy.ts): iOS heights below this are the predictive bar alone. */
-const IOS_KEYBOARD_MIN_HEIGHT = 120;
+const KEYBOARD_MIN_HEIGHT = 120;
 
 /** Keyboard height from an iOS frame event: 0 when the frame is off screen (hidden or undocked below the fold) or only the accessory bar. */
 function iosKeyboardHeight(event: Pick<KeyboardEvent, "endCoordinates">, screenHeight: number): number {
   const { height, screenY } = event.endCoordinates;
   if (!(height > 0) || (Number.isFinite(screenY) && screenY >= screenHeight)) return 0;
-  return height < IOS_KEYBOARD_MIN_HEIGHT ? 0 : height;
+  return height < KEYBOARD_MIN_HEIGHT ? 0 : height;
 }
 
 /**
@@ -53,6 +53,15 @@ export function useKeyboardHeight(): number {
 
 // ---------------------------------------------------------------- safe area
 
+/** Measure Paseo's reserved space on the unexpanded frame, ignoring subpixel rounding and keyboard-sized gaps. */
+export function measureHostBottom(frame: View | null, onChange: (bottom: number) => void) {
+  frame?.measureInWindow((_x, y, _width, height) => {
+    if (height <= 0) return;
+    const gap = Dimensions.get("window").height - (y + height);
+    onChange(gap >= 1 && gap < KEYBOARD_MIN_HEIGHT ? gap : 0);
+  });
+}
+
 type SafeAreaModule = { getConstants?: () => { initialWindowMetrics?: { insets?: { bottom?: number } } | null } };
 let initialBottomInset: number | null | undefined;
 
@@ -72,10 +81,8 @@ function readInitialBottomInset(): number | null {
 }
 
 /**
- * Bottom safe-area inset below the composer while the keyboard is closed. Paseo's
- * dock pads `insets.bottom` (composer/dock/index.native.tsx). Plugins get no insets
- * API, so this reads the app's startup metrics and otherwise infers the iPhone home
- * indicator from the screen (every iPhone with one is at least 812pt tall).
+ * Older hosts leave the screen edge to the plugin. Fall back to the app's
+ * startup metrics or the iPhone home indicator when the module is unavailable.
  */
 export function homeIndicatorInset(): number {
   if (Platform.OS === "web") return 0;

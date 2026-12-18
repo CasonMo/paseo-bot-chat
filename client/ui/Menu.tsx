@@ -89,11 +89,15 @@ export function MenuProvider({ colors, compact, children }: { colors: Colors; co
   const root = useRef<View>(null);
   const close = useCallback(() => setSpec(null), []);
   const open = useCallback((next: MenuSpec) => {
+    if (compact) {
+      setSpec(next);
+      return;
+    }
     void measureAnchor(root).then((rect) => {
       if (rect) setOrigin(rect);
       setSpec(next);
     });
-  }, []);
+  }, [compact]);
   const api = useMemo(() => ({ open, close }), [open, close]);
 
   useEffect(() => {

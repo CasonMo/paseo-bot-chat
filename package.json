@@ -34,7 +34,7 @@
     "vitest": "^4.1.11",
     "zod": "^4.4.3"
   },
-  "description": "Personal bots and room tasks for Paseo: instructions, a model, memory, routines, teams, skills, MCP tools and connected apps.",
+  "description": "Personal bots and collaborative rooms for Paseo. Chat, delegate room tasks, connect WeCom and Feishu, and manage memory, routines, skills and tools.",
   "license": "MIT",
   "homepage": "https://github.com/CasonMo/paseo-bot-chat#readme",
   "repository": {

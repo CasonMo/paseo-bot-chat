@@ -352,7 +352,7 @@ export const appsDisconnectRpc = defineRpc({
  */
 export const mountRpc = defineRpc({
   name: "bots.mount",
-  input: z.object({ botId: BotId, agentId: z.uuid() }),
+  input: z.object({ botId: BotId, agentId: z.uuid(), room: z.object({ roomId: z.string().min(1).max(100), threadId: z.string().min(1).max(200) }).optional() }),
   output: z.object({ tools: McpServerConfigSchema, apps: McpServerConfigSchema.nullable() }),
 });
 
@@ -414,6 +414,7 @@ export const commandRemoveRpc = defineRpc({
 
 const RoomId = z.string().min(1).max(100);
 const TaskId = z.string().regex(/^task-[a-z0-9]+$/);
+const TaskStart = z.object({ requestKey: z.string().trim().min(1).max(100), sourceThreadId: z.string().min(1).max(200).nullable(), sourceAgentId: z.string().min(1).max(200).nullable() });
 
 /** The task ledger of one room, or every room when roomId is omitted. */
 export const groupTasksRpc = defineRpc({
@@ -424,7 +425,13 @@ export const groupTasksRpc = defineRpc({
 
 export const groupTaskCreateRpc = defineRpc({
   name: "bots.group-tasks.create",
-  input: z.object({ roomId: RoomId, title: z.string().trim().min(1).max(200), brief: z.string().max(4000).optional(), assigneeBotId: z.string().min(1).max(100).nullable() }),
+  input: z.object({ roomId: RoomId, title: z.string().trim().min(1).max(200), brief: z.string().max(4000).optional(), assigneeBotId: z.string().min(1).max(100).nullable(), start: TaskStart.optional() }),
+  output: z.object({ task: GroupTaskSchema }),
+});
+
+export const groupTaskStartRpc = defineRpc({
+  name: "bots.group-tasks.start",
+  input: TaskStart.extend({ id: TaskId }),
   output: z.object({ task: GroupTaskSchema }),
 });
 
@@ -436,6 +443,7 @@ export const groupTaskUpdateRpc = defineRpc({
     threadId: z.string().min(1).max(200).nullable().optional(),
     assigneeBotId: z.string().min(1).max(100).nullable().optional(),
     note: z.string().max(1000).optional(),
+    hideThreadId: z.string().min(1).max(200).optional(),
   }),
   output: z.object({ task: GroupTaskSchema }),
 });

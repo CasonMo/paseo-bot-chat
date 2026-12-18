@@ -1,8 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
-import { BOT_SCREENS, chatScreen, chatSelectionKey, libraryScreen, libraryTarget, rememberStartedChat, startedChat, claimAutomaticChat, retryAutomaticChat, resolveBotScreen, parentScreen, teamMapScreen, pinnedBotScreen } from "../client/screen-navigation";
+import { BOT_SCREENS, chatScreen, chatSelectionKey, libraryScreen, libraryTarget, rememberStartedChat, startedChat, claimAutomaticChat, retryAutomaticChat, resolveBotScreen, parentScreen, teamMapScreen, pinnedBotScreen, roomScreen } from "../client/screen-navigation";
 import type { LibraryTarget } from "../client/navigation";
 
 describe("mobile screen navigation", () => {
+  it("puts a room and its topic on the host navigation stack", () => {
+    expect(roomScreen("room-1", "topic-1", "Room")).toEqual({ screenId: "bot-room", params: { roomId: "room-1", threadId: "topic-1", title: "Room" } });
+    expect(BOT_SCREENS.some((screen) => screen.id === "bot-room")).toBe(true);
+    expect(parentScreen("bot-room", { roomId: "room-1" })?.target).toEqual({ screenId: "bots" });
+  });
   it("keeps pending chat identity through layout rebuilds but separates hosts, bots and drafts", () => {
     const pending = chatSelectionKey("host-a", { botId: "bot-a", chatId: null }, "draft-a");
     expect(chatSelectionKey("host-a", { botId: "bot-a", chatId: null }, "draft-a")).toBe(pending);

@@ -1,7 +1,7 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import { Icon, useToast } from "@getpaseo/plugin/client/ui";
+import { useToast } from "@getpaseo/plugin/client/ui";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { Pressable, Text, View, type LayoutRectangle } from "react-native";
+import { Text, View, type LayoutRectangle } from "react-native";
 import type { toWire } from "../shared/attachments";
 import type { Bot } from "../shared/bot";
 import { displayTitle } from "../shared/chat";
@@ -19,6 +19,7 @@ import type { BotHost } from "./data";
 import { errorText, nativeTokens } from "./native";
 import { ui } from "./typography";
 import { measureAnchor } from "./ui/Menu";
+import type { MenuEntry } from "./ui/Menu";
 import { listenForFind } from "./web";
 import type { ChatState } from "./useChat";
 import { HeaderButton } from "./ui/HeaderButton";
@@ -34,9 +35,8 @@ export interface ChatPaneProps {
   chat: ChatState;
   chatId: string | null;
   panelOpen: boolean;
-  hostHeader?: boolean;
   layout: { compact: boolean; platform: "ios" | "android" | "web" };
-  keyboardOpen: boolean;
+  bottomInset: number;
   /** Bumps when Paseo's font sizes change, so list rows re-render. */
   typeVersion: number;
   /** The team the AdminBot chat is currently scoped to. */
@@ -45,7 +45,7 @@ export interface ChatPaneProps {
   processExpanded?: boolean;
   onBack?(): void;
   /** Opens the bot menu anchored to the header's "···" button. */
-  onBotMenu(anchor: LayoutRectangle | null): void;
+  onBotMenu(anchor: LayoutRectangle | null, extra?: { title?: string; entries: MenuEntry[] }): void;
   onTogglePanel(): void;
   /** Creates the chat with its first message. */
   onStart(message: OutgoingMessage): Promise<void>;
@@ -61,7 +61,7 @@ export interface OutgoingMessage {
   attachments: ReturnType<typeof toWire>["attachments"];
 }
 
-export function ChatPane({ colors, bot, host, chat, chatId, panelOpen, layout, keyboardOpen, typeVersion, teamBadge = null, processExpanded = false, hostHeader = false, onBack, onBotMenu, onTogglePanel, onStart, onOpenChat, onOpenBotChat }: ChatPaneProps) {
+export function ChatPane({ colors, bot, host, chat, chatId, panelOpen, layout, bottomInset, typeVersion, teamBadge = null, processExpanded = false, onBack, onBotMenu, onTogglePanel, onStart, onOpenChat, onOpenBotChat }: ChatPaneProps) {
   const running = chat.agent?.status === "running" || chat.agent?.status === "initializing";
   const pendingKey = `${host.key}:${bot.id}:${chatId ?? "new"}`;
   const pending = useSyncExternalStore(subscribePending, () => pendingFor(pendingKey), () => pendingFor(pendingKey));
@@ -100,7 +100,6 @@ export function ChatPane({ colors, bot, host, chat, chatId, panelOpen, layout, k
       <Header
         colors={colors}
         bot={bot}
-        hostHeader={hostHeader}
         title={title}
         subtitle={bot.name}
         teamBadge={teamBadge}
@@ -130,7 +129,7 @@ export function ChatPane({ colors, bot, host, chat, chatId, panelOpen, layout, k
           revealBookmark={revealBookmark} onRevealComplete={() => setRevealBookmark(null)}
           {...(host.isLocal ? { botId: bot.id } : {})} />
       )}
-      <Composer colors={colors} bot={bot} host={host} agentId={chatId} agent={chat.agent} running={running} layout={layout} keyboardOpen={keyboardOpen} quoted={quoted} onClearQuote={() => setQuoted(null)} onStart={onStart} onMessageState={onMessageState} />
+      <Composer colors={colors} bot={bot} host={host} agentId={chatId} agent={chat.agent} running={running} layout={layout} bottomInset={bottomInset} quoted={quoted} onClearQuote={() => setQuoted(null)} onStart={onStart} onMessageState={onMessageState} />
       {bookmarksOpen ? <BookmarksSheet colors={colors} botName={bot.name} bookmarks={saved.bookmarks} onOpen={openBookmark} onRemove={(bookmark) => void saved.change(bookmark, false)} onClose={() => setBookmarksOpen(false)} /> : null}
     </View>
   );
@@ -149,9 +148,8 @@ interface HeaderProps {
   hostBadge: string | null;
   compact: boolean;
   panelOpen: boolean;
-  hostHeader?: boolean;
   onBack?(): void;
-  onMenu(anchor: LayoutRectangle | null): void;
+  onMenu(anchor: LayoutRectangle | null, extra?: { title?: string; entries: MenuEntry[] }): void;
   onTogglePanel(): void;
   /** Opens or closes find in chat; absent while there's nothing to find. */
   onFind?: () => void;
@@ -159,26 +157,46 @@ interface HeaderProps {
 }
 
 // Paseo's workspace header (components/headers/screen-header.tsx, workspace-screen.tsx):
-// 36 high on desktop with the title (weight 300) and project name inline; 56 on phones
-// with the title (weight 400) over a 12pt subtitle row. Icon buttons are 26 (desktop) or
-// 32 (phones) with 16pt glyphs; the back arrow is Paseo's BackHeader (ArrowLeft 20, 44pt box).
-function Header({ colors, bot, title, subtitle, teamBadge, hostBadge, compact, panelOpen, onBack, onMenu, onTogglePanel, onFind, onBookmarks, hostHeader }: HeaderProps) {
+// 48 high with the title and a subtitle on desktop. On phones it becomes one 48pt row:
+// list entry, avatar, title, search and a More menu that holds saved messages and the
+// bot actions. Icon buttons are 44pt touch targets on phones.
+function Header({ colors, bot, title, subtitle, teamBadge, hostBadge, compact, panelOpen, onBack, onMenu, onTogglePanel, onFind, onBookmarks }: HeaderProps) {
   const tokens = nativeTokens(colors);
   const menuButton = useRef<View>(null);
   const openMenu = () => void measureAnchor(menuButton).then(onMenu);
+  const openMore = () =>
+    void measureAnchor(menuButton).then((anchor) =>
+      onMenu(anchor, {
+        title: t("More"),
+        entries: [{ label: t("Saved messages"), icon: "Bookmark", onSelect: onBookmarks }],
+      }),
+    );
   const separator = <Text style={{ fontSize: ui(12), color: tokens.foregroundExtraMuted }}> · </Text>;
+  if (compact) {
+    return (
+      <View testID="chat-header" style={{ height: 48, flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 4, borderBottomWidth: 1, borderBottomColor: colors.border, backgroundColor: colors.surface0 }}>
+        {onBack ? <HeaderButton colors={colors} compact icon="List" label={t("Open chat list")} onPress={onBack} /> : null}
+        <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 6 }}>
+          <Avatar avatar={bot.avatar} size={28} pictureFrame={{ imageSize: 26, backgroundColor: colors.surface1, borderColor: colors.border }} />
+          <Text testID="chat-title" numberOfLines={1} style={{ minWidth: 0, flexShrink: 1, fontSize: ui(15), fontWeight: "600", letterSpacing: -0.1, color: colors.foreground }}>
+            {title}
+          </Text>
+          {teamBadge ? (
+            <View testID="chat-team-badge" style={{ minWidth: 0, maxWidth: "42%", flexShrink: 1, paddingHorizontal: 6, paddingVertical: 1, borderRadius: 999, backgroundColor: colors.surface1, borderWidth: 1, borderColor: colors.border }}>
+              <Text numberOfLines={1} style={{ fontSize: ui(10), letterSpacing: 0.2, color: colors.accent }}>{teamBadge}</Text>
+            </View>
+          ) : null}
+        </View>
+        {onFind ? <HeaderButton colors={colors} compact icon="Search" label={t("Find in chat")} onPress={onFind} /> : null}
+        <View ref={menuButton} collapsable={false}>
+          <HeaderButton colors={colors} compact icon="Ellipsis" label={t("More")} onPress={openMore} />
+        </View>
+      </View>
+    );
+  }
   return (
-    <View style={{ height: compact ? (hostHeader ? 48 : 58) : 48, flexDirection: "row", alignItems: "center", gap: compact ? 6 : 10, paddingHorizontal: compact ? (hostHeader ? 12 : 6) : 12, borderBottomWidth: 1, borderBottomColor: colors.border, backgroundColor: colors.surface0 }}>
-      {onBack && !hostHeader ? (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={t("Back to bots")}
-          onPress={onBack}
-          style={({ pressed }) => ({ padding: compact ? 12 : 8, borderRadius: 8, backgroundColor: pressed ? tokens.interactionHighlight : "transparent" })}
-        >
-          <Icon name="ArrowLeft" size={20} color={colors.foregroundMuted} />
-        </Pressable>
-      ) : null}
+    <View testID="chat-header" style={{ height: 48, flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 12, borderBottomWidth: 1, borderBottomColor: colors.border, backgroundColor: colors.surface0 }}>
+      {onBack ? <HeaderButton colors={colors} compact={false} icon="ArrowLeft" label={t("Back to bots")} onPress={onBack} /> : null}
       <Avatar avatar={bot.avatar} size={30} pictureFrame={{ imageSize: 28, backgroundColor: colors.surface1, borderColor: colors.border }} />
       <View style={{ minWidth: 0, flexShrink: 1, gap: 1 }}>
         <View style={{ minWidth: 0, flexDirection: "row", alignItems: "center", gap: 6 }}>
@@ -186,36 +204,27 @@ function Header({ colors, bot, title, subtitle, teamBadge, hostBadge, compact, p
             {title}
           </Text>
           {teamBadge ? (
-            <View style={{ minWidth: 0, maxWidth: compact ? 120 : 240, flexShrink: 1, paddingHorizontal: 7, paddingVertical: 1, borderRadius: 999, backgroundColor: colors.surface1, borderWidth: 1, borderColor: colors.border }}>
+            <View style={{ minWidth: 0, maxWidth: 240, flexShrink: 1, paddingHorizontal: 7, paddingVertical: 1, borderRadius: 999, backgroundColor: colors.surface1, borderWidth: 1, borderColor: colors.border }}>
               <Text numberOfLines={1} style={{ fontSize: ui(10), letterSpacing: 0.2, color: colors.accent }}>{teamBadge}</Text>
             </View>
           ) : null}
         </View>
-        {hostHeader ? null : (
-          <Text numberOfLines={1} style={{ fontSize: ui(12), color: colors.foregroundMuted }}>
-            {subtitle}
-            {hostBadge ? separator : null}
-            {hostBadge}
-            {bot.model ? ` · ${bot.model.split("/").pop()}` : ""}
-          </Text>
-        )}
+        <Text numberOfLines={1} style={{ fontSize: ui(12), color: colors.foregroundMuted }}>
+          {subtitle}
+          {hostBadge ? separator : null}
+          {hostBadge}
+          {bot.model ? ` · ${bot.model.split("/").pop()}` : ""}
+        </Text>
       </View>
-      {compact ? null : (
-        <View ref={menuButton} collapsable={false}>
-          <HeaderButton colors={colors} compact={false} icon="Ellipsis" label={t("Bot actions")} onPress={openMenu} />
-        </View>
-      )}
+      <View ref={menuButton} collapsable={false}>
+        <HeaderButton colors={colors} compact={false} icon="Ellipsis" label={t("Bot actions")} onPress={openMenu} />
+      </View>
       <View style={{ flex: 1 }} />
-      {compact ? (
-        <View ref={menuButton} collapsable={false}>
-          <HeaderButton colors={colors} compact icon="Ellipsis" label={t("Bot actions")} onPress={openMenu} />
-        </View>
-      ) : null}
-      {onFind ? <HeaderButton colors={colors} compact={compact} icon="Search" label={t("Find in chat")} onPress={onFind} /> : null}
-      <HeaderButton colors={colors} compact={compact} icon="Bookmark" label={t("Saved messages")} onPress={onBookmarks} />
+      {onFind ? <HeaderButton colors={colors} compact={false} icon="Search" label={t("Find in chat")} onPress={onFind} /> : null}
+      <HeaderButton colors={colors} compact={false} icon="Bookmark" label={t("Saved messages")} onPress={onBookmarks} />
       {/* On desktop the open panel owns its close button, so the toggle hides (workspace-explorer-toggle.tsx). */}
-      {compact || !panelOpen ? (
-        <HeaderButton colors={colors} compact={compact} icon="PanelRight" label={t("Show bot settings")} expanded={panelOpen} onPress={onTogglePanel} />
+      {!panelOpen ? (
+        <HeaderButton colors={colors} compact={false} icon="PanelRight" label={t("Show bot settings")} expanded={panelOpen} onPress={onTogglePanel} />
       ) : null}
     </View>
   );

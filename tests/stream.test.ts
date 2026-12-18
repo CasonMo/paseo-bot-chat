@@ -17,6 +17,17 @@ import {
   toolIcon,
   toolLabel,
 } from "../shared/tools";
+import { relayStopMessage } from "../client/chat/stream/relay-stop-text";
+
+describe("relay stop messages", () => {
+  it("describes the per-chain speaking limit and the shared per-turn dispatch budget", () => {
+    expect(relayStopMessage("visits", "Ben")).toContain("speaking limit");
+    expect(relayStopMessage("visits", "Ben")).not.toMatch(/already spoke/i);
+    const fanout = relayStopMessage("fanout", null);
+    expect(fanout).toContain("at most 3 members");
+    expect(fanout).not.toMatch(/mention/i);
+  });
+});
 
 let seq = 0;
 function entry(item: StreamEntry["item"], options: { at?: number; turnId?: string; provider?: string; seqStart?: number } = {}): StreamEntry {
@@ -172,6 +183,12 @@ describe("turn footers", () => {
     expect(layout.items[1]!.footer).toMatchObject({ copy: "done", durationMs: 8000 });
   });
 
+  it("renders task updates in the source topic", () => {
+    const card = { taskId: "task-1", title: "Prepare notes", roomId: "room-1", threadId: "task-thread", botId: "bot-1", agentId: "task-agent", state: "finished", taskStatus: "doing", result: "Finished work", error: null, note: null };
+    const rows = buildRows([entry({ type: "plugin", pluginId: "paseo-bot-chat", id: "task-run:run-1", kind: "room-task-run", version: 1, data: card })], false);
+    expect(rows).toEqual([expect.objectContaining({ kind: "task-run", card })]);
+  });
+
   it("keeps Generative UI text and shows a fallback for its blocks", () => {
     const rows = buildRows(
       [
@@ -320,6 +337,32 @@ describe("find in chat", () => {
     const matched = findRows(items, "invoice").map((index) => items[index]!.row.kind);
     expect(matched).toEqual(["user", "assistant"]);
     expect(findRows(items, "")).toEqual([]);
+  });
+});
+
+describe("relay limit notices", () => {
+  it("turns a stopped-relay plugin card into a visible warning row", () => {
+    const rows = buildRows([
+      entry({ type: "plugin", id: "relay-stop:x", pluginId: "paseo-bot-chat", kind: "group-relay-stop", version: 1, data: { roomId: "room-1", reason: "depth", targetName: "Ben" } }),
+    ], false);
+    expect(rows).toEqual([expect.objectContaining({ kind: "relay-stop", reason: "depth", targetName: "Ben" })]);
+  });
+});
+
+describe("projected agent messages", () => {
+  it("renders a source-agent message tool call as a user message row", () => {
+    const rows = buildRows([
+      entry({
+        type: "tool_call",
+        callId: "paseo-agent-message:abc",
+        name: "agent_message",
+        status: "completed",
+        error: null,
+        agentMessage: { event: "message", sender: { id: "agent-1" }, text: "【群成员消息】\n\nhi" },
+        detail: { type: "plain_text", text: "【群成员消息】\n\nhi" },
+      }),
+    ], false);
+    expect(rows).toEqual([expect.objectContaining({ kind: "user", text: "【群成员消息】\n\nhi" })]);
   });
 });
 

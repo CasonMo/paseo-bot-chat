@@ -3,7 +3,7 @@ import { useEffect, type ReactNode } from "react";
 import { View } from "react-native";
 import { z } from "zod";
 import { BotsSurface } from "./client/BotsSurface";
-import { BOT_SCREENS, resolveBotScreen } from "./client/screen-navigation";
+import { BOT_SCREENS, resolveBotScreen, roomScreen } from "./client/screen-navigation";
 import { NativeConnectCard } from "./client/chat/stream/ConnectCard";
 import { ProposalCard } from "./client/chat/stream/ProposalCard";
 import { RoutineRunCard } from "./client/chat/stream/RoutineRunCard";
@@ -12,6 +12,10 @@ import { InteractionRecovery } from "./client/chat/stream/InteractionRecovery";
 import { INTERACTION_CARD, InteractionIdSchema, InteractionSchema, interactionIdOf } from "./shared/interaction";
 import { HandoffCard } from "./client/chat/stream/HandoffCard";
 import { HANDOFF_CARD, HandoffCardSchema } from "./shared/handoff";
+import { TASK_RUN_CARD, TaskRunCardSchema } from "./shared/group-tasks";
+import { TaskRunCard } from "./client/chat/stream/TaskRunCard";
+import { GROUP_RELAY_STOP_CARD, GroupRelayStopSchema } from "./shared/group-chat";
+import { RelayStopNotice } from "./client/chat/stream/RelayStopNotice";
 import { requestIntent } from "./client/intent";
 import { RoutinesScreen } from "./client/RoutinesScreen";
 import { BOT_TEAM_SIDEBAR_ICON, PaseoBotTeamSidebar } from "./client/PaseoSidebar";
@@ -144,6 +148,16 @@ export default function contribute(client: PluginClientContext) {
     ...HANDOFF_CARD,
     schema: HandoffCardSchema,
     Component: ({ item, theme, layout }) => <AppI18n><HandoffCard colors={theme.colors} compact={layout.compact} card={item.data} onOpenChat={(botId, chatId) => client.openScreen({ screenId: "bot-chat", params: { botId, chatId } })} /></AppI18n>,
+  });
+  client.addTimelineRenderer({
+    ...TASK_RUN_CARD,
+    schema: TaskRunCardSchema,
+    Component: ({ item, theme }) => <AppI18n><TaskRunCard colors={theme.colors} card={item.data} onOpen={() => client.openScreen(roomScreen(item.data.roomId, item.data.threadId, item.data.title))} /></AppI18n>,
+  });
+  client.addTimelineRenderer({
+    ...GROUP_RELAY_STOP_CARD,
+    schema: GroupRelayStopSchema,
+    Component: ({ item, theme }) => <AppI18n><RelayStopNotice colors={theme.colors} notice={item.data} /></AppI18n>,
   });
   return removeTooltips;
 }

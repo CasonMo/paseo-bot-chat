@@ -4,7 +4,11 @@
 
 # Bot Chat
 
-Bots and group rooms for [Paseo](https://paseo.sh), installed from its plugin registry or this checkout.
+Bot Chat brings personal bots and collaborative group rooms together in Paseo. Chat, delegate tasks in room topics, connect WeCom and Feishu, and manage each bot’s memory, routines, skills, and tools.
+
+Bot Chat 将个人 Bot 与协作群聊整合到 Paseo 中。你可以开展对话、在群聊话题中派发任务、连接企微和飞书，并管理每个 Bot 的记忆、定时任务、技能与工具。
+
+Install Bot Chat from the [Paseo](https://paseo.sh) plugin registry or this checkout.
 
 Bot Chat keeps the useful parts of `paseo-bots` and rebuilds the chat surface around
 room-style chats.
@@ -13,11 +17,15 @@ room-style chats.
 
 Synthetic UI renders with example data:
 
-![Transparent robot portraits, team marks and the plugin icon](assets/screenshots/identity.png)
+![Bot Chat workbench with the Demo team and its Planner, Builder and Reviewer bots](assets/screenshots/identity.png)
 
-![Group room with robot portraits and a mosaic of member avatars](assets/screenshots/launch-room.png)
+![Launch planning group room with several bots and topic switching](assets/screenshots/launch-room.png)
 
-![Private bot chat](assets/screenshots/private-queue.png)
+![Planner private chat with synthetic messages and a queued message](assets/screenshots/private-queue.png)
+
+![Room task panel with a permission wait, a completed result and source topic links](assets/screenshots/room-tasks.png)
+
+![Narrow-screen composer with synthetic attachments and the Add image / Upload file menu](assets/screenshots/mobile-attachments.png)
 
 - Private bot chats with attachments, images, drafts, queues, approvals and memory. Unsent drafts persist per device across chats, rooms and plugin switches.
 - While a bot is working, new messages queue on the host, so every connected device sees the same queue. Each queued message has a Steer action that sends only that message into the current turn; Stop cancels the turn.
@@ -36,8 +44,9 @@ Synthetic UI renders with example data:
 - Rooms created from a team appear only under that team's tab; rooms without a team stay global.
 - Import existing Paseo project agents as compressed context: pick only the conversations you want, preview the AI-generated full-timeline and recent summaries, then create or choose a room. The room gets one seed message with each source agent id; `read_paseo_agent` can pull missing details later.
 - In a room, busy bots queue a new message while idle bots process it immediately; the queue is shared across devices, and each queued message can be steered independently.
-- When a room member hands work to another member with `ask_bot`, the requesting bot is woken with the result when that turn finishes; if the requester is busy, the update waits until it is idle.
-- Room tasks: a shared ledger per room. Each task has a title, brief, assignee, status and its own task topic; bots can create tasks and report progress. Bot-created tasks get their topic when the room is next opened.
+- When a room member hands work to another member with `ask_bot`, the requesting bot is woken with the result when that turn finishes; if the requester is busy, the update waits until it is idle. Mention relays, room `ask_bot` calls and completion updates share one bounded chain (three deliveries per turn, six delegation steps, two replies to the requester, two turns per bot), so long workflows continue while loops show a visible stop notice. A turn batched from several peer prompts is checked against every source chain before a mention is allowed, and `ask_bot` is disabled for that turn. Room handoff completions are durable: a late `turn.after` is read by turn id across paginated whole turns, timeline failures persist a retryable capture, a missing turn id recovers only from a settled turn by delivery hash and marks the outcome unknown, and attach/retry scans pending members across bounded pages with restart-safe cursors. Confirmed-gone members or rooms clear their pending requests, while uncertain send failures keep a persisted send intent and retry with the same message id. On Paseo 0.19.0+, agent-sourced sends are admitted to the persistent queue by message id and request fingerprint: `accepted` means durably queued rather than already dispatched, and dispatch writes the completed receipt. A pending receipt (`agent_request_outcome_unknown`) stays pending for timeline recovery rather than being guessed or dropped; an `ask_bot` send with an uncertain outcome returns a `check_chat` handle and "do not send it again" guidance while keeping its turn fan-out slot.
+- Room tasks: a shared ledger per room. Assign one bot, then create and start a task or start an existing task. Its topic, execution state, permission waits and result appear in the room even when the app was closed. The ledger's topic is authoritative (a missing projection is loaded safely, never duplicated or overwritten), and a topic kept after deleting its task can still be deleted. The source topic gets an update card linking to the task, and the panel links back to the source; delivery problems to a deleted/archived source show a visible error. Slow runs do not block other queued runs, and delayed answers recover by exact turn. The assignee or user confirms the task status. Room leads can also use `create_task` with `start_now` and a stable `request_key`. Routines run on schedules or webhooks; room tasks track work dispatched in a room.
+- On phones, private chats and room topics use Paseo's screen navigation with one 48pt header row: the list icon opens the list, and Paseo Back can return to the conversation; switching topics in a routed room updates the route. A room header opens its configured members and task panel, and saved messages and bot settings live under More. The list and chat backgrounds extend to the bottom edge, with controls above the home indicator. On the web, touch momentum keeps the reading anchor and follow state current, and reaching the bottom accounts for the footer height.
 - A default global **AdminBot**, pinned at the top: it knows the whole roster and
   manages bots, teams and rooms by proposal, including creating, renaming,
   changing members of and deleting rooms. A bot it creates while a team is open
@@ -54,14 +63,14 @@ Synthetic UI renders with example data:
 - `@bot` / `@everyone` routing with an autocomplete list.
 - Bot-to-bot work asked for inside a room runs in that room's topic; only work handed to a bot outside the room opens a private delegation chat, which stays out of that bot's chat list.
 - Per-bot approvals and stop controls inside a room.
-- Images and files in room and private composers.
+- In a private chat or room, tap **+** at the bottom left to **Add image** or **Upload file**. Review the attachments and tap Send. If the photo library is unavailable, select an image through the file picker.
 - Existing bot approval modes are applied to old agents when a chat is opened.
 - One-click import of bots, teams and old rooms from the sibling `paseo-bots`
   installation; the old installation is only read.
 
 ## Install
 
-Requires Paseo 0.18.2 or newer.
+Requires Paseo 0.19.0 or newer.
 
 From the Paseo plugin registry:
 

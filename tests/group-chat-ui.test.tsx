@@ -7,7 +7,13 @@ import { clearGroupQueue, enqueueGroupMessage, takeGroupQueuedMessage } from "..
 import type { Bot, GroupChat, GroupChatThread } from "../shared/bot";
 import { makeBot } from "./helpers";
 
-const uiState = vi.hoisted(() => ({ api: null as unknown, running: false, busyAgents: [] as string[], unknownAgents: [] as string[], errorAgents: [] as string[], retry: vi.fn(), hasOlder: false, loadOlder: vi.fn(), scrollToEnd: vi.fn() }));
+const uiState = vi.hoisted(() => ({
+  api: null as unknown, running: false, busyAgents: [] as string[], unknownAgents: [] as string[], errorAgents: [] as string[],
+  retry: vi.fn(), hasOlder: false, loadingOlder: false, loadOlder: vi.fn(), scrollToEnd: vi.fn(), scrollTo: vi.fn(),
+  loadingOlderAgents: [] as string[],
+  entries: [] as unknown[],
+  roomAnchor: null as { key: string; offset: number } | null, rowOffset: null as number | null, scrollBy: [] as number[],
+}));
 const draftStore = vi.hoisted(() => ({ get: () => null, set: () => {}, load: async () => {}, subscribe: () => () => {}, flush: async () => {} }));
 const hydratedKeys = vi.hoisted(() => new Set<string>());
 
@@ -33,7 +39,7 @@ vi.mock("@getpaseo/plugin/client/ui", async () => {
     TextInput: "TextInput",
     useToast: () => ({ error: vi.fn() }),
     ScrollView: React.forwardRef((props: object, ref) => {
-      React.useImperativeHandle(ref, () => ({ scrollToEnd: uiState.scrollToEnd }));
+      React.useImperativeHandle(ref, () => ({ scrollToEnd: uiState.scrollToEnd, scrollTo: uiState.scrollTo }));
       return React.createElement("ScrollView", props);
     }),
   };
@@ -44,7 +50,7 @@ vi.mock("../client/useChat", () => ({
   useChat: (_api: unknown, agentId: string | null) => {
     const unknown = !!agentId && uiState.unknownAgents.includes(agentId);
     const running = uiState.running || (!!agentId && uiState.busyAgents.includes(agentId));
-    return { entries: [], agent: unknown ? null : { status: running ? "running" : "idle", pendingPermissions: [] }, loading: false, error: agentId && uiState.errorAgents.includes(agentId) ? "offline" : null, hasOlder: uiState.hasOlder, loadingOlder: false, retrying: false, loadOlder: uiState.loadOlder, retry: uiState.retry };
+    return { entries: uiState.entries, agent: unknown ? null : { status: running ? "running" : "idle", pendingPermissions: [] }, loading: false, error: agentId && uiState.errorAgents.includes(agentId) ? "offline" : null, hasOlder: uiState.hasOlder, loadingOlder: uiState.loadingOlder || (!!agentId && uiState.loadingOlderAgents.includes(agentId)), retrying: false, loadOlder: uiState.loadOlder, retry: uiState.retry };
   },
 }));
 vi.mock("../client/useBotSettings", () => ({ useBotSettings: () => ({ settings: { status: "loading" }, commit: vi.fn() }) }));
@@ -59,7 +65,13 @@ vi.mock("../client/AttachmentPill", () => ({ AttachmentPill: "AttachmentPill", P
 vi.mock("../client/native", () => ({ CONTENT_MAX_WIDTH: 800, errorText: (error: unknown) => String(error), nativeTokens: () => ({ borderAccent: "#000", dark: false }), useHover: () => ({ hovered: false, hoverProps: {} }) }));
 vi.mock("../client/typography", () => ({ ui: (size: number) => size, content: () => 14 }));
 vi.mock("../client/sent-attachments", () => ({ newMessageId: () => "m-1", rememberSent: vi.fn(), sentAttachments: () => [] }));
-vi.mock("../client/web", () => ({ pickFileHandles: vi.fn(async () => []), decodeUtf8: () => "", domNode: () => null, listenForImagePaste: () => () => {}, listenForQueueShortcut: () => () => {} }));
+vi.mock("../client/web", () => ({
+  pickFileHandles: vi.fn(async () => []), decodeUtf8: () => "", domNode: () => null,
+  listenForImagePaste: () => () => {}, listenForQueueShortcut: () => () => {},
+  anchorWebList: () => uiState.roomAnchor,
+  webListRowOffset: () => uiState.rowOffset,
+  scrollWebListBy: (_list: unknown, delta: number) => { uiState.scrollBy.push(delta); return true; },
+}));
 vi.mock("../shared/rpc", () => ({ ensureBotHomeRpc: {}, mountRpc: {}, systemPromptRpc: {}, setAgentModeRpc: {}, uploadRpc: {}, groupTasksRpc: {}, chatQueuePutRpc: {}, chatQueueWatchRpc: {} }));
 vi.mock("../shared/chat", () => ({ startBotChat: vi.fn() }));
 vi.mock("../shared/uuid", () => ({ newUuid: () => "agent-1" }));
@@ -78,8 +90,15 @@ afterEach(async () => {
   uiState.errorAgents = [];
   uiState.retry.mockReset();
   uiState.hasOlder = false;
+  uiState.loadingOlder = false;
+  uiState.loadingOlderAgents = [];
   uiState.loadOlder.mockReset();
   uiState.scrollToEnd.mockReset();
+  uiState.scrollTo.mockReset();
+  uiState.entries = [];
+  uiState.roomAnchor = null;
+  uiState.rowOffset = null;
+  uiState.scrollBy = [];
   hydratedKeys.clear();
   clearGroupQueue("room-1:thread-1");
 });
@@ -302,6 +321,118 @@ describe("group chat pane", () => {
       scroll.props.onContentSizeChange(800, 1200);
     });
     expect(uiState.scrollToEnd).toHaveBeenCalled();
+  });
+
+  it("restores the room reading row by key when older history lands and new messages append", async () => {
+    uiState.hasOlder = true;
+    vi.mocked(buildRows).mockReturnValue([
+      { key: "answer-1", kind: "assistant", text: "done", phase: "complete", timestamp: 1 },
+      { key: "answer-2", kind: "assistant", text: "more", phase: "complete", timestamp: 2 },
+    ] as never);
+    const active = { ...thread, members: [{ botId: me.id, agentId: "agent-1" }] };
+    const props = {
+      colors: {} as never,
+      layout: { compact: false, platform: "web" as const },
+      groupChat: chat,
+      thread: active,
+      bots: [me, tester] as readonly Bot[],
+      library: { skills: [], mcpServers: [] },
+      localHost: { id: "local", label: "Mac" },
+      bottomInset: 0,
+      onThreads: vi.fn(),
+    };
+    await act(async () => {
+      root = create(<AppI18n><GroupChatPane {...props} /></AppI18n>);
+    });
+    const scroll = root!.root.findByType("ScrollView" as never);
+    uiState.roomAnchor = { key: "answer-1", offset: -20 };
+    await act(async () => {
+      scroll.props.onScrollBeginDrag();
+      scroll.props.onScroll({ nativeEvent: { contentOffset: { y: 300 }, contentSize: { height: 1000 }, layoutMeasurement: { height: 500 } } });
+    });
+    expect(uiState.loadOlder).not.toHaveBeenCalled();
+    // An older page prepends above the reading row: it moves 400px down.
+    uiState.rowOffset = 380;
+    await act(async () => { scroll.props.onContentSizeChange(800, 1400); });
+    expect(uiState.scrollBy).toEqual([400]);
+    expect(uiState.scrollToEnd).not.toHaveBeenCalled();
+    // After the restore the row is back at the same viewport offset; appends below don't move it.
+    uiState.rowOffset = -20;
+    await act(async () => { scroll.props.onContentSizeChange(800, 1500); });
+    expect(uiState.scrollBy).toEqual([400]);
+    expect(uiState.scrollToEnd).not.toHaveBeenCalled();
+  });
+
+  it("loads older room history only on an upward gesture near the top", async () => {
+    uiState.hasOlder = true;
+    vi.mocked(buildRows).mockReturnValue([
+      { key: "answer-1", kind: "assistant", text: "done", phase: "complete", timestamp: 1 },
+    ] as never);
+    const active = { ...thread, members: [{ botId: me.id, agentId: "agent-1" }] };
+    const props = {
+      colors: {} as never,
+      layout: { compact: false, platform: "web" as const },
+      groupChat: chat,
+      thread: active,
+      bots: [me, tester] as readonly Bot[],
+      library: { skills: [], mcpServers: [] },
+      localHost: { id: "local", label: "Mac" },
+      bottomInset: 0,
+      onThreads: vi.fn(),
+    };
+    await act(async () => {
+      root = create(<AppI18n><GroupChatPane {...props} /></AppI18n>);
+    });
+    const scroll = root!.root.findByType("ScrollView" as never);
+    const surface = root!.root.findAllByType("View" as never).find((node) => typeof node.props.onWheel === "function")!;
+    await act(async () => { scroll.props.onContentSizeChange(800, 1200); });
+    expect(uiState.loadOlder).not.toHaveBeenCalled();
+    await act(async () => {
+      scroll.props.onScroll({ nativeEvent: { contentOffset: { y: 40 }, contentSize: { height: 2000 }, layoutMeasurement: { height: 500 } } });
+    });
+    await act(async () => {
+      surface.props.onWheel({ deltaY: 40 });
+      scroll.props.onScroll({ nativeEvent: { contentOffset: { y: 40 }, contentSize: { height: 2000 }, layoutMeasurement: { height: 500 } } });
+    });
+    expect(uiState.loadOlder).not.toHaveBeenCalled();
+    await act(async () => {
+      surface.props.onWheel({ deltaY: -40 });
+      scroll.props.onScroll({ nativeEvent: { contentOffset: { y: 0 }, contentSize: { height: 2000 }, layoutMeasurement: { height: 500 } } });
+    });
+    expect(uiState.loadOlder).toHaveBeenCalledOnce();
+  });
+
+  it("keeps updating the room reading anchor during pointer-up momentum", async () => {
+    uiState.roomAnchor = { key: "answer-1", offset: -20 };
+    uiState.rowOffset = 380;
+    uiState.scrollBy = [];
+    vi.mocked(buildRows).mockReturnValue([
+      { key: "answer-1", kind: "assistant", text: "done", phase: "complete", timestamp: 1 },
+    ] as never);
+    const active = { ...thread, members: [{ botId: me.id, agentId: "agent-1" }] };
+    const props = {
+      colors: {} as never,
+      layout: { compact: false, platform: "web" as const },
+      groupChat: chat,
+      thread: active,
+      bots: [me, tester] as readonly Bot[],
+      library: { skills: [], mcpServers: [] },
+      localHost: { id: "local", label: "Mac" },
+      bottomInset: 0,
+      onThreads: vi.fn(),
+    };
+    await act(async () => { root = create(<AppI18n><GroupChatPane {...props} /></AppI18n>); });
+    const scroll = root!.root.findByType("ScrollView" as never);
+    const surface = root!.root.findAllByType("View" as never).find((node) => typeof node.props.onPointerDown === "function")!;
+    await act(async () => { scroll.props.onContentSizeChange(800, 1000); });
+    await act(async () => {
+      surface.props.onPointerDown();
+      surface.props.onPointerUp();
+      scroll.props.onScroll({ nativeEvent: { contentOffset: { y: 300 }, contentSize: { height: 1000 }, layoutMeasurement: { height: 500 } } });
+    });
+    expect(root!.root.findByType("ScrollToBottomButton" as never).props.visible).toBe(true);
+    await act(async () => { scroll.props.onContentSizeChange(800, 1400); });
+    expect(uiState.scrollBy).toEqual([400]);
   });
 
   it("sends on Enter, keeps Shift+Enter and IME Enter from sending, and routes a message with no @ to the lead", async () => {
@@ -625,5 +756,268 @@ describe("group chat pane", () => {
     await act(async () => root!.root.findByType("TextInput" as never).props.onChangeText("原生回车"));
     await act(async () => root!.root.findByType("TextInput" as never).props.onKeyPress({ nativeEvent: { key: "Enter" }, preventDefault: vi.fn() }));
     expect(send).not.toHaveBeenCalled();
+  });
+});
+
+describe("native room scroll anchor", () => {
+  const event = (y: number, height = 1000) => ({ nativeEvent: { contentOffset: { y }, contentSize: { height }, layoutMeasurement: { height: 500 } } });
+  const propsFor = (platform: "ios" | "android", members = 1) => ({
+    colors: {} as never,
+    layout: { compact: true, platform },
+    groupChat: chat,
+    thread: {
+      ...thread,
+      members: Array.from({ length: members }, (_, index) => ({ botId: index === 0 ? me.id : tester.id, agentId: `agent-${index + 1}` })),
+    },
+    bots: [me, tester] as readonly Bot[],
+    library: { skills: [], mcpServers: [] },
+    localHost: { id: "local", label: "Test" },
+    bottomInset: 0,
+    onThreads: vi.fn(),
+  });
+  const row = (key: string, timestamp: number) => ({ key, kind: "assistant", text: key, phase: "complete", timestamp });
+  const setRows = (keys: string[], text?: (key: string) => string) => {
+    uiState.entries = keys.map(() => ({}));
+    vi.mocked(buildRows).mockReturnValue(keys.map((key, index) => ({ ...row(key, index + 1), text: text?.(key) ?? key })) as never);
+  };
+  const render = async (props: ReturnType<typeof propsFor>) => {
+    await act(async () => { root = create(<AppI18n><GroupChatPane {...props} /></AppI18n>); });
+    return root!.root.findByType("ScrollView" as never);
+  };
+  const rerender = async (props: ReturnType<typeof propsFor>) => {
+    await act(async () => { root!.update(<AppI18n><GroupChatPane {...props} /></AppI18n>); });
+    return root!.root.findByType("ScrollView" as never);
+  };
+
+  it.each(["ios", "android"] as const)("compensates a prepended older page on %s", async (platform) => {
+    uiState.hasOlder = true;
+    setRows(["a", "b"]);
+    const props = propsFor(platform);
+    let scroll = await render(props);
+    await act(async () => {
+      scroll.props.onLayout({ nativeEvent: { layout: { height: 500 } } });
+      scroll.props.onContentSizeChange(800, 1000);
+      scroll.props.onScroll(event(500));
+    });
+    uiState.scrollTo.mockClear();
+    uiState.scrollToEnd.mockClear();
+    await act(async () => {
+      scroll.props.onScrollBeginDrag();
+      scroll.props.onScroll(event(50));
+    });
+    expect(uiState.loadOlder).toHaveBeenCalled();
+    setRows(["z1", "z2", "a", "b"]);
+    scroll = await rerender(props);
+    await act(async () => { scroll.props.onContentSizeChange(800, 1400); });
+    expect(uiState.scrollTo).toHaveBeenCalledWith({ y: 450, animated: false });
+    expect(uiState.scrollToEnd).not.toHaveBeenCalled();
+  });
+
+  it("compensates from the reader's new position after a native downward scroll", async () => {
+    uiState.hasOlder = true;
+    setRows(["a", "b"]);
+    const props = propsFor("ios");
+    let scroll = await render(props);
+    await act(async () => {
+      scroll.props.onLayout({ nativeEvent: { layout: { height: 500 } } });
+      scroll.props.onContentSizeChange(800, 1000);
+      scroll.props.onScroll(event(500));
+    });
+    uiState.scrollTo.mockClear();
+    await act(async () => {
+      scroll.props.onScrollBeginDrag();
+      scroll.props.onScroll(event(50));
+    });
+    await act(async () => { scroll.props.onScroll(event(150)); });
+    setRows(["z1", "z2", "a", "b"]);
+    scroll = await rerender(props);
+    await act(async () => { scroll.props.onContentSizeChange(800, 1400); });
+    expect(uiState.scrollTo).toHaveBeenCalledWith({ y: 550, animated: false });
+  });
+
+  it.each(["ios", "android"] as const)("compensates cumulative older pages from several members on %s", async (platform) => {
+    uiState.hasOlder = true;
+    setRows(["a", "b"]);
+    const props = propsFor(platform, 2);
+    let scroll = await render(props);
+    await act(async () => {
+      scroll.props.onLayout({ nativeEvent: { layout: { height: 500 } } });
+      scroll.props.onContentSizeChange(800, 1000);
+      scroll.props.onScroll(event(500));
+    });
+    uiState.scrollTo.mockClear();
+    uiState.scrollToEnd.mockClear();
+    await act(async () => {
+      scroll.props.onScrollBeginDrag();
+      scroll.props.onScroll(event(50));
+    });
+    expect(uiState.loadOlder).toHaveBeenCalledTimes(2);
+    uiState.loadingOlderAgents = ["agent-1", "agent-2"];
+    scroll = await rerender(props);
+    uiState.loadingOlderAgents = ["agent-2"];
+    scroll = await rerender(props);
+    setRows(["y1", "y2", "a", "b"]);
+    scroll = await rerender(props);
+    await act(async () => { scroll.props.onContentSizeChange(800, 1400); });
+    expect(uiState.scrollTo).toHaveBeenLastCalledWith({ y: 450, animated: false });
+    uiState.loadingOlderAgents = [];
+    setRows(["x1", "x2", "y1", "y2", "a", "b"]);
+    scroll = await rerender(props);
+    await act(async () => { scroll.props.onContentSizeChange(800, 1750); });
+    expect(uiState.scrollTo).toHaveBeenLastCalledWith({ y: 800, animated: false });
+    expect(uiState.scrollToEnd).not.toHaveBeenCalled();
+  });
+
+  it("returns to following when the native reader reaches the bottom while waiting", async () => {
+    uiState.hasOlder = true;
+    const props = propsFor("android");
+    const scroll = await render(props);
+    await act(async () => {
+      scroll.props.onLayout({ nativeEvent: { layout: { height: 500 } } });
+      scroll.props.onContentSizeChange(800, 1000);
+      scroll.props.onScroll(event(500));
+    });
+    uiState.scrollTo.mockClear();
+    uiState.scrollToEnd.mockClear();
+    await act(async () => {
+      scroll.props.onScrollBeginDrag();
+      scroll.props.onScroll(event(50));
+      scroll.props.onScroll(event(500));
+    });
+    await act(async () => { scroll.props.onContentSizeChange(800, 1400); });
+    expect(uiState.scrollTo).not.toHaveBeenCalled();
+    expect(uiState.scrollToEnd).toHaveBeenCalledWith({ animated: false });
+  });
+
+  it("does not compensate appends or unrelated height changes, then compensates the real prepend", async () => {
+    uiState.hasOlder = true;
+    uiState.entries = [{}, {}];
+    vi.mocked(buildRows).mockReturnValue([row("a", 100), row("b", 200)] as never);
+    const props = propsFor("ios");
+    let scroll = await render(props);
+    await act(async () => {
+      scroll.props.onLayout({ nativeEvent: { layout: { height: 500 } } });
+      scroll.props.onContentSizeChange(800, 1000);
+      scroll.props.onScroll(event(500));
+    });
+    uiState.scrollTo.mockClear();
+    await act(async () => {
+      scroll.props.onScrollBeginDrag();
+      scroll.props.onScroll(event(50));
+    });
+    expect(uiState.loadOlder).toHaveBeenCalled();
+    // A new message appends below: not a prepend, so the reader stays put.
+    uiState.entries = [{}, {}, {}];
+    vi.mocked(buildRows).mockReturnValue([row("a", 100), row("b", 200), row("c", 300)] as never);
+    scroll = await rerender(props);
+    await act(async () => { scroll.props.onContentSizeChange(800, 1300); });
+    expect(uiState.scrollTo).not.toHaveBeenCalled();
+    // Older rows really arrive above the previous first row.
+    uiState.entries = [{}, {}, {}, {}, {}];
+    vi.mocked(buildRows).mockReturnValue([row("z1", 1), row("z2", 2), row("a", 100), row("b", 200), row("c", 300)] as never);
+    scroll = await rerender(props);
+    await act(async () => { scroll.props.onContentSizeChange(800, 1500); });
+    expect(uiState.scrollTo).toHaveBeenCalledWith({ y: 250, animated: false });
+    // A later height change with no new rows is not compensated again.
+    await act(async () => { scroll.props.onContentSizeChange(800, 1600); });
+    expect(uiState.scrollTo).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not misread a layout change while waiting as a prepend", async () => {
+    uiState.hasOlder = true;
+    setRows(["a", "b"]);
+    const props = propsFor("ios");
+    let scroll = await render(props);
+    await act(async () => {
+      scroll.props.onLayout({ nativeEvent: { layout: { height: 500 } } });
+      scroll.props.onContentSizeChange(800, 1000);
+      scroll.props.onScroll(event(500));
+    });
+    uiState.scrollTo.mockClear();
+    await act(async () => {
+      scroll.props.onScrollBeginDrag();
+      scroll.props.onScroll(event(50));
+    });
+    await act(async () => { scroll.props.onLayout({ nativeEvent: { layout: { height: 320 } } }); });
+    await act(async () => { scroll.props.onContentSizeChange(800, 1100); });
+    expect(uiState.scrollTo).not.toHaveBeenCalled();
+    // A real prepend afterwards still compensates from the original position.
+    setRows(["z1", "z2", "a", "b"]);
+    scroll = await rerender(props);
+    await act(async () => { scroll.props.onContentSizeChange(800, 1500); });
+    expect(uiState.scrollTo).toHaveBeenCalledWith({ y: 450, animated: false });
+  });
+
+  it.each(["ios", "android"] as const)("does not shift or spend the anchor when an existing reply streams taller while older history is pending on %s", async (platform) => {
+    uiState.hasOlder = true;
+    uiState.entries = [{}];
+    const base = { key: "reply", kind: "assistant", text: "first chunk", phase: "streaming", timestamp: 10 };
+    vi.mocked(buildRows).mockReturnValue([base] as never);
+    const props = propsFor(platform);
+    let scroll = await render(props);
+    await act(async () => {
+      scroll.props.onLayout({ nativeEvent: { layout: { height: 500 } } });
+      scroll.props.onContentSizeChange(800, 1000);
+      scroll.props.onScroll(event(500));
+      scroll.props.onScrollBeginDrag();
+      scroll.props.onScroll(event(50));
+    });
+    expect(uiState.loadOlder).toHaveBeenCalled();
+    uiState.scrollTo.mockClear();
+    uiState.loadingOlderAgents = ["agent-1"];
+    uiState.entries = [{ updated: true }];
+    vi.mocked(buildRows).mockReturnValue([{ ...base, text: "first chunk and more output" }] as never);
+    scroll = await rerender(props);
+    await act(async () => { scroll.props.onContentSizeChange(800, 1100); });
+    expect(uiState.scrollTo).not.toHaveBeenCalled();
+    // A real older-page prepend afterwards still compensates from the untouched offset (50 + 400).
+    uiState.entries = [{}, {}];
+    vi.mocked(buildRows).mockReturnValue([row("z1", 1), { ...base, text: "first chunk and more output" }] as never);
+    scroll = await rerender(props);
+    await act(async () => { scroll.props.onContentSizeChange(800, 1500); });
+    expect(uiState.scrollTo).toHaveBeenCalledWith({ y: 450, animated: false });
+  });
+
+  it("keeps a prepend compensation when a streaming update lands before the height change", async () => {
+    uiState.hasOlder = true;
+    setRows(["a", "b"]);
+    const props = propsFor("ios");
+    let scroll = await render(props);
+    await act(async () => {
+      scroll.props.onLayout({ nativeEvent: { layout: { height: 500 } } });
+      scroll.props.onContentSizeChange(800, 1000);
+      scroll.props.onScroll(event(500));
+      scroll.props.onScrollBeginDrag();
+      scroll.props.onScroll(event(50));
+    });
+    uiState.scrollTo.mockClear();
+    setRows(["z1", "a", "b"]);
+    scroll = await rerender(props);
+    setRows(["z1", "a", "b"], (key) => (key === "b" ? "b streaming more" : key));
+    scroll = await rerender(props);
+    await act(async () => { scroll.props.onContentSizeChange(800, 1400); });
+    expect(uiState.scrollTo).toHaveBeenCalledWith({ y: 450, animated: false });
+  });
+
+  it("clears the native anchor when Scroll to bottom is pressed while an older page is loading", async () => {
+    uiState.hasOlder = true;
+    const props = propsFor("android");
+    const scroll = await render(props);
+    await act(async () => {
+      scroll.props.onLayout({ nativeEvent: { layout: { height: 500 } } });
+      scroll.props.onContentSizeChange(800, 1000);
+      scroll.props.onScroll(event(500));
+    });
+    uiState.scrollTo.mockClear();
+    uiState.scrollToEnd.mockClear();
+    await act(async () => {
+      scroll.props.onScrollBeginDrag();
+      scroll.props.onScroll(event(50));
+    });
+    const button = root!.root.findByType("ScrollToBottomButton" as never);
+    await act(async () => { button.props.onPress(); });
+    await act(async () => { scroll.props.onContentSizeChange(800, 1400); });
+    expect(uiState.scrollTo).not.toHaveBeenCalled();
+    expect(uiState.scrollToEnd).toHaveBeenCalled();
   });
 });

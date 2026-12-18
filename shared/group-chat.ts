@@ -1,9 +1,206 @@
+import { z } from "zod";
 import type { Bot, GroupChat, GroupChatThread } from "./bot";
 
 /** Marks the user's own words inside the message each bot receives. */
 export const GROUP_MESSAGE_MARKER = "【用户消息】";
 /** Marks a member's words relayed to another member because its reply @-mentioned it. */
 export const GROUP_PEER_MARKER = "【群成员消息】";
+
+/** Members one reply may relay to. */
+export const GROUP_RELAY_MAX_TARGETS = 3;
+/** Delegation steps (excluding replies back to the requester) allowed in a chain. */
+export const GROUP_RELAY_MAX_DEPTH = 6;
+/** Replies back to the immediate requester allowed along one chain branch. */
+export const GROUP_RELAY_MAX_RETURNS = 2;
+/** Times one bot may author a turn in a chain branch. */
+export const GROUP_RELAY_MAX_VISITS = 2;
+
+/**
+ * The bounded relay chain carried by the message id of each relayed prompt.
+ * `depth` counts new delegations, `returns` counts replies back to the bot that
+ * asked, and `visits` counts turns each bot authored. Carrying the state on each
+ * message keeps it per delivery instead of per agent and survives restarts
+ * because Paseo stores the message id beside the prompt. Combined with the
+ * per-turn fan-out cap (which includes room ask_bot calls), every branch is
+ * bounded in length, revisits and width.
+ */
+export interface GroupRelayChain {
+  /** Origin identity: one user-started turn and its relay branch. */
+  chain: string;
+  room: string;
+  /** Agent and turn that produced the relayed message, and the bot it targets. */
+  source: string;
+  turn: string;
+  target: string;
+  depth: number;
+  returns: number;
+  visits: Record<string, number>;
+  /** The bot that sent the relayed message (the requester of the next turn). */
+  last: string;
+  /** Stable per-request receipt identity for completion updates from one batched turn. */
+  receipt?: string;
+}
+
+export const GroupRelayChainSchema = z.object({
+  chain: z.string().min(1).max(200),
+  room: z.string().min(1).max(200),
+  source: z.string().max(200),
+  turn: z.string().max(200),
+  target: z.string().max(200),
+  depth: z.number().int().min(0).max(GROUP_RELAY_MAX_DEPTH),
+  returns: z.number().int().min(0).max(GROUP_RELAY_MAX_RETURNS),
+  visits: z.record(z.string().max(200), z.number().int().min(0).max(GROUP_RELAY_MAX_VISITS)),
+  last: z.string().max(200),
+  receipt: z.string().min(1).max(64).optional(),
+});
+
+const RELAY_MESSAGE_PREFIX = "bots-relay:v1:";
+
+function encodeRelayFragment(text: string): string {
+  if (typeof Buffer !== "undefined") return Buffer.from(text, "utf8").toString("base64url");
+  const bytes = new TextEncoder().encode(text);
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function decodeRelayFragment(text: string): string | null {
+  try {
+    if (typeof Buffer !== "undefined") return Buffer.from(text, "base64url").toString("utf8");
+    const padded = text.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(text.length / 4) * 4, "=");
+    const binary = atob(padded);
+    return new TextDecoder().decode(Uint8Array.from(binary, (char) => char.charCodeAt(0)));
+  } catch {
+    return null;
+  }
+}
+
+/** The Paseo message id that carries a relay chain to the next member. */
+export function relayMessageId(chain: GroupRelayChain): string {
+  return RELAY_MESSAGE_PREFIX + encodeRelayFragment(JSON.stringify({
+    chain: chain.chain, room: chain.room, source: chain.source, turn: chain.turn, target: chain.target,
+    depth: chain.depth, returns: chain.returns, visits: chain.visits, last: chain.last,
+    ...(chain.receipt ? { receipt: chain.receipt } : {}),
+  }));
+}
+
+/** Reads the relay chain back from a prompt's message id; null for any other message. */
+export function parseRelayMessageId(messageId: string | null | undefined): GroupRelayChain | null {
+  if (!messageId || !messageId.startsWith(RELAY_MESSAGE_PREFIX)) return null;
+  const raw = decodeRelayFragment(messageId.slice(RELAY_MESSAGE_PREFIX.length));
+  if (!raw) return null;
+  try {
+    const parsed = GroupRelayChainSchema.safeParse(JSON.parse(raw));
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A fresh chain for a turn that did not come from another member's reply. */
+export function relayOriginChain(input: { chain: string; room: string; agentId: string; turn: string; legacy?: boolean }): GroupRelayChain {
+  return {
+    chain: input.chain, room: input.room, source: input.agentId, turn: input.turn, target: "",
+    depth: input.legacy ? 1 : 0, returns: 0, visits: {}, last: "",
+  };
+}
+
+export type GroupRelayStopReason = "fanout" | "depth" | "returns" | "visits";
+
+/** Why a mention was not relayed, or null when it may be. */
+export function relayBlockReason(chain: GroupRelayChain, targetBotId: string): GroupRelayStopReason | null {
+  if ((chain.visits[targetBotId] ?? 0) >= GROUP_RELAY_MAX_VISITS) return "visits";
+  const isReturn = chain.last === targetBotId;
+  if (isReturn && chain.returns >= GROUP_RELAY_MAX_RETURNS) return "returns";
+  if (!isReturn && chain.depth >= GROUP_RELAY_MAX_DEPTH) return "depth";
+  return null;
+}
+
+export function relayTargetAllowed(chain: GroupRelayChain, targetBotId: string): boolean {
+  return relayBlockReason(chain, targetBotId) === null;
+}
+
+/** The state handed to the next member in the chain. */
+export function relayChainStep(chain: GroupRelayChain, input: { source: string; turn: string; target: string; authorBotId: string }): GroupRelayChain {
+  const isReturn = chain.last === input.target;
+  return {
+    chain: chain.chain, room: chain.room, source: input.source, turn: input.turn, target: input.target,
+    depth: chain.depth + (isReturn ? 0 : 1),
+    returns: chain.returns + (isReturn ? 1 : 0),
+    visits: { ...chain.visits, [input.authorBotId]: (chain.visits[input.authorBotId] ?? 0) + 1 },
+    last: input.authorBotId,
+  };
+}
+
+const STOP_REASON_RANK: Record<GroupRelayStopReason, number> = { visits: 4, fanout: 3, returns: 2, depth: 1 };
+
+/**
+ * Batched peer prompts carry independent chains. A target is allowed only when
+ * every source chain allows it; the most restrictive refusal wins so the
+ * visible reason is deterministic.
+ */
+export function relayBlockReasonAny(chains: readonly GroupRelayChain[], targetBotId: string): GroupRelayStopReason | null {
+  let reason: GroupRelayStopReason | null = null;
+  for (const chain of chains) {
+    const next = relayBlockReason(chain, targetBotId);
+    if (next && (!reason || STOP_REASON_RANK[next] > STOP_REASON_RANK[reason])) reason = next;
+  }
+  return reason;
+}
+
+function fnv1a(text: string): string {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < text.length; index++) {
+    hash ^= text.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash.toString(16).padStart(8, "0");
+}
+
+function mergeChainIds(ids: readonly string[]): string {
+  const unique = [...new Set(ids)].sort();
+  if (unique.length === 1) return unique[0]!;
+  const joined = unique.join("+");
+  return joined.length <= 180 ? joined : `merge:${fnv1a(joined)}`;
+}
+
+/**
+ * Steps a batched turn's chains to one target. Evaluation must happen per
+ * source chain first (relayBlockReasonAny). After stepping, every source is
+ * authored by the same bot, so the successor's `last` is shared and taking the
+ * most restrictive depth, returns and per-member visits cannot allow anything
+ * any source chain would refuse.
+ */
+export function relayChainStepMany(
+  chains: readonly GroupRelayChain[],
+  input: { source: string; turn: string; target: string; authorBotId: string },
+): GroupRelayChain {
+  if (chains.length === 0) throw new Error("A relay needs at least one source chain.");
+  if (chains.length === 1) return relayChainStep(chains[0]!, input);
+  const stepped = chains.map((chain) => relayChainStep(chain, input));
+  const visits: Record<string, number> = {};
+  for (const chain of stepped) {
+    for (const [bot, count] of Object.entries(chain.visits)) visits[bot] = Math.max(visits[bot] ?? 0, count);
+  }
+  const first = stepped[0]!;
+  return {
+    ...first,
+    chain: mergeChainIds(chains.map((chain) => chain.chain)),
+    depth: Math.max(...stepped.map((chain) => chain.depth)),
+    returns: Math.max(...stepped.map((chain) => chain.returns)),
+    visits,
+    last: input.authorBotId,
+  };
+}
+
+/** A visible notice in the author's chat when a relay hits a chain limit. */
+export const GROUP_RELAY_STOP_CARD = { kind: "group-relay-stop", version: 1 } as const;
+export const GroupRelayStopSchema = z.object({
+  roomId: z.string().min(1).max(200),
+  reason: z.enum(["fanout", "depth", "returns", "visits"]),
+  targetName: z.string().max(200).nullable(),
+});
+export type GroupRelayStop = z.infer<typeof GroupRelayStopSchema>;
 
 export interface GroupHistoryMessage {
   /** The bot that said it; null for the user. */
@@ -103,9 +300,19 @@ export function mentionQuery(text: string): string | null {
   return /\s/.test(after) ? null : after;
 }
 
-/** The thread last added to a room, which is the one a click opens. */
+/** The thread last created in a room, which is the one a click opens. */
 export function latestThread(group: GroupChat): GroupChatThread | null {
-  return group.threads[group.threads.length - 1] ?? null;
+  let latest: GroupChatThread | null = null;
+  let latestTime = Number.NEGATIVE_INFINITY;
+  for (const thread of group.threads) {
+    const parsed = Date.parse(thread.createdAt);
+    const time = Number.isFinite(parsed) ? parsed : Number.NEGATIVE_INFINITY;
+    if (latest === null || time >= latestTime) {
+      latest = thread;
+      latestTime = time;
+    }
+  }
+  return latest;
 }
 
 export function threadOf(group: GroupChat, threadId: string | null | undefined): GroupChatThread | null {

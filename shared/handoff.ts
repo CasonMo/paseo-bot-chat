@@ -33,16 +33,45 @@ export const GroupHandoffRequestSchema = z.object({
 });
 export type GroupHandoffRequest = z.infer<typeof GroupHandoffRequestSchema>;
 
-export function groupHandoffRequest(labels: Record<string, string> | undefined, metadata?: Readonly<Record<string, unknown>>): GroupHandoffRequest | null {
+/**
+ * A queued room handoff. `deliveryHash` is a fixed-size SHA-256 of the relay
+ * message id; storing the hash instead of the full token keeps metadata bounded
+ * even for maximum-depth chains whose base64url token is several KB long.
+ */
+export const GroupHandoffPendingSchema = GroupHandoffRequestSchema.extend({
+  deliveryHash: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+  at: z.string().max(100).optional(),
+});
+export type GroupHandoffPending = z.infer<typeof GroupHandoffPendingSchema>;
+
+export function groupHandoffMetadataJson(entries: readonly GroupHandoffPending[]): string {
+  return JSON.stringify(entries);
+}
+
+/** All pending room handoffs for this room; supports both the legacy single object and the queued array form. */
+export function groupHandoffRequests(labels: Record<string, string> | undefined, metadata?: Readonly<Record<string, unknown>>): GroupHandoffPending[] {
   const groupId = labels?.[GROUP_CHAT_LABEL];
-  if (!groupId) return null;
+  if (!groupId) return [];
   const raw = metadata?.[GROUP_HANDOFF_METADATA];
   let value: unknown = raw;
   if (typeof raw === "string") {
-    try { value = JSON.parse(raw) as unknown; } catch { return null; }
+    try { value = JSON.parse(raw) as unknown; } catch { return []; }
   }
-  const parsed = GroupHandoffRequestSchema.safeParse(value);
-  return parsed.success && parsed.data.groupId === groupId ? parsed.data : null;
+  if (Array.isArray(value)) {
+    const pending: GroupHandoffPending[] = [];
+    for (const entry of value) {
+      const parsed = GroupHandoffPendingSchema.safeParse(entry);
+      if (parsed.success && parsed.data.groupId === groupId) pending.push(parsed.data);
+    }
+    return pending;
+  }
+  const single = GroupHandoffRequestSchema.safeParse(value);
+  return single.success && single.data.groupId === groupId ? [single.data] : [];
+}
+
+export function groupHandoffRequest(labels: Record<string, string> | undefined, metadata?: Readonly<Record<string, unknown>>): GroupHandoffRequest | null {
+  const pending = groupHandoffRequests(labels, metadata);
+  return pending.length > 0 ? pending[pending.length - 1]! : null;
 }
 
 export const HandoffStatusSchema = z.object({

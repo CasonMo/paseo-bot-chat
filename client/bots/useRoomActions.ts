@@ -5,7 +5,7 @@ import { newGroupThread } from "../../shared/group-chat";
 import type { BotSettingsValues, GroupChat, GroupChatThread } from "../../shared/bot";
 import { groupTaskClearRoomRpc, groupTaskUpdateRpc } from "../../shared/rpc";
 import { newUuid } from "../../shared/uuid";
-import { confirmDialog } from "../native";
+import { confirmDialog, errorText } from "../native";
 import { t } from "../i18n";
 import type { useMenu } from "../ui/Menu";
 import type { MenuSource } from "../sidebar/types";
@@ -23,13 +23,14 @@ interface RoomActionsInput {
   setTeamMap(open: boolean): void;
   setOpenGroupChatId(id: string | null): void;
   setOpenThreadId(id: string | null): void;
+  openRoom(id: string, threadId: string | null, title: string): void;
   setRenamingRoom(room: GroupChat | null): void;
   setEditingRoom(room: GroupChat | null): void;
   setRenamingTopic(value: { chat: GroupChat; thread: GroupChatThread } | null): void;
 }
 
 /** Create, rename and delete rooms and their topics. */
-export function useRoomActions({ groupChats, commit, toast, menu, openGroupChatId, openThreadId, setSelection, setTeamMap, setOpenGroupChatId, setOpenThreadId, setRenamingRoom, setEditingRoom, setRenamingTopic }: RoomActionsInput) {
+export function useRoomActions({ groupChats, commit, toast, menu, openGroupChatId, openThreadId, setOpenGroupChatId, setOpenThreadId, openRoom, setRenamingRoom, setEditingRoom, setRenamingTopic }: RoomActionsInput) {
   const api = usePaseo();
   const clearRoomTasks = useRpc(groupTaskClearRoomRpc);
   const updateTask = useRpc(groupTaskUpdateRpc);
@@ -49,10 +50,7 @@ export function useRoomActions({ groupChats, commit, toast, menu, openGroupChatI
       groupChats: (values.groupChats ?? []).map((entry) => (entry.id === chat.id ? { ...entry, threads: [...entry.threads, thread], updatedAt: now } : entry)),
     })).then((saved) => {
       if (!saved) return;
-      setSelection(null);
-      setTeamMap(false);
-      setOpenGroupChatId(chat.id);
-      setOpenThreadId(thread.id);
+      openRoom(chat.id, thread.id, chat.name);
     });
   };
 
@@ -78,9 +76,33 @@ export function useRoomActions({ groupChats, commit, toast, menu, openGroupChatI
     if (!confirmed) return;
     const saved = await commit((values) => ({
       ...values,
-      groupChats: (values.groupChats ?? []).map((entry) => (entry.id === chat.id ? { ...entry, threads: remaining, updatedAt: new Date().toISOString() } : entry)),
+      groupChats: (values.groupChats ?? []).map((entry) => (entry.id === chat.id ? { ...entry, threads: entry.threads.filter((item) => item.id !== thread.id), updatedAt: new Date().toISOString() } : entry)),
     }));
-    if (saved && thread.taskId) void updateTask({ id: thread.taskId, threadId: null }).catch(() => {});
+    if (saved && thread.taskId) {
+      try {
+        await updateTask({ id: thread.taskId, hideThreadId: thread.id });
+      } catch (error) {
+        // A topic preserved after its task was deleted, or already saved with a
+        // dangling taskId, is a normal topic now: still archive and switch.
+        if (!/no longer exists/i.test(errorText(error))) {
+          // Restore the exact topic (title, members, timestamps) so a failed
+          // ledger write leaves neither a half-deleted room nor a projection
+          // rebuilt with default attributes.
+          const position = chat.threads.findIndex((item) => item.id === thread.id);
+          await commit((values) => ({
+            ...values,
+            groupChats: (values.groupChats ?? []).map((entry) => {
+              if (entry.id !== chat.id || entry.threads.some((item) => item.id === thread.id)) return entry;
+              const threads = [...entry.threads];
+              threads.splice(Math.min(Math.max(position, 0), threads.length), 0, thread);
+              return { ...entry, threads, updatedAt: new Date().toISOString() };
+            }),
+          }));
+          toast.error(t("Couldn't delete: {{error}}", { error: errorText(error) }));
+          return;
+        }
+      }
+    }
     if (saved) await archiveAgents(thread.members);
     if (saved && openGroupChatId === chat.id && openThreadId === thread.id) {
       setOpenThreadId(remaining[remaining.length - 1]!.id);

@@ -1,12 +1,12 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { useRpc } from "@getpaseo/plugin/client";
 import { Icon, ScrollView, TextInput, useToast } from "@getpaseo/plugin/client/ui";
-import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, Text, View, type ScrollView as NativeScrollView, type TextInput as NativeTextInput } from "react-native";
 import type { ComposerAttachment } from "../shared/attachments";
 import { newAttachmentId, toWire } from "../shared/attachments";
 import { BOT_LABEL, GROUP_CHAT_LABEL, GROUP_THREAD_LABEL, modeAppliesToAgent, TEAM_CONTEXT_METADATA, type Bot, type GroupChat, type GroupChatThread, type GroupChatThreadMember, type Library } from "../shared/bot";
-import { openTaskCount, type GroupTask } from "../shared/group-tasks";
+import { openTaskCount, withTaskThreads, type GroupTask } from "../shared/group-tasks";
 import { startBotChat } from "../shared/chat";
 import { addressedBotIds, GROUP_PEER_MARKER, groupDisplayText, groupPrompt, groupSystemPrompt, mentionQuery, mentionedBotIds, type GroupHistoryMessage } from "../shared/group-chat";
 import { setMessageBookmark } from "../shared/bookmarks";
@@ -21,6 +21,7 @@ import { enqueueGroupMessage, enqueueGroupMessageOnce, removeGroupQueuedMessage,
 import { useDraftStore } from "./chat/composer/drafts";
 import { QuotePreview } from "./chat/QuotePreview";
 import { TaskStatusPill, TasksButton, TasksPanel, useGroupTasks } from "./GroupTasks";
+import { AttachmentButton } from "./chat/AttachmentButton";
 import { useAttachmentUpload } from "./chat/useAttachmentUpload";
 import { useQueueDrain } from "./chat/useQueueDrain";
 import { quotePrefix, type QuotedMessage } from "./chat/quote";
@@ -29,19 +30,21 @@ import { RowActions, RowContent, RowFrame, type RowContext } from "./chat/stream
 import { ScrollToBottomButton } from "./chat/stream/ui";
 import { useBotHost, type LocalHost } from "./data";
 import { listThreadAgents } from "./chat-directory";
-import { CONTENT_MAX_WIDTH, errorText, nativeTokens, useHover } from "./native";
+import { CONTENT_MAX_WIDTH, errorText, nativeTokens } from "./native";
 import { newMessageId, rememberSent, sentAttachments } from "./sent-attachments";
 import { stopAgent } from "./stop-agent";
 import { content, ui } from "./typography";
-import { measureAnchor, useMenu, type MenuEntry } from "./ui/Menu";
+import { HeaderButton } from "./ui/HeaderButton";
 import { t } from "./i18n";
 import { useChat, type ChatState } from "./useChat";
 import { useBotSettings } from "./useBotSettings";
-import { afterMenuDismiss, canAttachFiles, domNode, listenForImagePaste, listenForQueueShortcut, pickFileHandles } from "./web";
+import { domNode, listenForImagePaste, listenForQueueShortcut } from "./web";
+import { anchorWebList, scrollWebListBy, webListRowOffset, type WebReadingAnchor } from "./web";
 
 type Colors = PluginTheme["colors"];
 type GroupSendMode = "queue" | "steer";
 const EMPTY_ATTACHMENTS: ComposerAttachment[] = [];
+const ROOM_ROW_TESTID_PREFIX = "pbc-room-row:";
 
 interface MemberEntry {
   member: GroupChatThreadMember;
@@ -61,7 +64,10 @@ interface GroupRow {
   process: boolean;
 }
 
-const SHOWN: ReadonlySet<StreamRow["kind"]> = new Set(["assistant", "thought", "todo", "tool", "tool-group", "notification", "interaction", "handoff"]);
+type DisplayRow = { kind: "row"; item: GroupRow } | { kind: "process"; turnKey: string; name: string; count: number; key: string };
+const displayRowKey = (row: DisplayRow) => (row.kind === "process" ? row.key : row.item.key);
+
+const SHOWN: ReadonlySet<StreamRow["kind"]> = new Set(["assistant", "thought", "todo", "tool", "tool-group", "notification", "relay-stop", "interaction", "handoff", "task-run"]);
 
 /**
  * One room: every member bot gets the user's message in its own thread, and
@@ -84,6 +90,7 @@ export function GroupChatPane({
   onOpenBotChat,
   onOpenThread,
   onEnsureTaskThread,
+  onPreserveTaskThreads,
   onThreads,
 }: {
   colors: Colors;
@@ -104,6 +111,7 @@ export function GroupChatPane({
   onOpenThread?(threadId: string): void;
   /** Creates and links a task's topic without changing the open topic. */
   onEnsureTaskThread?(task: GroupTask): Promise<string | null>;
+  onPreserveTaskThreads?(task: GroupTask): Promise<boolean>;
   /** Saves the agent ids of threads created by the first message. */
   onThreads(agentIds: Record<string, string>): Promise<boolean>;
 }) {
@@ -126,7 +134,6 @@ export function GroupChatPane({
   const compose = useRpc(systemPromptRpc);
   const mountServers = useRpc(mountRpc);
   const setMode = useRpc(setAgentModeRpc);
-  const menu = useMenu();
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
@@ -206,7 +213,24 @@ export function GroupChatPane({
   const [approvalBotId, setApprovalBotId] = useState<string | null>(null);
   const [expandedProcess, setExpandedProcess] = useState<Set<string>>(new Set());
   const [tasksOpen, setTasksOpen] = useState(false);
+  const [membersOpen, setMembersOpen] = useState(false);
   const tasksQuery = useGroupTasks(groupChat.id);
+  const taskCount = openTaskCount(tasksQuery.data?.tasks ?? []);
+  // Reconcile the panel's room with its own task snapshot so a fresher room
+  // task list can't point at a topic the all-rooms projection hasn't added yet.
+  const panelRoom = useMemo(() => {
+    const tasks = tasksQuery.data?.tasks;
+    if (!tasks || tasks.length === 0) return groupChat;
+    return withTaskThreads([groupChat], tasks)[0] ?? groupChat;
+  }, [groupChat, tasksQuery.data?.tasks]);
+  const roomMembers = useMemo(
+    () =>
+      groupChat.members.flatMap((member) => {
+        const bot = bots.find((entry) => entry.id === member.botId);
+        return bot ? [bot] : [];
+      }),
+    [groupChat.members, bots],
+  );
   const currentTask = tasksQuery.data?.tasks.find((task) => task.id === thread.taskId && task.threadId === thread.id) ?? tasksQuery.data?.tasks.find((task) => task.threadId === thread.id) ?? null;
   const ensuringTasks = useRef(new Set<string>());
   const ensureTask = onEnsureTaskThread ?? (async () => null);
@@ -217,7 +241,7 @@ export function GroupChatPane({
     const orphans = (tasksQuery.data?.tasks ?? []).filter((task) => {
       const key = `${task.id}:${task.updatedAt}`;
       const owner = task.assigneeBotId ? bots.find((bot) => bot.id === task.assigneeBotId && !bot.archived) : null;
-      return !task.threadId && owner && groupChat.members.some((member) => member.botId === owner.id) && !ensuringTasks.current.has(key);
+      return !task.threadId && !task.runs.length && owner && groupChat.members.some((member) => member.botId === owner.id) && !ensuringTasks.current.has(key);
     });
     for (const task of orphans.slice(0, 3)) {
       const key = `${task.id}:${task.updatedAt}`;
@@ -231,12 +255,19 @@ export function GroupChatPane({
   const scrollRef = useRef<NativeScrollView>(null);
   const initialFollow = useRef(true);
   const nearBottom = useRef(true);
-  const olderAnchor = useRef(false);
-  const olderOffset = useRef(0);
-  const olderTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const readingAnchor = useRef<WebReadingAnchor | null>(null);
+  const userScroll = useRef(false);
+  const gestureDirection = useRef<-1 | 0 | 1>(0);
+  /** Native (iOS/Android) height-delta anchor while older history is loading. */
+  const nativeAnchor = useRef<{ offset: number; remaining: number } | null>(null);
+  /** A render since the last native content-size event actually inserted older rows. */
+  const nativePrepend = useRef(false);
+  /** A render since the last native content-size event changed rows without prepending (append/stream). */
+  const nativeSkipHeight = useRef(false);
+  const previousDisplayRows = useRef<readonly DisplayRow[] | null>(null);
   const scrollMetrics = useRef({ height: 0, offset: 0, viewport: 0 });
   const [atBottom, setAtBottom] = useState(true);
-  const attachRef = useRef<View>(null);
+  const nativeScroll = layout.platform !== "web";
 
   // Stable for the lifetime of the pane: BotsSurface keys it by chat id and member list.
   const entries = useMemo(
@@ -353,7 +384,6 @@ export function GroupChatPane({
   }, [thread]);
 
   const turnKeyOf = (item: GroupRow) => (item.member ? `${item.member.bot.id}:${item.row.turnId ?? "turn"}` : item.key);
-  type DisplayRow = { kind: "row"; item: GroupRow } | { kind: "process"; turnKey: string; name: string; count: number; key: string };
   const displayRows = useMemo(() => {
     const counts = new Map<string, number>();
     for (const item of rows) {
@@ -377,6 +407,33 @@ export function GroupChatPane({
     }
     return next;
   }, [rows, expandedProcess]);
+  // Native has no DOM row measurements: remember whether the render that just
+  // happened actually inserted older rows above the current window, so only a
+  // real prepend gets compensated (not appends or other async height changes).
+  if (previousDisplayRows.current !== displayRows) {
+    const previous = previousDisplayRows.current;
+    previousDisplayRows.current = displayRows;
+    if (previous) {
+      const previousKeys = previous.map(displayRowKey);
+      const currentKeys = displayRows.map(displayRowKey);
+      const sameKeys = previousKeys.length === currentKeys.length && previousKeys.every((key, index) => key === currentKeys[index]);
+      if (!sameKeys) {
+        const previousFirst = previousKeys[0];
+        if (previousFirst !== undefined && currentKeys.some((key, index) => index > 0 && key === previousFirst)) {
+          nativePrepend.current = true;
+          nativeSkipHeight.current = false;
+        } else if (nativeAnchor.current) {
+          // An append/streaming update below does not prove older rows moved.
+          nativeSkipHeight.current = true;
+        }
+      } else if (previousKeys.length > 0 && nativeAnchor.current) {
+        // Same rows with changed content (for example a streaming reply growing)
+        // is not a prepend: its height change must not move the reader or spend
+        // the pending prepend budget.
+        nativeSkipHeight.current = true;
+      }
+    }
+  }
   const toggleProcess = useCallback((turnKey: string) =>
     setExpandedProcess((current) => {
       const next = new Set(current);
@@ -425,25 +482,6 @@ export function GroupChatPane({
       return `${at >= 0 ? current.slice(0, at) : current}${label} `;
     });
 
-  const pick = async (accept?: string) => {
-    try {
-      await addFiles(await pickFileHandles({ accept }));
-    } catch (error) {
-      toast.error(errorText(error));
-    }
-  };
-  const openAttachMenu = async () => {
-    const anchor = await measureAnchor(attachRef);
-    if (!anchor) return;
-    const items: MenuEntry[] = canAttachFiles()
-      ? [
-          { label: t("Add image"), icon: "Image", onSelect: () => afterMenuDismiss(() => void pick("image/*")) },
-          { label: t("Upload file"), icon: "Paperclip", onSelect: () => afterMenuDismiss(() => void pick()) },
-        ]
-      : [];
-    if (!items.length) return;
-    menu.open({ anchor, align: "start", width: 220, title: t("Add attachment"), entries: items });
-  };
   // Web: pasting a screenshot into the composer attaches it instead of inserting text.
   useEffect(() => listenForImagePaste(domNode(inputRef.current), (files) => void addFilesRef.current(files)), []);
 
@@ -452,7 +490,7 @@ export function GroupChatPane({
     const placement = entry.bot.cwd ? { path: entry.bot.cwd, projectRoot: null } : { path: home.path, projectRoot: home.root };
     const composed = await compose({ bot: entry.bot, local: true, message: text });
     const agentId = newUuid();
-    const plugin = await mountServers({ botId: entry.bot.id, agentId });
+    const plugin = await mountServers({ botId: entry.bot.id, agentId, room: { roomId: groupChat.id, threadId: thread.id } });
     return startBotChat(api!, {
       bot: entry.bot,
       library,
@@ -699,58 +737,113 @@ export function GroupChatPane({
     },
   });
 
-  const loadOlder = (anchor = true) => {
+  const loadOlder = () => {
     if (chats.some((chat) => chat.loadingOlder)) return;
     const pending = chats.filter((chat) => chat.hasOlder);
     if (!pending.length) return;
-    if (anchor) {
-      olderAnchor.current = true;
-      olderOffset.current = scrollMetrics.current.offset;
-      if (olderTimer.current) clearTimeout(olderTimer.current);
-      olderTimer.current = setTimeout(() => { olderAnchor.current = false; }, 4_000);
+    if (nativeScroll && !initialFollow.current && !nearBottom.current) {
+      nativeAnchor.current = { offset: scrollMetrics.current.offset, remaining: pending.length };
+      nativePrepend.current = false;
+      nativeSkipHeight.current = false;
     }
+    // useChat queues an older read when a sync is busy; the web anchor restores
+    // the row by key and the native anchor compensates the measured prepend.
     for (const chat of pending) chat.loadOlder();
   };
   // A short tail page doesn't scroll, so older history would be unreachable.
   const fillViewport = () => {
     const { height, viewport } = scrollMetrics.current;
-    if (height > 0 && height <= viewport + 96) loadOlder(false);
+    if (height > 0 && height <= viewport + 96) loadOlder();
+  };
+  const captureRoomAnchor = () => {
+    readingAnchor.current = anchorWebList(scrollRef.current, ROOM_ROW_TESTID_PREFIX);
+  };
+  const restoreRoomAnchor = () => {
+    const anchor = readingAnchor.current;
+    if (!anchor || nearBottom.current) return;
+    const offset = webListRowOffset(scrollRef.current, ROOM_ROW_TESTID_PREFIX, anchor.key);
+    if (offset === null) {
+      readingAnchor.current = null;
+      return;
+    }
+    const delta = offset - anchor.offset;
+    if (Math.abs(delta) < 0.5) return;
+    scrollWebListBy(scrollRef.current, delta);
   };
   const onScroll = (event: { nativeEvent: { contentOffset: { y: number }; contentSize: { height: number }; layoutMeasurement: { height: number } } }) => {
     const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+    const previousOffset = scrollMetrics.current.offset;
     scrollMetrics.current = { height: contentSize.height, offset: contentOffset.y, viewport: layoutMeasurement.height };
     const bottom = contentSize.height - contentOffset.y - layoutMeasurement.height < 64;
     if (!initialFollow.current || bottom) {
       nearBottom.current = bottom;
       setAtBottom((current) => (current === bottom ? current : bottom));
     }
-    if (!initialFollow.current && contentOffset.y < 96 && contentSize.height > layoutMeasurement.height + 96) loadOlder();
+    if (nearBottom.current) {
+      readingAnchor.current = null;
+      nativeAnchor.current = null;
+      nativePrepend.current = false;
+      nativeSkipHeight.current = false;
+    } else if (nativeAnchor.current) {
+      // The reader may move while the page loads; compensate from where they are now.
+      nativeAnchor.current.offset = contentOffset.y;
+    }
+    if (initialFollow.current || !userScroll.current) return;
+    if (bottom) {
+      readingAnchor.current = null;
+      return;
+    }
+    captureRoomAnchor();
+    const movedUp = contentOffset.y < previousOffset - 0.5;
+    const direction = gestureDirection.current !== 0 ? gestureDirection.current : movedUp ? -1 : 1;
+    if (direction < 0 && contentOffset.y < 96 && contentSize.height > layoutMeasurement.height + 96) {
+      userScroll.current = false;
+      gestureDirection.current = 0;
+      loadOlder();
+    }
   };
   const onLayout = (event: { nativeEvent: { layout: { height: number } } }) => {
     scrollMetrics.current.viewport = event.nativeEvent.layout.height;
-    if (initialFollow.current || nearBottom.current) scrollRef.current?.scrollToEnd({ animated: false });
+    if (initialFollow.current || nearBottom.current) {
+      readingAnchor.current = null;
+      nativeAnchor.current = null;
+      nativePrepend.current = false;
+      nativeSkipHeight.current = false;
+      scrollRef.current?.scrollToEnd({ animated: false });
+    } else {
+      // Keyboard/rotation layout changes are not prepends.
+      if (nativeScroll && nativeAnchor.current) nativeSkipHeight.current = true;
+      restoreRoomAnchor();
+    }
     fillViewport();
   };
   const onContentSizeChange = (_width: number, height: number) => {
-    const previous = scrollMetrics.current.height;
+    const previousHeight = scrollMetrics.current.height;
     scrollMetrics.current.height = height;
-    if (olderAnchor.current) {
-      const delta = height - previous;
-      if (delta > 0 && !nearBottom.current) {
-        olderOffset.current += delta;
-        scrollRef.current?.scrollTo({ y: olderOffset.current, animated: false });
+    if (initialFollow.current || nearBottom.current) {
+      readingAnchor.current = null;
+      nativeAnchor.current = null;
+      nativePrepend.current = false;
+      nativeSkipHeight.current = false;
+      scrollRef.current?.scrollToEnd({ animated: false });
+    } else if (nativeScroll) {
+      const anchor = nativeAnchor.current;
+      const delta = height - previousHeight;
+      const prepended = nativePrepend.current;
+      const skip = nativeSkipHeight.current && !prepended;
+      nativePrepend.current = false;
+      nativeSkipHeight.current = false;
+      if (anchor && delta > 0 && !skip && prepended) {
+        const y = anchor.offset + delta;
+        anchor.offset = y;
+        anchor.remaining = Math.max(0, anchor.remaining - 1);
+        scrollMetrics.current.offset = y;
+        scrollRef.current?.scrollTo({ y, animated: false });
+        if (anchor.remaining <= 0 && !chats.some((chat) => chat.loadingOlder)) nativeAnchor.current = null;
       }
-      // Every member loads its own older page; keep compensating until they all finish.
-      if (!chats.some((chat) => chat.loadingOlder)) {
-        olderAnchor.current = false;
-        if (olderTimer.current) {
-          clearTimeout(olderTimer.current);
-          olderTimer.current = null;
-        }
-      }
-      return;
+    } else {
+      restoreRoomAnchor();
     }
-    if (initialFollow.current || nearBottom.current) scrollRef.current?.scrollToEnd({ animated: false });
     fillViewport();
   };
 
@@ -759,7 +852,7 @@ export function GroupChatPane({
     if (entry.kind === "process") {
       const expanded = expandedProcess.has(entry.turnKey);
       return (
-        <View key={entry.key} style={{ width: "100%", maxWidth: CONTENT_MAX_WIDTH, alignSelf: "center", paddingHorizontal: 16, paddingVertical: 4 }}>
+        <View key={entry.key} testID={`${ROOM_ROW_TESTID_PREFIX}${entry.key}`} style={{ width: "100%", maxWidth: CONTENT_MAX_WIDTH, alignSelf: "center", paddingHorizontal: 16, paddingVertical: 4 }}>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={expanded ? t("Collapse {{name}}'s execution process", { name: entry.name }) : t("Expand {{name}}'s execution process", { name: entry.name })}
@@ -808,10 +901,11 @@ export function GroupChatPane({
         : undefined,
       openBotChat,
       adoptRoomAgent,
+      openTaskTopic: (roomId, threadId) => { if (roomId === groupChat.id) onOpenThread?.(threadId); },
     };
     if (item.process) {
       return (
-        <View key={item.key} style={{ width: "100%", maxWidth: CONTENT_MAX_WIDTH, alignSelf: "center", paddingHorizontal: 8, marginBottom: 2 }}>
+        <View key={item.key} testID={`${ROOM_ROW_TESTID_PREFIX}${item.key}`} style={{ width: "100%", maxWidth: CONTENT_MAX_WIDTH, alignSelf: "center", paddingHorizontal: 8, marginBottom: 2 }}>
           <View style={{ marginLeft: 34, paddingLeft: 14, borderLeftWidth: 1, borderLeftColor: colors.border }}>
             <RowContent row={item.row} context={context} compactBottom={false} plainAssistant hideActions />
           </View>
@@ -820,7 +914,7 @@ export function GroupChatPane({
     }
     return (
       item.member ? (
-        <View key={item.key} style={{ width: "100%", maxWidth: CONTENT_MAX_WIDTH, alignSelf: "center", paddingHorizontal: 8, marginBottom: 10 }}>
+        <View key={item.key} testID={`${ROOM_ROW_TESTID_PREFIX}${item.key}`} style={{ width: "100%", maxWidth: CONTENT_MAX_WIDTH, alignSelf: "center", paddingHorizontal: 8, marginBottom: 10 }}>
           <View style={{ width: "100%", maxWidth: 760, alignSelf: "flex-start", flexDirection: "row", alignItems: "flex-start", gap: 10 }}>
             <View style={{ paddingTop: 2 }}><Avatar avatar={item.member.bot.avatar} size={28} /></View>
             <View style={{ flex: 1, minWidth: 0 }}>
@@ -851,7 +945,7 @@ export function GroupChatPane({
           </View>
         </View>
       ) : (
-        <View key={item.key} style={{ width: "100%", maxWidth: CONTENT_MAX_WIDTH, alignSelf: "center" }}>
+        <View key={item.key} testID={`${ROOM_ROW_TESTID_PREFIX}${item.key}`} style={{ width: "100%", maxWidth: CONTENT_MAX_WIDTH, alignSelf: "center" }}>
           <RowFrame gapBelow={4}>
             <RowContent row={item.row} context={context} compactBottom={false} plainAssistant />
           </RowFrame>
@@ -862,27 +956,75 @@ export function GroupChatPane({
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.surface0 }}>
-      <View style={{ height: layout.compact ? 56 : 36, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: layout.compact ? 4 : 12, borderBottomWidth: 1, borderBottomColor: colors.border }}>
-        {onBack ? (
-          <Pressable accessibilityRole="button" accessibilityLabel={t("Back")} onPress={onBack} style={({ pressed }) => ({ padding: 10, borderRadius: 8, backgroundColor: pressed ? colors.surface1 : "transparent" })}>
-            <Icon name="ArrowLeft" size={20} color={colors.foregroundMuted} />
-          </Pressable>
-        ) : null}
-        <GroupChatAvatar colors={colors} groupChat={groupChat} bots={bots} size={26} />
-        <Text numberOfLines={1} style={{ minWidth: 0, flexShrink: 1, fontSize: ui(14), fontWeight: "600", letterSpacing: -0.1, color: colors.foreground }}>{groupChat.name}</Text>
-        {layout.compact ? null : (
-          <Text numberOfLines={1} style={{ minWidth: 0, flexShrink: 1, fontSize: ui(13), color: colors.foregroundMuted }}>· {thread.title || t("Untitled topic")}</Text>
-        )}
-        <View style={{ flex: 1 }} />
-        <TasksButton colors={colors} count={openTaskCount(tasksQuery.data?.tasks ?? [])} onPress={() => setTasksOpen(true)} />
-        <View style={{ flexDirection: "row", paddingRight: layout.compact ? 8 : 0, borderRadius: 999, padding: 2, backgroundColor: colors.surface1, borderWidth: 1, borderColor: colors.border }}>
-          {entries.slice(0, 5).map((entry, index) => (
-            <View key={entry.bot.id} style={{ marginLeft: index ? -6 : 0 }}>
-              <Avatar avatar={entry.bot.avatar} size={22} />
+      {layout.compact ? (
+        <View testID="room-header" style={{ height: 48, flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 4, borderBottomWidth: 1, borderBottomColor: colors.border }}>
+          {onBack ? <HeaderButton colors={colors} compact icon="List" label={t("Open chat list")} onPress={onBack} /> : null}
+          <Pressable
+            testID="room-members-toggle"
+            accessibilityRole="button"
+            accessibilityLabel={`${groupChat.name} · ${membersOpen ? t("Hide members") : t("Show members")}`}
+            accessibilityState={{ expanded: membersOpen }}
+            onPress={() => {
+              if (!membersOpen) inputRef.current?.blur();
+              setMembersOpen(!membersOpen);
+            }}
+            style={({ pressed }) => ({ flex: 1, minWidth: 0, height: 44, flexDirection: "row", alignItems: "center", gap: 6, borderRadius: 8, backgroundColor: pressed ? colors.surface1 : "transparent" })}
+          >
+            <GroupChatAvatar colors={colors} groupChat={groupChat} bots={bots} size={28} />
+            <Text testID="room-title" numberOfLines={1} style={{ minWidth: 0, flexShrink: 1, fontSize: ui(15), fontWeight: "600", letterSpacing: -0.1, color: colors.foreground }}>{groupChat.name}</Text>
+            <View testID="room-members-chevron" style={{ width: 15, height: 15, flexShrink: 0, alignItems: "center", justifyContent: "center" }}>
+              <Icon name={membersOpen ? "ChevronUp" : "ChevronDown"} size={15} color={colors.foregroundMuted} />
             </View>
-          ))}
+          </Pressable>
+          <TasksButton colors={colors} count={taskCount} compact onPress={() => setTasksOpen(true)} />
         </View>
-      </View>
+      ) : (
+        <View testID="room-header" style={{ height: 36, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 12, borderBottomWidth: 1, borderBottomColor: colors.border }}>
+          {onBack ? <HeaderButton colors={colors} compact={false} icon="ArrowLeft" label={t("Back to bots")} onPress={onBack} /> : null}
+          <GroupChatAvatar colors={colors} groupChat={groupChat} bots={bots} size={26} />
+          <Text numberOfLines={1} style={{ minWidth: 0, flexShrink: 1, fontSize: ui(14), fontWeight: "600", letterSpacing: -0.1, color: colors.foreground }}>{groupChat.name}</Text>
+          <Text numberOfLines={1} style={{ minWidth: 0, flexShrink: 1, fontSize: ui(13), color: colors.foregroundMuted }}>· {thread.title || t("Untitled topic")}</Text>
+          <View style={{ flex: 1 }} />
+          <TasksButton colors={colors} count={taskCount} onPress={() => setTasksOpen(true)} />
+          <View style={{ flexDirection: "row", borderRadius: 999, padding: 2, backgroundColor: colors.surface1, borderWidth: 1, borderColor: colors.border }}>
+            {entries.slice(0, 5).map((entry, index) => (
+              <View key={entry.bot.id} style={{ marginLeft: index ? -6 : 0 }}>
+                <Avatar avatar={entry.bot.avatar} size={22} />
+              </View>
+            ))}
+          </View>
+        </View>
+      )}
+
+      {layout.compact && membersOpen ? (
+        <View testID="room-members" style={{ borderBottomWidth: 1, borderBottomColor: colors.border, backgroundColor: colors.surface1 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingLeft: 12, paddingRight: 2 }}>
+            <Text style={{ fontSize: ui(11), fontWeight: "600", letterSpacing: 0.4, color: colors.foregroundMuted }}>{t("Members")} · {roomMembers.length}</Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={t("Hide members")}
+              onPress={() => setMembersOpen(false)}
+              style={({ pressed }) => ({ width: 44, height: 44, alignItems: "center", justifyContent: "center", borderRadius: 8, backgroundColor: pressed ? colors.surface2 : "transparent" })}
+            >
+              <Icon name="ChevronUp" size={16} color={colors.foregroundMuted} />
+            </Pressable>
+          </View>
+          <ScrollView testID="room-members-scroll" style={{ maxHeight: 168 }} contentContainerStyle={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8, paddingHorizontal: 12, paddingBottom: 10 }}>
+            {roomMembers.length ? (
+              roomMembers.map((bot) => (
+                <View key={bot.id} style={{ flexDirection: "row", alignItems: "center", gap: 6, maxWidth: "100%", paddingVertical: 4, paddingHorizontal: 8, borderRadius: 999, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface0 }}>
+                  <Avatar avatar={bot.avatar} size={20} />
+                  <Text numberOfLines={1} style={{ minWidth: 0, flexShrink: 1, fontSize: ui(12.5), color: bot.archived ? colors.foregroundMuted : colors.foreground }}>
+                    {bot.name}{bot.archived ? ` · ${t("Archived")}` : ""}
+                  </Text>
+                </View>
+              ))
+            ) : (
+              <Text style={{ fontSize: ui(12), color: colors.foregroundMuted }}>{t("No members")}</Text>
+            )}
+          </ScrollView>
+        </View>
+      ) : null}
 
       {currentTask ? (
         <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 8, paddingHorizontal: layout.compact ? 12 : 16, paddingVertical: 7, borderBottomWidth: 1, borderBottomColor: colors.border, backgroundColor: colors.surface1 }}>
@@ -900,7 +1042,8 @@ export function GroupChatPane({
       {tasksOpen ? (
         <TasksPanel
           colors={colors}
-          room={groupChat}
+          room={panelRoom}
+          sourceThread={thread}
           bots={bots}
           tasks={tasksQuery.data?.tasks ?? []}
           loading={tasksQuery.isLoading}
@@ -908,6 +1051,7 @@ export function GroupChatPane({
           onClose={() => setTasksOpen(false)}
           onOpenThread={onOpenThread ?? (() => {})}
           ensureTaskThread={ensureTask}
+          onPreserveTaskThreads={onPreserveTaskThreads ?? (async () => false)}
           onChanged={() => void tasksQuery.refetch()}
         />
       ) : null}
@@ -921,12 +1065,19 @@ export function GroupChatPane({
         <View
           style={{ flex: 1 }}
           {...(layout.platform === "web" ? {
-            onWheel: () => { initialFollow.current = false; },
-            onTouchStart: () => { initialFollow.current = false; },
-            onPointerDown: () => { initialFollow.current = false; },
+            onWheel: (event?: { deltaY?: number; nativeEvent?: { deltaY?: number } }) => {
+              initialFollow.current = false;
+              userScroll.current = true;
+              const delta = event?.deltaY ?? event?.nativeEvent?.deltaY ?? 0;
+              gestureDirection.current = delta < 0 ? -1 : delta > 0 ? 1 : 0;
+            },
+            onTouchStart: () => { initialFollow.current = false; userScroll.current = true; gestureDirection.current = 0; },
+            onPointerDown: () => { initialFollow.current = false; userScroll.current = true; gestureDirection.current = 0; },
+            // Momentum scroll events continue after pointerup; keep tracking.
+            onPointerUp: () => { gestureDirection.current = 0; },
           } : {})}
         >
-        <ScrollView ref={scrollRef} style={{ flex: 1 }} contentContainerStyle={{ paddingVertical: 10 }} onScroll={onScroll} scrollEventThrottle={16} onScrollBeginDrag={() => { initialFollow.current = false; }} onLayout={onLayout} onContentSizeChange={onContentSizeChange}>
+        <ScrollView ref={scrollRef} style={{ flex: 1 }} contentContainerStyle={{ paddingVertical: 10 }} onScroll={onScroll} scrollEventThrottle={16} onScrollBeginDrag={() => { initialFollow.current = false; userScroll.current = true; gestureDirection.current = 0; }} onLayout={onLayout} onContentSizeChange={onContentSizeChange}>
           {rows.length === 0 && !loading && failedChats.length === 0 ? (
             <View style={{ alignItems: "center", gap: 12, padding: 32 }}>
               <GroupChatAvatar colors={colors} groupChat={groupChat} bots={bots} size={72} />
@@ -968,6 +1119,12 @@ export function GroupChatPane({
           onPress={() => {
             initialFollow.current = true;
             nearBottom.current = true;
+            readingAnchor.current = null;
+            nativeAnchor.current = null;
+            nativePrepend.current = false;
+            nativeSkipHeight.current = false;
+            userScroll.current = false;
+            gestureDirection.current = 0;
             setAtBottom(true);
             scrollRef.current?.scrollToEnd({ animated: true });
           }}
@@ -975,7 +1132,7 @@ export function GroupChatPane({
         </View>
       )}
 
-      <View style={{ borderTopWidth: 1, borderTopColor: colors.border, padding: 12, paddingBottom: 12 + bottomInset, gap: 8 }}>
+      <View style={{ borderTopWidth: 1, borderTopColor: colors.border, padding: 12, paddingBottom: 12 + bottomInset, gap: 8, backgroundColor: colors.surface0 }}>
         <View style={{ width: "100%", maxWidth: CONTENT_MAX_WIDTH, alignSelf: "center", gap: 8 }}>
         {selectedApproval ? (
           <View style={{ gap: 6 }}>
@@ -1095,6 +1252,7 @@ export function GroupChatPane({
             accessibilityLabel={t("Message the room")}
             value={draft}
             onChangeText={setDraftValue}
+            onFocus={() => setMembersOpen(false)}
             placeholder={entries.length ? t("Message the lead bot (@everyone for all)…") : t("No available members")}
             placeholderTextColor={colors.foregroundMuted}
             multiline
@@ -1122,11 +1280,7 @@ export function GroupChatPane({
             style={{ width: "100%", minHeight: 22, maxHeight: 140, padding: 0, color: colors.foreground, fontSize: content(), textAlignVertical: "top", outlineWidth: 0 }}
           />
           <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginHorizontal: -6 }}>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
-              {layout.platform === "web" ? (
-                <GroupAttachButton colors={colors} compact={layout.compact} icon="Plus" label={t("Add attachment")} anchorRef={attachRef} disabled={!entries.length || busy} onPress={() => void openAttachMenu()} />
-              ) : null}
-            </View>
+            <AttachmentButton colors={colors} compact={layout.compact} disabled={!entries.length || busy} onFiles={addFiles} />
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={t("Send")}
@@ -1141,23 +1295,5 @@ export function GroupChatPane({
         </View>
       </View>
     </View>
-  );
-}
-
-function GroupAttachButton({ colors, compact, icon, label, disabled, anchorRef, onPress }: { colors: Colors; compact: boolean; icon: string; label: string; disabled?: boolean; anchorRef?: RefObject<View | null>; onPress(): void }) {
-  const hover = useHover();
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      disabled={disabled}
-      onPress={onPress}
-      {...hover.hoverProps}
-      style={({ pressed }) => ({ width: compact ? 44 : 32, height: compact ? 44 : 32, alignItems: "center", justifyContent: "center", borderRadius: 12, opacity: disabled ? 0.4 : 1, backgroundColor: pressed || hover.hovered ? colors.surface2 : "transparent" })}
-    >
-      <View ref={anchorRef} collapsable={false} style={{ width: 28, height: 28, alignItems: "center", justifyContent: "center" }}>
-        <Icon name={icon} size={16} color={hover.hovered ? colors.foreground : colors.foregroundMuted} />
-      </View>
-    </Pressable>
   );
 }

@@ -19,6 +19,8 @@ import { FORMER_PLUGIN_ID, PLUGIN_ID } from "../../../shared/version";
 import { botToolName } from "../../../shared/bot-tools";
 import { INTERACTION_CARD, InteractionSchema, interactionIdOf, interactionReplySummary, interactionSearchText, type Interaction } from "../../../shared/interaction";
 import { HANDOFF_CARD, HandoffCardSchema, handoffSearchText, type HandoffCard } from "../../../shared/handoff";
+import { TASK_RUN_CARD, TaskRunCardSchema, type TaskRunCard } from "../../../shared/group-tasks";
+import { GROUP_RELAY_STOP_CARD, GroupRelayStopSchema, type GroupRelayStopReason } from "../../../shared/group-chat";
 import { appSignIns } from "../../../shared/apps";
 import { proposalIdOf } from "../../../shared/proposals";
 import { extractToolSources } from "../../../shared/tool-results";
@@ -66,6 +68,8 @@ export type StreamRow =
   | (RowBase & { kind: "routine-run"; card: RoutineRunCard })
   | (RowBase & { kind: "interaction"; card: Interaction })
   | (RowBase & { kind: "handoff"; card: HandoffCard })
+  | (RowBase & { kind: "task-run"; card: TaskRunCard })
+  | (RowBase & { kind: "relay-stop"; reason: GroupRelayStopReason; targetName: string | null })
   | (RowBase & { kind: "foreign-plugin"; pluginId: string; itemKind: string; code?: string; language?: string; complete?: boolean });
 
 export interface TurnFooterInfo {
@@ -180,6 +184,14 @@ export function buildRows(entries: readonly StreamEntry[], running: boolean): St
         break;
       }
       case "tool_call": {
+        // Agent-sourced prompts (peer mentions, room ask_bot, completion updates)
+        // are projected as agent_message tool calls; keep showing them as the
+        // message bubble they represent.
+        const agentMessage = (item as { agentMessage?: { text?: unknown } }).agentMessage;
+        if (agentMessage && typeof agentMessage.text === "string") {
+          rows.push({ ...base, kind: "user", text: agentMessage.text });
+          break;
+        }
         const name = String(item.name ?? "");
         const status = toolStatus(item.status);
         // A rebuilt provider session can lose plugin rows. Keep the tool result
@@ -248,6 +260,18 @@ export function buildRows(entries: readonly StreamEntry[], running: boolean): St
               complete: data.complete === true,
             });
           }
+          break;
+        }
+        if (item.kind === TASK_RUN_CARD.kind) {
+          if (item.version !== TASK_RUN_CARD.version) break;
+          const card = TaskRunCardSchema.safeParse(item.data);
+          if (card.success) rows.push({ ...base, key: `plugin:${String(item.id ?? entry.seqStart)}`, kind: "task-run", card: card.data });
+          break;
+        }
+        if (item.kind === GROUP_RELAY_STOP_CARD.kind) {
+          if (item.version !== GROUP_RELAY_STOP_CARD.version) break;
+          const notice = GroupRelayStopSchema.safeParse(item.data);
+          if (notice.success) rows.push({ ...base, key: `plugin:${String(item.id ?? entry.seqStart)}`, kind: "relay-stop", reason: notice.data.reason, targetName: notice.data.targetName });
           break;
         }
         if (item.kind === HANDOFF_CARD.kind) {
@@ -389,7 +413,7 @@ function category(row: StreamRow | null | undefined): Category | null {
 
 /** turn-membership.ts continuesTurn: canonical turn ids first, else a user message starts a turn. */
 /** Routine result cards arrive between turns and belong to none. */
-const standsAlone = (row: StreamRow) => row.kind === "routine-run" || row.kind === "interaction" || row.kind === "handoff";
+const standsAlone = (row: StreamRow) => row.kind === "routine-run" || row.kind === "interaction" || row.kind === "handoff" || row.kind === "task-run";
 
 function continuesTurn(previous: StreamRow | null, next: StreamRow | null): boolean {
   if (!previous || !next || standsAlone(previous) || standsAlone(next)) return false;
@@ -588,7 +612,7 @@ export function findRows(items: readonly StreamLayoutItem[], needle: string): nu
   if (!needle) return [];
   return items.flatMap((item, index) => {
     const row = item.row;
-    const text = row.kind === "user" ? `${row.text}\n${row.cardReply ?? ""}` : row.kind === "assistant" || row.kind === "speak" ? row.text : row.kind === "interaction" ? interactionSearchText(row.card) : row.kind === "handoff" ? handoffSearchText(row.card) : "";
+    const text = row.kind === "user" ? `${row.text}\n${row.cardReply ?? ""}` : row.kind === "assistant" || row.kind === "speak" ? row.text : row.kind === "interaction" ? interactionSearchText(row.card) : row.kind === "handoff" ? handoffSearchText(row.card) : row.kind === "task-run" ? [row.card.title, row.card.result, row.card.error, row.card.note].filter(Boolean).join("\n") : "";
     return text.toLowerCase().includes(needle) ? [index] : [];
   });
 }

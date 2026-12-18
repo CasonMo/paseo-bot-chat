@@ -5,6 +5,7 @@ import { ActivityIndicator, Image, Platform, Pressable, Text, View, useWindowDim
 import { getFileTypeLabel, type ComposerAttachment } from "../shared/attachments";
 import { MONO_FONT, MONO_PROPS, nativeTokens } from "./native";
 import { code, codeLine, ui } from "./typography";
+import { t } from "./i18n";
 import { tooltip } from "./ui/Tooltip";
 
 type Colors = PluginTheme["colors"];
@@ -30,8 +31,8 @@ export function AttachmentPill({ colors, attachment, onRemove, disabled, alwaysS
   const [closeHovered, setCloseHovered] = useState(false);
   const showRemove = (alwaysShowRemove ?? Platform.OS !== "web") || bodyHovered || closeHovered;
   const canOpen = attachment.kind !== "file";
-  const openLabel = attachment.kind === "image" ? "Open image attachment" : `Open ${attachment.name}`;
-  const removeLabel = attachment.kind === "image" ? "Remove image attachment" : "Remove file attachment";
+  const openLabel = attachment.kind === "image" ? t("Open image attachment") : t("Open {{name}}", { name: attachment.name });
+  const removeLabel = attachment.kind === "image" ? t("Remove image attachment") : t("Remove file attachment");
 
   return (
     <View style={{ position: "relative" }}>
@@ -54,7 +55,7 @@ export function AttachmentPill({ colors, attachment, onRemove, disabled, alwaysS
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={removeLabel}
-          {...tooltip("Remove")}
+          {...tooltip(t("Remove"))}
           onPress={onRemove}
           disabled={disabled || !showRemove}
           onHoverIn={() => setCloseHovered(true)}
@@ -87,7 +88,7 @@ export function AttachmentPill({ colors, attachment, onRemove, disabled, alwaysS
 /** A file still being read or uploaded: Paseo's pending pill with a spinner in the icon slot and no remove button. */
 export function PendingAttachmentPill({ colors, name }: { colors: Colors; name: string }) {
   return (
-    <View accessibilityLabel={`Attaching ${name}`} style={frameStyle(colors)}>
+    <View accessibilityLabel={t("Attaching {{name}}", { name })} style={frameStyle(colors)}>
       <AttachmentLabel colors={colors} icon={<ActivityIndicator size="small" color={colors.foregroundMuted} />} title={name} subtitle={getFileTypeLabel(name) ?? ""} />
     </View>
   );

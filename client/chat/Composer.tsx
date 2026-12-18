@@ -1,19 +1,18 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import type { PaseoAgent, PaseoAgentSendOptions } from "../paseo";
 import { Icon, Modal, SettingsAction, SettingsCard, SettingsRow, TextInput, useToast } from "@getpaseo/plugin/client/ui";
-import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, Platform, Pressable, Text, View, useWindowDimensions, type TextInput as NativeTextInput } from "react-native";
 import { newAttachmentId, toWire, type ComposerAttachment } from "../../shared/attachments";
 import type { Bot } from "../../shared/bot";
 import { expandLearn, LEARN_COMMAND } from "../../shared/skills";
 import { AttachmentPill, PendingAttachmentPill } from "../AttachmentPill";
 import type { BotHost } from "../data";
-import { homeIndicatorInset } from "../keyboard";
-import { CONTENT_MAX_WIDTH, errorText, nativeTokens, placeholderColor, useHover } from "../native";
+import { CONTENT_MAX_WIDTH, errorText, nativeTokens, placeholderColor } from "../native";
 import { newMessageId, rememberSent } from "../sent-attachments";
 import { stopAgent } from "../stop-agent";
-import { measureAnchor, useMenu, type MenuEntry } from "../ui/Menu";
-import { afterMenuDismiss, canAttachFiles, domNode, focusWithRetries, listenForFileDrop, listenForImagePaste, listenForQueueShortcut, pickFileHandles, surfaceIsVisible } from "../web";
+import { AttachmentButton } from "./AttachmentButton";
+import { domNode, focusWithRetries, listenForFileDrop, listenForImagePaste, listenForQueueShortcut, surfaceIsVisible } from "../web";
 import { content, ui } from "../typography";
 import type { ChatPaneProps, OutgoingMessage } from "../ChatPane";
 import { CommandMenu } from "./composer/CommandMenu";
@@ -71,7 +70,7 @@ interface ComposerProps {
   agentId: string | null;
   running: boolean;
   layout: ChatPaneProps["layout"];
-  keyboardOpen: boolean;
+  bottomInset: number;
   /** The chat's live agent snapshot: pending permissions (stop), last usage (context meter). */
   agent?: PaseoAgent | null;
   quoted?: QuotedMessage | null;
@@ -96,9 +95,8 @@ const commandCache = new Map<string, Promise<{ commands: SlashCommand[]; error: 
 // send error above a surface1 card with a borderAccent frame, radius 16; attachment tray,
 // auto-growing input, then a toolbar with "Add attachment" on the left and the context
 // meter and send/stop button on the right.
-function ChatComposer({ colors, bot, host, agentId, running, layout, keyboardOpen, agent, quoted, onClearQuote, onStart, onMessageState, draftKey }: ComposerProps & { draftKey: string }) {
+function ChatComposer({ colors, bot, host, agentId, running, layout, bottomInset, agent, quoted, onClearQuote, onStart, onMessageState, draftKey }: ComposerProps & { draftKey: string }) {
   const toast = useToast();
-  const menu = useMenu();
   const tokens = nativeTokens(colors);
   const { height: windowHeight } = useWindowDimensions();
   const drafts = useDraftStore();
@@ -121,7 +119,6 @@ function ChatComposer({ colors, bot, host, agentId, running, layout, keyboardOpe
 
   const inputRef = useRef<NativeTextInput>(null);
   const outerRef = useRef<View>(null);
-  const attachRef = useRef<View>(null);
   const mounted = useRef(true);
   const touched = useRef(false);
   const latest = useRef({ text, attachments });
@@ -222,45 +219,6 @@ function ChatComposer({ colors, bot, host, agentId, running, layout, keyboardOpe
   useEffect(() => (desktopWeb ? focusWithRetries(() => domNode(inputRef.current)) : undefined), []);
 
   // ------------------------------------------------------------ attachments
-
-  const pick = async (accept?: string) => {
-    try {
-      if (agentId === null && isDraftCreationPending(drafts, draftKey)) return;
-      const stillCurrent = draftCreationGuard(drafts, draftKey);
-      const files = await pickFileHandles({ accept });
-      if (agentId === null && files.length && !stillCurrent()) {
-        toast.error(t("The chat changed while choosing files. Add the attachment to the open thread."));
-        return;
-      }
-      await addFiles(files);
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : t("Failed to upload file"));
-    }
-  };
-
-  const openAttachMenu = async () => {
-    if (agentId === null && isDraftCreationPending(drafts, draftKey)) return;
-    const anchor = await measureAnchor(attachRef);
-    if (!anchor || (agentId === null && isDraftCreationPending(drafts, draftKey))) return;
-    // Paseo's order: Add image, Paste image (phones), issues/PRs, plugin sources, Upload file.
-    // Plugins can't read the clipboard or open pickers on phones, so pasting text stands in there.
-    const entries: MenuEntry[] = [
-      ...(canAttachFiles()
-        ? [
-            { label: t("Add image"), icon: "Image", onSelect: () => afterMenuDismiss(() => void pick("image/*")) },
-            { label: t("Upload file"), icon: "Paperclip", onSelect: () => afterMenuDismiss(() => void pick()) },
-          ]
-        : []),
-      ...(!web
-        ? [{ label: t("Paste text"), icon: "ClipboardPaste", onSelect: () => {
-            if (agentId === null && isDraftCreationPending(drafts, draftKey)) return;
-            pasteGuard.current = draftCreationGuard(drafts, draftKey);
-            setPasting(true);
-          } }]
-        : []),
-    ];
-    menu.open({ anchor, align: "start", width: 220, title: t("Add attachment"), entries });
-  };
 
   // Web: pasting images into the input attaches them.
   useEffect(() => listenForImagePaste(domNode(inputRef.current), (files) => void addFilesRef.current(files)), []);
@@ -533,13 +491,12 @@ function ChatComposer({ colors, bot, host, agentId, running, layout, keyboardOpe
 
   // ------------------------------------------------------------ render
 
-  const bottomInset = keyboardOpen ? 0 : homeIndicatorInset();
   const usage = contextUsage(agent?.lastUsage);
   const placeholder = agentId ? (layout.compact ? t("Message, /commands") : t("Message {{name}}, or use /commands and /skills", { name: bot.name })) : t("Message {{name}}", { name: bot.name });
   const webInputStyle = web ? ({ lineHeight: content() * 1.4, outlineStyle: "none", outlineWidth: 0 } as object) : null;
 
   return (
-    <View ref={outerRef} collapsable={false} style={{ width: "100%", minHeight: 75, alignItems: "center", paddingHorizontal: 16, paddingBottom: 16 + bottomInset, flexShrink: 1 }}>
+    <View ref={outerRef} collapsable={false} style={{ width: "100%", minHeight: 75, alignItems: "center", paddingHorizontal: 16, paddingBottom: 16 + bottomInset, flexShrink: 1, backgroundColor: colors.surface0 }}>
       <View style={{ width: "100%", maxWidth: CONTENT_MAX_WIDTH, gap: 12, flexShrink: 1 }}>
         {queue.length > 0 ? (
           <View style={{ gap: 8 }}>
@@ -616,7 +573,18 @@ function ChatComposer({ colors, bot, host, agentId, running, layout, keyboardOpe
             />
             <View style={{ flexShrink: 0, flexDirection: "row", alignItems: "flex-end", justifyContent: "space-between", marginHorizontal: -6 }}>
               <View style={{ minWidth: 0, flexShrink: 1, flexGrow: 1, flexDirection: "row", alignItems: "flex-end" }}>
-                <AttachButton colors={colors} anchorRef={attachRef} iconSize={buttonIconSize} compact={layout.compact} disabled={!host.api || creationPending} onPress={() => void openAttachMenu()} />
+                <AttachmentButton
+                  colors={colors}
+                  compact={layout.compact}
+                  disabled={!host.api || creationPending}
+                  onFiles={addFiles}
+                  draftCurrent={agentId === null ? draftCreationGuard(drafts, draftKey) : undefined}
+                  onPasteText={web ? undefined : () => {
+                    if (agentId === null && isDraftCreationPending(drafts, draftKey)) return;
+                    pasteGuard.current = draftCreationGuard(drafts, draftKey);
+                    setPasting(true);
+                  }}
+                />
               </View>
               <View style={{ flexShrink: 0, flexDirection: "row", alignItems: "center", gap: 4 }}>
                 {agentId ? (
@@ -664,26 +632,6 @@ function ChatComposer({ colors, bot, host, agentId, running, layout, keyboardOpe
         />
       ) : null}
     </View>
-  );
-}
-
-/** Paseo's "Add attachment" trigger: 28 round, Plus muted, foreground and surface2 on hover. */
-function AttachButton({ colors, anchorRef, iconSize, compact, disabled, onPress }: { colors: Colors; anchorRef: RefObject<View | null>; iconSize: number; compact: boolean; disabled: boolean; onPress(): void }) {
-  const { hovered, hoverProps } = useHover();
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={t("Add attachment")}
-      {...tooltip(t("Add attachment"))}
-      disabled={disabled}
-      onPress={onPress}
-      {...hoverProps}
-      style={{ width: compact ? 44 : 32, height: compact ? 44 : 32, borderRadius: 12, alignItems: "center", justifyContent: "center", backgroundColor: hovered ? colors.surface2 : "transparent", opacity: disabled ? 0.5 : 1 }}
-    >
-      <View ref={anchorRef} collapsable={false} style={{ width: 28, height: 28, alignItems: "center", justifyContent: "center" }}>
-        <Icon name="Plus" size={iconSize} color={hovered ? colors.foreground : colors.foregroundMuted} />
-      </View>
-    </Pressable>
   );
 }
 
@@ -764,7 +712,7 @@ function QueuedRow({ colors, item, onEdit, onSteer, onSendNow }: { colors: Color
   );
 }
 
-/** Phones have no file picker or clipboard access for plugins, so "Paste text" attaches pasted text there. */
+/** A private chat can also attach text pasted into this sheet. */
 function PasteTextSheet({ colors, onClose, onAttach }: { colors: Colors; onClose(): void; onAttach(text: string, title: string): void }) {
   const [text, setText] = useState("");
   const tokens = nativeTokens(colors);
@@ -772,7 +720,7 @@ function PasteTextSheet({ colors, onClose, onAttach }: { colors: Colors; onClose
     <Modal title={t("Paste text")} open onOpenChange={(open) => !open && onClose()}>
       <Modal.Content>
         <SettingsCard>
-          <SettingsRow label={t("Text")} hint={t("Pasted notes, an email, a log… sent alongside your message. Images and files can be attached from Paseo on desktop or the web.")}>
+          <SettingsRow label={t("Text")} hint={t("Pasted notes, an email, a log… sent alongside your message.")}>
             <TextInput
               accessibilityLabel={t("Text to attach")}
               value={text}

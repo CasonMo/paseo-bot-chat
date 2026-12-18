@@ -69,7 +69,7 @@ const layers: object[] = [];
  * steps back inside the level when `onBack` handles it (a settings page back to the
  * list), otherwise the level slides away and closes.
  */
-export function SlideOver({ onClose, onBack, children }: { onClose(): void; onBack?: () => boolean; children: ReactNode }) {
+export function SlideOver({ onClose, onBack, backgroundColor, children }: { onClose(): void; onBack?: () => boolean; backgroundColor?: string; children: ReactNode }) {
   const reduced = useReducedMotion();
   const width = Dimensions.get("window").width;
   const offset = useRef(new Animated.Value(reduced ? 0 : width)).current;
@@ -109,7 +109,7 @@ export function SlideOver({ onClose, onBack, children }: { onClose(): void; onBa
   ).current;
 
   return (
-    <Animated.View {...responder.panHandlers} style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, transform: [{ translateX: offset }] }}>
+    <Animated.View {...responder.panHandlers} style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, backgroundColor, transform: [{ translateX: offset }] }}>
       {children}
     </Animated.View>
   );

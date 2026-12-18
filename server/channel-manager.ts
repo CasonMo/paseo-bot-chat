@@ -23,7 +23,7 @@ import {
   type ExternalButton,
 } from "../shared/channels";
 import { groupDisplayText, groupPrompt, groupSystemPrompt, mentionedBotIds, mentionsEveryone } from "../shared/group-chat";
-import { startChat } from "./chats";
+import { listRoomThreadAgents, startChat } from "./chats";
 import type { ChannelCardAction, ChannelInbound, ChannelMenu } from "./channel-inbound";
 import {
   channelSubscriptionsForAgent,
@@ -40,6 +40,7 @@ import {
   type SaveChannelInput,
 } from "./channel-store";
 import { FeishuChannel, feishuButtonCard } from "./feishu-channel";
+import { listGroupTasks } from "./group-tasks";
 import type { BotsHost } from "./host";
 import type { Relay } from "./relay";
 import { WecomChannel, wecomButtonCard } from "./wecom-channel";
@@ -254,50 +255,32 @@ export async function listPrivateTopics(host: BotsHost, values: BotSettingsValue
   }
 }
 
-/** One room's topics, answered by its lead. */
+/** One room's topics, answered by their assignee or the room lead. */
 export async function listRoomTopics(host: BotsHost, values: BotSettingsValues, roomId: string, conversation?: ChannelConversation): Promise<ChannelTopic[]> {
   const room = (values.groupChats ?? []).find((entry) => entry.id === roomId);
   if (!room) return [];
   const lead = pickRoomBot(values, room);
   if (!lead) return [];
-  const discovered = await listRoomThreadAgents(host, room.id, lead.id, room.threads.map((thread) => thread.id));
-  return room.threads.flatMap((thread) => {
-    const member = thread.members.find((entry) => entry.botId === lead.id);
-    if (!member) return [];
-    return [{
+  const discovered = new Map<string, Promise<Map<string, string>>>();
+  const topics = await Promise.all(room.threads.map(async (thread): Promise<ChannelTopic | null> => {
+    const member = thread.taskId ? thread.members.find((entry) => values.bots.some((bot) => bot.id === entry.botId && !bot.archived)) : thread.members.find((entry) => entry.botId === lead.id);
+    if (!member) return null;
+    let agents = discovered.get(member.botId);
+    if (!agents) {
+      agents = listRoomThreadAgents(host, room.id, member.botId, room.threads.map((entry) => entry.id));
+      discovered.set(member.botId, agents);
+    }
+    return {
       id: `room:${room.id}:${thread.id}`,
       label: `${room.name || "未命名群聊"} · ${thread.title || "未命名话题"}`,
       kind: "room" as const,
-      botId: lead.id,
-      agentId: member.agentId ?? discovered.get(thread.id) ?? null,
+      botId: member.botId,
+      agentId: member.agentId ?? (await agents).get(thread.id) ?? null,
       roomId: room.id,
       threadId: thread.id,
-    }];
-  });
-}
-
-/** Agents a room topic already started, keyed by thread id; the settings id can lag behind. */
-async function listRoomThreadAgents(host: BotsHost, roomId: string, botId: string, threadIds: readonly string[] = []): Promise<Map<string, string>> {
-  const paseo = host.paseo;
-  const found = new Map<string, string>();
-  if (!paseo) return found;
-  const loose: string[] = [];
-  try {
-    const result = await paseo.agents.list({
-      filter: { labels: { [GROUP_CHAT_LABEL]: roomId }, includeBackground: true },
-      page: { limit: 200 },
-    });
-    for (const { agent } of result.entries) {
-      if (agent.archivedAt || agent.labels?.[BOT_LABEL] !== botId) continue;
-      const threadId = agent.labels?.[GROUP_THREAD_LABEL];
-      if (threadId && !found.has(threadId)) found.set(threadId, agent.id);
-      else if (!threadId) loose.push(agent.id);
-    }
-    if (threadIds.length === 1 && loose.length === 1 && !found.has(threadIds[0]!)) found.set(threadIds[0]!, loose[0]!);
-  } catch (error) {
-    console.warn("[paseo-bot-chat] couldn't discover a room topic's started agent", error);
-  }
-  return found;
+    };
+  }));
+  return topics.filter((topic): topic is ChannelTopic => topic !== null);
 }
 
 /** Runs every configured WeCom and Feishu account, and routes each conversation to its selected topic. */
@@ -982,11 +965,14 @@ export class ChannelManager {
         await this.showCurrentTopics(bot, values, message, { ...conversation, selected: null }, "这个话题已经不存在了，请重新选择。", topic.roomId ?? undefined);
         return;
       }
-      const roomLead = pickRoomBot(values, room);
+      const task = thread.taskId ? (await listGroupTasks(room.id)).find((entry) => entry.id === thread.taskId && (!entry.threadId || entry.threadId === thread.id)) ?? null : null;
+      const taskMember = thread.taskId ? thread.members.find((member) => values.bots.some((entry) => entry.id === member.botId && !entry.archived)) : null;
+      const roomLead = thread.taskId ? (taskMember ? values.bots.find((entry) => entry.id === taskMember.botId) ?? null : null) : pickRoomBot(values, room);
       if (!roomLead) throw new Error("这个群聊没有可回复的 bot。");
       roomDelivery = this.trackRoomDelivery(conversation, room, thread, values, message);
 
       const memberBots = room.members.flatMap((member) => {
+        if (thread.taskId && !thread.members.some((entry) => entry.botId === member.botId)) return [];
         const memberBot = values.bots.find((entry) => entry.id === member.botId && !entry.archived);
         return memberBot ? [memberBot] : [];
       });
@@ -1009,7 +995,7 @@ export class ChannelManager {
           text,
           recipients: addressed,
           router: !mentioned.length && recipient.id === roomLead.id,
-          task: null,
+          task: task ? { title: task.title, brief: task.brief } : null,
         });
         let recipientAgentId = member?.agentId ?? null;
         if (!recipientAgentId) {

@@ -5,6 +5,8 @@ import type { MemoryJournal } from "./journal";
 import { ROUTINE_LABEL } from "../shared/chat";
 import type { RoutineService } from "./routine-service";
 import type { ExternalButton } from "../shared/channels";
+import { withTaskThreads } from "../shared/group-tasks";
+import { listGroupTasks } from "./group-tasks";
 
 // What every server feature needs: the saved settings (read-only on the
 // server), and the plugin's Paseo API. The SDK only hands the API out inside
@@ -27,6 +29,8 @@ export class BotsHost {
   private routineService: RoutineService | null = null;
   private memoryJournal: MemoryJournal | null = null;
   private channels: ExternalChannelNotifier | null = null;
+  private taskDispatcher: { kick(): void } | null = null;
+  private readonly pendingRoomAgents = new Map<string, { botId: string; roomId: string; threadId: string }>();
 
   constructor(readonly settings: PluginSettings<typeof botSettings.schema>) {}
 
@@ -43,6 +47,16 @@ export class BotsHost {
   attachChannels(channels: ExternalChannelNotifier): () => void {
     this.channels = channels;
     return () => { if (this.channels === channels) this.channels = null; };
+  }
+
+  attachTaskDispatcher(dispatcher: { kick(): void }): () => void {
+    this.taskDispatcher = dispatcher;
+    return () => { if (this.taskDispatcher === dispatcher) this.taskDispatcher = null; };
+  }
+
+  requireTaskDispatcher(): { kick(): void } {
+    if (!this.taskDispatcher) throw new Error("The room task dispatcher is not available.");
+    return this.taskDispatcher;
   }
 
   requireMemoryJournal(): MemoryJournal {
@@ -93,7 +107,10 @@ export class BotsHost {
 
   async values(): Promise<BotSettingsValues | null> {
     const state = await this.settings.read();
-    return state.status === "ready" ? state.values : null;
+    if (state.status !== "ready") return null;
+    const tasks = await listGroupTasks().catch(() => null);
+    if (!tasks?.some((task) => task.runs.length)) return state.values;
+    return { ...state.values, groupChats: withTaskThreads(state.values.groupChats ?? [], tasks) };
   }
 
   async library(): Promise<Library> {
@@ -106,6 +123,26 @@ export class BotsHost {
 
   async bot(botId: string): Promise<Bot | null> {
     return (await this.bots()).find((bot) => bot.id === botId) ?? null;
+  }
+
+  async reserveRoomAgent(agentId: string, botId: string, roomId: string, threadId: string): Promise<void> {
+    const values = await this.values();
+    const room = values?.groupChats?.find((entry) => entry.id === roomId);
+    const member = room?.threads.find((entry) => entry.id === threadId)?.members.find((entry) => entry.botId === botId);
+    const bot = values?.bots.find((entry) => entry.id === botId && !entry.archived);
+    if (!bot || !room?.members.some((entry) => entry.botId === botId) || !member || (member.agentId && member.agentId !== agentId)) {
+      throw new Error("This bot is not available in that room topic.");
+    }
+    const existing = this.pendingRoomAgents.get(agentId);
+    if (existing && (existing.botId !== botId || existing.roomId !== roomId || existing.threadId !== threadId)) {
+      throw new Error("This chat is already assigned to another room topic.");
+    }
+    if (this.pendingRoomAgents.size >= 1000) this.pendingRoomAgents.delete(this.pendingRoomAgents.keys().next().value!);
+    this.pendingRoomAgents.set(agentId, { botId, roomId, threadId });
+  }
+
+  roomAgentReservation(agentId: string) {
+    return this.pendingRoomAgents.get(agentId) ?? null;
   }
 
   private readonly chatBots = new Map<string, string | null>();

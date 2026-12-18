@@ -126,6 +126,15 @@ describe("group chat prompts", () => {
     expect(threadOf(room, "missing")).toBeNull();
   });
 
+  it("picks the last-created topic even when an older task topic was appended last", () => {
+    const older = { ...thread, id: "task-topic", createdAt: "2026-12-01T00:00:00.000Z", updatedAt: "2026-12-03T00:00:00.000Z" };
+    const newer = { ...thread, id: "newer", createdAt: "2026-12-02T00:00:00.000Z", updatedAt: "2026-12-02T00:00:00.000Z" };
+    const olderUpdated = { ...thread, id: "old-updated", createdAt: "2026-11-30T00:00:00.000Z", updatedAt: "2026-12-04T00:00:00.000Z" };
+    expect(latestThread({ ...chat, threads: [olderUpdated, newer, older] })?.id).toBe("newer");
+    // Equal timestamps keep the historical "last added wins" rule.
+    expect(latestThread({ ...chat, threads: [{ ...newer, id: "first" }, { ...newer, id: "second" }] })?.id).toBe("second");
+  });
+
   it("keeps task topics out of room member rewrites", () => {
     const taskThread = { ...thread, id: "task-thread", taskId: "task-1", members: [{ botId: tester.id, agentId: null }] };
     const next = withRoomMembers({ ...chat, threads: [thread, taskThread] }, [me.id, tester.id, "bot-3"], "2026-12-03T00:00:00.000Z");

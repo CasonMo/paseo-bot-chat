@@ -25,12 +25,13 @@ import { registerHandoffs } from "./server/handoffs";
 import { connectSchedulerHost } from "./server/connection";
 import { Relay } from "./server/relay";
 import { acceptProposal, dismissProposal, getProposal, prepareProposal, registerProposalNotifications } from "./server/proposals";
-import { clearRoomTasks, createGroupTask, deleteGroupTask, listGroupTasks, unassignBotTasks, updateGroupTask } from "./server/group-tasks";
+import { clearRoomTasks, createGroupTask, deleteGroupTask, listGroupTasks, startGroupTask, unassignBotTasks, updateGroupTask } from "./server/group-tasks";
+import { TaskDispatcher } from "./server/task-dispatch";
 import { listAgentContexts, saveAgentContexts } from "./server/agent-contexts";
 import { readChatQueue, subscribeChatQueue, writeChatQueue } from "./server/chat-queue";
 import { BOT_TOOLS } from "./server/tools";
 import { saveUpload } from "./server/uploads";
-import { botSettings, EMPTY_LIBRARY, type Bot } from "./shared/bot";
+import { botSettings, EMPTY_LIBRARY, type Bot, type GroupChat } from "./shared/bot";
 import { shellCommand } from "./shared/commands";
 import { channelRemoveRpc, channelSaveRpc, channelStatusRpc, channelTestRpc } from "./shared/channels";
 import {
@@ -45,6 +46,7 @@ import {
   groupTaskClearRoomRpc,
   groupTaskCreateRpc,
   groupTaskDeleteRpc,
+  groupTaskStartRpc,
   groupTaskUpdateRpc,
   groupTasksRpc,
   agentContextsListRpc,
@@ -144,6 +146,8 @@ export default function contribute(server: PluginServerContext) {
   const disconnectSchedulerHost = connectSchedulerHost(host);
   // Bots' tools and connected apps go through this relay; it reads the saved settings on every call.
   const relay = new Relay(host, BOT_TOOLS);
+  const taskDispatcher = new TaskDispatcher(host, relay);
+  const detachTaskDispatcher = host.attachTaskDispatcher(taskDispatcher);
   const channels = new ChannelManager(host, relay);
   host.attachChannels(channels);
   const oauth = new McpOAuth(host, () => relay.start());
@@ -224,9 +228,9 @@ export default function contribute(server: PluginServerContext) {
   server.handle(appsDisconnectRpc, disconnect);
   server.handle(appsRenameRpc, renameAccount);
   server.handle(appsToolsRpc, appTools);
-  server.handle(mountRpc, async ({ botId, agentId }) => {
+  server.handle(mountRpc, async ({ botId, agentId, room }) => {
     const bot = await host.bot(botId);
-    return { tools: await relay.mountTools(botId, agentId), apps: bot?.apps.length ? await relay.mountApps(botId) : null };
+    return { tools: await relay.mountTools(botId, agentId, room), apps: bot?.apps.length ? await relay.mountApps(botId) : null };
   });
   server.handle(proposalGetRpc, async ({ id }) => ({ proposal: await getProposal(id) }));
   server.handle(proposalPrepareRpc, ({ id, receiptIds }) => prepareProposal(id, receiptIds));
@@ -254,22 +258,48 @@ export default function contribute(server: PluginServerContext) {
     await saveAgentContexts(sources);
     return { ok: true };
   });
-  server.handle(groupTaskCreateRpc, async ({ roomId, title, brief, assigneeBotId }) => {
+  const validateTaskSource = (room: GroupChat, source: { sourceThreadId: string | null; sourceAgentId: string | null }) => {
+    const thread = source.sourceThreadId ? room.threads.find((entry) => entry.id === source.sourceThreadId) : null;
+    if ((source.sourceThreadId && !thread) || (source.sourceAgentId && !thread?.members.some((entry) => entry.agentId === source.sourceAgentId))) throw new Error("The source topic is no longer available.");
+  };
+  server.handle(groupTaskCreateRpc, async ({ roomId, title, brief, assigneeBotId, start }, context) => {
+    attach(context);
     const values = await host.values();
     if (!values) throw new Error("Bot settings are not ready.");
     const room = (values.groupChats ?? []).find((entry) => entry.id === roomId);
     if (!room) throw new Error("That room no longer exists.");
     if (assigneeBotId && (!room.members.some((member) => member.botId === assigneeBotId) || !values.bots.some((bot) => bot.id === assigneeBotId && !bot.archived))) throw new Error("Assign the task to an active member of this room.");
-    return { task: await createGroupTask({ roomId, title, brief, assigneeBotId, createdBy: "user" }) };
+    if (start) validateTaskSource(room, start);
+    const task = await createGroupTask({ roomId, title, brief, assigneeBotId, createdBy: "user", start });
+    if (start) taskDispatcher.kick();
+    return { task };
   });
-  server.handle(groupTaskUpdateRpc, async ({ id, status, threadId, assigneeBotId, note }) => {
+  server.handle(groupTaskStartRpc, async ({ id, ...start }, context) => {
+    attach(context);
+    const task = (await listGroupTasks()).find((entry) => entry.id === id);
+    const values = await host.values();
+    const room = values?.groupChats?.find((entry) => entry.id === task?.roomId);
+    if (!task || !room || !task.assigneeBotId || !room.members.some((member) => member.botId === task.assigneeBotId) || !values?.bots.some((bot) => bot.id === task.assigneeBotId && !bot.archived)) throw new Error("Assign the task to an active member of this room.");
+    validateTaskSource(room, start);
+    const thread = room.threads.find((entry) => entry.id === task.threadId);
+    const member = thread?.members.length === 1 ? thread.members[0] : null;
+    const unusedTaskThread = task.threadId && !task.runs.some((run) => run.threadId === task.threadId) ? task.threadId : undefined;
+    const reusableThreadId = unusedTaskThread ?? (member?.botId === task.assigneeBotId && !member.agentId ? thread?.id : undefined);
+    const started = await startGroupTask({ id, ...start, threadId: reusableThreadId });
+    taskDispatcher.kick();
+    return { task: started };
+  });
+  server.handle(groupTaskUpdateRpc, async ({ id, status, threadId, assigneeBotId, note, hideThreadId }) => {
     if (assigneeBotId) {
       const values = await host.values();
       const task = (await listGroupTasks()).find((entry) => entry.id === id);
       const room = task ? values?.groupChats?.find((entry) => entry.id === task.roomId) : null;
       if (!values || !room || !room.members.some((member) => member.botId === assigneeBotId) || !values.bots.some((bot) => bot.id === assigneeBotId && !bot.archived)) throw new Error("Assign the task to an active member of this room.");
     }
-    return { task: await updateGroupTask({ id, status, threadId, assigneeBotId, note, by: "user" }) };
+    if (hideThreadId && status === undefined && threadId === undefined && assigneeBotId === undefined && !note) {
+      return { task: await taskDispatcher.hideThread(id, hideThreadId) };
+    }
+    return { task: await updateGroupTask({ id, status, threadId, assigneeBotId, note, hideThreadId, by: "user" }) };
   });
   server.handle(groupTaskDeleteRpc, async ({ id }) => ({ ok: await deleteGroupTask(id) }));
   server.handle(groupTaskClearRoomRpc, async ({ roomId }) => ({ ok: await clearRoomTasks(roomId) }));
@@ -312,6 +342,7 @@ export default function contribute(server: PluginServerContext) {
   });
   server.addHook("agent.turn.after", async (event, context) => {
     host.attach(context.paseo);
+    await taskDispatcher.finished(event).catch((error: unknown) => console.error("paseo-bot-chat: could not record a task result", error));
     await turnEnded(host, journal, scheduler, event, relay).catch((error: unknown) => console.error("paseo-bot-chat: couldn't record a turn", error));
     await channels.turnEnded(event.agent.id).catch((error: unknown) => console.error("paseo-bot-chat: couldn't deliver a finished external turn", error));
   });
@@ -324,6 +355,8 @@ export default function contribute(server: PluginServerContext) {
     stopInteractions();
     await stopHandoffs();
     await stopProposalNotifications();
+    detachTaskDispatcher();
+    await taskDispatcher.stop();
     await scheduler.stop();
     await disconnectSchedulerHost();
     await channels.stop();
