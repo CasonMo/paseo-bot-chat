@@ -114,7 +114,7 @@ vi.mock("../client/web", () => ({
   hasTouchScreen: () => false,
 }));
 vi.mock("../client/ui/Menu", () => ({ measureAnchor: async () => ({ x: 0, y: 0, width: 44, height: 44 }) }));
-vi.mock("../shared/rpc", () => ({ ensureBotHomeRpc: {}, mountRpc: {}, systemPromptRpc: {}, setAgentModeRpc: {}, uploadRpc: {}, groupTasksRpc: {}, groupTaskCreateRpc: {}, groupTaskUpdateRpc: {}, groupTaskStartRpc: {}, groupTaskDeleteRpc: {}, chatQueuePutRpc: {}, chatQueueWatchRpc: {} }));
+vi.mock("../shared/rpc", () => ({ ensureBotHomeRpc: {}, mountRpc: {}, systemPromptRpc: {}, setAgentModeRpc: {}, uploadRpc: {}, groupTasksRpc: {}, groupTaskCreateRpc: {}, groupTaskUpdateRpc: {}, groupTaskStartRpc: {}, groupTaskDeleteRpc: {}, chatQueuePutRpc: {}, chatQueueWatchRpc: {}, reportLocaleRpc: {} }));
 vi.mock("../shared/chat", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../shared/chat")>();
   return { ...actual, startBotChat: vi.fn() };

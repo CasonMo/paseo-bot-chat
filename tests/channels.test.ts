@@ -2,7 +2,7 @@ import { mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { ChannelManager, listBotTopics, pickRoomBot } from "../server/channel-manager";
+import { ChannelManager, listBotTopics, listRoomTopics, pickRoomBot } from "../server/channel-manager";
 import { setLocale } from "../server/i18n";
 import { decodeBotCardAction, encodeBotCardAction } from "../server/bot-cards";
 import { feishuButtonCard, feishuMenuCard } from "../server/feishu-channel";

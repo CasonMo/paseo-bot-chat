@@ -24,7 +24,7 @@ import {
 } from "../shared/channels";
 import { groupDisplayText, groupPrompt, groupSystemPrompt, mentionedBotIds, mentionsEveryone } from "../shared/group-chat";
 import { t } from "./i18n";
-import { startChat } from "./chats";
+import { listRoomThreadAgents, startChat } from "./chats";
 import type { ChannelCardAction, ChannelInbound, ChannelMenu } from "./channel-inbound";
 import {
   channelSubscriptionsForAgent,
@@ -1049,7 +1049,9 @@ export class ChannelManager {
         await this.showCurrentTopics(bot, values, message, { ...conversation, selected: null }, t("This topic no longer exists; choose again."), topic.roomId ?? undefined);
         return;
       }
-      const roomLead = pickRoomBot(values, room);
+      const task = thread.taskId ? (await listGroupTasks(room.id)).find((entry) => entry.id === thread.taskId && (!entry.threadId || entry.threadId === thread.id)) ?? null : null;
+      const taskMember = thread.taskId ? thread.members.find((member) => values.bots.some((entry) => entry.id === member.botId && !entry.archived)) : null;
+      const roomLead = thread.taskId ? (taskMember ? values.bots.find((entry) => entry.id === taskMember.botId) ?? null : null) : pickRoomBot(values, room);
       if (!roomLead) throw new Error(t("This room has no bot to reply."));
       roomDelivery = this.trackRoomDelivery(conversation, room, thread, values, message);
 
