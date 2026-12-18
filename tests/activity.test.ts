@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { journalSummary, lastExchange, lastTurn, logLine, matchesAll, parseLog, parseSince, recentWork, redactSecrets, searchWords, snippet } from "../shared/activity";
 import { lineDiff } from "../shared/diff";
 import { newUuid } from "../shared/uuid";
@@ -9,6 +9,7 @@ import { fakeHost, makeBot } from "./helpers";
 
 vi.mock("../server/chats", () => ({
   startChat: vi.fn(async (_host: unknown, _relay: unknown, bot: { id: string }) => `agent-${bot.id}`),
+  findRoomThreadAgents: vi.fn(async () => new Map<string, string>()),
 }));
 
 const at = (day: number, hour: number, minute = 0) => new Date(2026, 8, day, hour, minute);
@@ -110,7 +111,9 @@ describe("memory journal, daily log and search_chats", () => {
   let home: string;
   beforeAll(async () => {
     home = await mkdtemp(join(tmpdir(), "paseo-bot-chat-activity-"));
-    process.env.PASEO_HOME = home;
+  });
+  beforeEach(async () => {
+    process.env.PASEO_HOME = await mkdtemp(join(home, "case-"));
   });
   afterAll(async () => {
     delete process.env.PASEO_HOME;
@@ -192,25 +195,29 @@ describe("memory journal, daily log and search_chats", () => {
       { type: "assistant_message", text: "Sent the three Q3 invoices to Acme." },
     ];
     const refetched: unknown[] = [];
+    let activeTurn = "t1";
     host.attach({
       agents: {
         ref: (id: string) => ({
           timeline: {
             refetch: async (options: unknown) => {
               refetched.push({ id, options });
-              return { entries: items.map((item) => ({ item, timestamp: new Date().toISOString() })) };
+              return { entries: items.map((item) => ({ turnId: activeTurn, item, timestamp: new Date().toISOString() })) };
             },
           },
         }),
       },
     } as never);
     const timeline = [] as never;
+    activeTurn = "t1";
     await turnEnded(host, journal, scheduler, { agent, turnId: "t1", outcome: { kind: "completed" }, timeline });
+    activeTurn = "t2";
     await turnEnded(host, journal, scheduler, { agent: { ...agent, id: "other-agent" }, turnId: "t2", outcome: { kind: "completed" }, timeline });
+    activeTurn = "t3";
     await turnEnded(host, journal, scheduler, { agent, turnId: "t3", outcome: { kind: "canceled", reason: "stopped" }, timeline });
     expect(refetched).toEqual([
-      { id: agent.id, options: { direction: "tail", projection: "projected", limit: 80 } },
-      { id: agent.id, options: { direction: "tail", projection: "projected", limit: 80 } },
+      { id: agent.id, options: { direction: "tail", projection: "projected", limit: 1, wholeTurns: true } },
+      { id: agent.id, options: { direction: "tail", projection: "projected", limit: 1, wholeTurns: true } },
     ]);
     expect((await listLogDays("bot-s")).days).toEqual([{ day: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/), lines: 1 }]);
     const [entry] = await recentLogEntries("bot-s", 1);
@@ -243,7 +250,7 @@ describe("memory journal, daily log and search_chats", () => {
     await expect(searchChats.run({}, caller)).rejects.toThrow("Give a few words");
   });
 
-  it("relays a reply that @mentions another member, and stops after two hops", async () => {
+  it("relays a reply that @mentions another member along the chain and stops within its bound", async () => {
     const { turnEnded } = await import("../server/activity");
     const { MemoryJournal } = await import("../server/journal");
     const me = makeBot({ id: "bot-me", name: "Alice" });
@@ -274,20 +281,25 @@ describe("memory journal, daily log and search_chats", () => {
       return member ? { botId: member.botId, title: "Example Team", routineId: null, labels: {} } : null;
     };
     const sent: { agentId: string; text: string; options: { messageId: string; activeTurnBehavior?: string } }[] = [];
+    const notices: unknown[] = [];
+    const deliveredPrompts = new Map<string, { text: string; messageId: string }>();
     const replies: Record<string, string> = { "agent-me": "@Tester 帮忙看下", "agent-tester": "@Reviewer 你来", "agent-review": "@Tester 再来一次", "agent-broadcast": "@everyone 集合" };
+    let activeTurn = "turn-me";
     host.attach({
       agents: {
         ref: (id: string) => ({
           send: async (text: string, options: { messageId: string; activeTurnBehavior?: string }) => {
             sent.push({ agentId: id, text, options });
+            deliveredPrompts.set(id, { text, messageId: options.messageId });
           },
           timeline: {
             refetch: async () => ({
               entries: [
-                { item: { type: "user_message", text: "开始" }, timestamp: new Date().toISOString() },
-                { item: { type: "assistant_message", text: replies[id] ?? "好" }, timestamp: new Date().toISOString() },
+                { turnId: activeTurn, item: { type: "user_message", text: deliveredPrompts.get(id)?.text ?? "开始", messageId: deliveredPrompts.get(id)?.messageId } },
+                { turnId: activeTurn, item: { type: "assistant_message", text: replies[id] ?? "好" } },
               ],
             }),
+            append: async (item: unknown) => { notices.push(item); },
           },
         }),
       },
@@ -296,15 +308,25 @@ describe("memory journal, daily log and search_chats", () => {
     const scheduler = { finished: async () => {} };
     const agent = (id: string) => ({ id, workspaceId: null, parentAgentId: null, provider: "codex", cwd: "/", title: null });
 
-    await turnEnded(host, journal, scheduler, { agent: agent("agent-me"), outcome: { kind: "completed" } });
-    await turnEnded(host, journal, scheduler, { agent: agent("agent-tester"), outcome: { kind: "completed" } });
-    await turnEnded(host, journal, scheduler, { agent: agent("agent-review"), outcome: { kind: "completed" } });
-    await turnEnded(host, journal, scheduler, { agent: agent("agent-broadcast"), outcome: { kind: "completed" } });
+    const end = async (id: string, turnId: string) => {
+      activeTurn = turnId;
+      await turnEnded(host, journal, scheduler, { agent: agent(id), turnId, outcome: { kind: "completed" } });
+    };
+    await end("agent-me", "turn-me");
+    await end("agent-tester", "turn-tester-1");
+    await end("agent-review", "turn-review-1");
+    await end("agent-tester", "turn-tester-2");
+    await end("agent-review", "turn-review-2");
+    await end("agent-broadcast", "turn-broadcast");
 
-    expect(sent.map((item) => item.agentId)).toEqual(["agent-tester", "agent-review"]);
+    expect(sent.map((item) => item.agentId)).toEqual(["agent-tester", "agent-review", "agent-tester", "agent-review"]);
     expect(sent[0]!.text).toContain("群成员「Alice」@ 了你");
     expect(sent[0]!.text).toContain("【群成员消息】");
     expect(sent[0]!.options.activeTurnBehavior).toBe("steer");
+    expect(sent.every((item) => item.options.messageId.startsWith("bots-relay:v1:"))).toBe(true);
+    expect(new Set(sent.map((item) => item.options.messageId)).size).toBe(4);
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toEqual(expect.objectContaining({ kind: "group-relay-stop", data: expect.objectContaining({ reason: "visits" }) }));
   });
 
   it("starts a member that hasn't run in the topic yet when a reply @mentions it", async () => {
@@ -336,8 +358,8 @@ describe("memory journal, daily log and search_chats", () => {
           timeline: {
             refetch: async () => ({
               entries: [
-                { item: { type: "user_message", text: "开始" }, timestamp: new Date().toISOString() },
-                { item: { type: "assistant_message", text: "@Tester 帮忙看下" }, timestamp: new Date().toISOString() },
+                { turnId: "turn-start", item: { type: "user_message", text: "开始" } },
+                { turnId: "turn-start", item: { type: "assistant_message", text: "@Tester 帮忙看下" } },
               ],
             }),
           },
@@ -346,11 +368,136 @@ describe("memory journal, daily log and search_chats", () => {
     } as never);
     vi.mocked(startChat).mockClear();
 
-    await turnEnded(host, new MemoryJournal(), { finished: async () => {} }, { agent: { id: "agent-me", title: null }, outcome: { kind: "completed" } }, {} as never);
+    await turnEnded(host, new MemoryJournal(), { finished: async () => {} }, { agent: { id: "agent-me", title: null }, turnId: "turn-start", outcome: { kind: "completed" } }, {} as never);
 
     expect(startChat).toHaveBeenCalledWith(host, expect.anything(), tester, expect.objectContaining({
       prompt: expect.stringContaining("群成员「Alice」@ 了你"),
       labels: { "paseo-bot-team.group": "room-1", "paseo-bot-team.group-thread": "thread-1" },
     }));
+  });
+
+  it("relays a task owner's mention through the task's source topic", async () => {
+    const { turnEnded } = await import("../server/activity");
+    const { createGroupTask } = await import("../server/group-tasks");
+    const { GROUP_HANDOFF_METADATA } = await import("../shared/handoff");
+    const { MemoryJournal } = await import("../server/journal");
+    const worker = makeBot({ id: "bot-worker", name: "Worker" });
+    const reviewer = makeBot({ id: "bot-reviewer", name: "Reviewer" });
+    const host = fakeHost([worker, reviewer]);
+    const values = (await host.values())!;
+    const now = "2026-12-02T00:00:00.000Z";
+    values.groupChats = [{ id: "room-task", name: "Team", groupId: null, members: [{ botId: worker.id }, { botId: reviewer.id }], threads: [{ id: "source", title: "Source", members: [{ botId: worker.id, agentId: "source-worker" }, { botId: reviewer.id, agentId: "source-reviewer" }], createdAt: now, updatedAt: now }], createdAt: now, updatedAt: now }];
+    const task = await createGroupTask({ roomId: "room-task", title: "Prepare", assigneeBotId: worker.id, createdBy: "user", start: { requestKey: "request-task-relay", sourceThreadId: "source", sourceAgentId: "source-worker" } });
+    const workerAgent = task.runs[0]!.agentId;
+    host.chatOf = async () => ({ botId: worker.id, title: "Task", routineId: null, labels: {} });
+    const sent: string[] = [];
+    const metadata: unknown[] = [];
+    host.attach({ agents: { ref: (id: string) => ({
+      send: async (text: string) => { sent.push(id + ":" + text); },
+      setMetadata: async (data: unknown) => { metadata.push(data); },
+      timeline: { refetch: async () => ({ entries: [
+        { turnId: "turn-1", item: { type: "user_message", text: "开始处理任务" } },
+        { turnId: "turn-1", item: { type: "assistant_message", text: "@Reviewer please check" } },
+      ] }) },
+    }) } } as never);
+
+    await turnEnded(host, new MemoryJournal(), { finished: async () => {} }, { agent: { id: workerAgent, title: null }, turnId: "turn-1", outcome: { kind: "completed" } }, {} as never);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toContain("source-reviewer:");
+    expect(metadata[0]).toEqual(expect.objectContaining({ [GROUP_HANDOFF_METADATA]: expect.stringContaining(workerAgent) }));
+  });
+
+  it("keeps routine and daily-log replies when the hook has no turn id, but never relays", async () => {
+    const { turnEnded } = await import("../server/activity");
+    const { MemoryJournal } = await import("../server/journal");
+    const { recentLogEntries } = await import("../server/memory");
+    const scout = makeBot({ id: "bot-fallback", name: "Scout" });
+    const peer = makeBot({ id: "bot-fallback-peer", name: "Peer" });
+    const host = fakeHost([scout, peer]);
+    const values = (await host.values())!;
+    const at = "2026-12-02T00:00:00.000Z";
+    values.groupChats = [{
+      id: "room-fallback", name: "Room", groupId: null,
+      members: [{ botId: scout.id }, { botId: peer.id }],
+      threads: [{ id: "thread-fallback", title: "Main", members: [{ botId: scout.id, agentId: "agent-fallback" }, { botId: peer.id, agentId: "agent-fallback-peer" }], createdAt: at, updatedAt: at }],
+      createdAt: at, updatedAt: at,
+    }];
+    host.chatOf = async (agentId: string) => agentId === "agent-fallback"
+      ? { botId: scout.id, title: "Routine chat", routineId: "routine-fallback", labels: {} }
+      : null;
+    const send = vi.fn(async () => {});
+    host.attach({
+      agents: {
+        ref: (id: string) => ({
+          send,
+          timeline: { refetch: async () => ({ entries: [
+            { item: { type: "user_message", text: "Run the report" } },
+            { item: { type: "assistant_message", text: "Routine answer for the user." } },
+          ] }) },
+        }),
+      },
+    } as never);
+    const finished = vi.fn(async () => {});
+    await turnEnded(host, new MemoryJournal(), { finished }, { agent: { id: "agent-fallback", title: null }, turnId: null, outcome: { kind: "completed" } }, {} as never);
+    expect(finished).toHaveBeenCalledWith("routine-fallback", "agent-fallback", { kind: "completed" }, "Routine answer for the user.");
+    const [entry] = await recentLogEntries("bot-fallback", 1);
+    expect(entry?.text).toContain("Routine answer for the user.");
+    expect(send).not.toHaveBeenCalled();
+  });
+});
+
+describe("turn end reading boundaries", () => {
+  it("uses the tail-80 fallback only for a null turn id and keeps an unreadable exact turn unknown", async () => {
+    const { turnEnded } = await import("../server/activity");
+    const { MemoryJournal } = await import("../server/journal");
+    const { recentLogEntries } = await import("../server/memory");
+    const scout = makeBot({ id: "bot-unknown", name: "Scout" });
+    const host = fakeHost([scout]);
+    host.chatOf = async () => ({ botId: scout.id, title: "Routine chat", routineId: "routine-unknown", labels: {} });
+    const calls: Array<{ id: string; options: unknown }> = [];
+    let failTimeline = false;
+    host.attach({
+      agents: {
+        ref: (id: string) => ({
+          timeline: {
+            refetch: async (options: unknown) => {
+              calls.push({ id, options });
+              if (failTimeline) throw new Error("timeline offline");
+              return {
+                entries: Array.from({ length: 80 }, (_, index) => ({
+                  seqStart: index + 1,
+                  item: index === 79
+                    ? { type: "assistant_message", text: "Tail fallback answer." }
+                    : { type: "user_message", text: `message ${index}` },
+                })),
+              };
+            },
+          },
+        }),
+      },
+    } as never);
+    const finished = vi.fn(async () => {});
+    await turnEnded(host, new MemoryJournal(), { finished }, {
+      agent: { id: "agent-unknown", title: null }, turnId: null, outcome: { kind: "completed" },
+    }, {} as never);
+    expect(calls).toEqual([{ id: "agent-unknown", options: { direction: "tail", projection: "projected", limit: 80 } }]);
+    expect(finished).toHaveBeenCalledWith("routine-unknown", "agent-unknown", { kind: "completed" }, "Tail fallback answer.");
+    const [fallback] = await recentLogEntries("bot-unknown", 1);
+    expect(fallback?.text).toContain("Tail fallback answer.");
+
+    calls.length = 0;
+    failTimeline = true;
+    finished.mockClear();
+    await turnEnded(host, new MemoryJournal(), { finished }, {
+      agent: { id: "agent-unknown", title: null }, turnId: "turn-missing", outcome: { kind: "completed" },
+    }, {} as never);
+    expect(calls).toEqual([{ id: "agent-unknown", options: { direction: "tail", projection: "projected", limit: 1, wholeTurns: true } }]);
+    expect(finished).toHaveBeenCalledWith("routine-unknown", "agent-unknown", {
+      kind: "failed",
+      error: { message: expect.stringContaining("Couldn't read the reply") },
+    }, "");
+    const entries = await recentLogEntries("bot-unknown", 5);
+    expect(entries.some((entry) => entry.text.includes("reply unavailable"))).toBe(true);
+    expect(entries.filter((entry) => entry.text.includes("reply unavailable"))[0]?.text).not.toContain("Tail fallback answer.");
   });
 });

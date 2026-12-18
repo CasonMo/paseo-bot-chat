@@ -4,7 +4,7 @@ import type { PluginOpenScreenInput, PluginScreenProps } from "@getpaseo/plugin/
 import type { Bot, BotGroup, BotListUi } from "../../shared/bot";
 import { tabOf, type TeamTab } from "../../shared/groups";
 import type { BotSettingsState } from "../useBotSettings";
-import { chatScreen, chatSelectionKey, libraryScreen as libraryRoute, libraryTarget, startedChat, type BotScreen } from "../screen-navigation";
+import { chatScreen, chatSelectionKey, libraryScreen as libraryRoute, libraryTarget, roomScreen, startedChat, type BotScreen } from "../screen-navigation";
 import { botSectionTitle, type SectionId } from "../panel/BotPanel";
 import type { LibraryTarget } from "../navigation";
 import type { Selection } from "../sidebar/types";
@@ -38,8 +38,8 @@ export function useBotsNavigation({ hostId, layout, screen, params, openScreen, 
   const [panelVersion, setPanelVersion] = useState(0);
   /** The team map replaces the chat pane while open. */
   const [teamMap, setTeamMap] = useState(screen === "bot-teams");
-  const [openGroupChatId, setOpenGroupChatId] = useState<string | null>(null);
-  const [openThreadId, setOpenThreadId] = useState<string | null>(null);
+  const [openGroupChatId, setOpenGroupChatId] = useState<string | null>(() => screen === "bot-room" ? params.roomId || null : null);
+  const [openThreadId, setOpenThreadId] = useState<string | null>(() => screen === "bot-room" ? params.threadId || null : null);
   /** Skills & Tools replaces the bot list and chat while open; `target` is its page (null: the list, on compact). */
   const [libraryView, setLibraryView] = useState<{ target: LibraryTarget | null } | null>(() => screen === "bot-library" || screen === "bot-library-item" ? { target: libraryTarget(params) } : null);
   /** Bot Chat's own settings page. */
@@ -52,8 +52,8 @@ export function useBotsNavigation({ hostId, layout, screen, params, openScreen, 
     setSelection(initialSelection());
     setPanel(initialPanel());
     setTeamMap(screen === "bot-teams");
-    setOpenGroupChatId(null);
-    setOpenThreadId(null);
+    setOpenGroupChatId(screen === "bot-room" ? params.roomId || null : null);
+    setOpenThreadId(screen === "bot-room" ? params.threadId || null : null);
     setPreferencesOpen(false);
     setLibraryView(screen === "bot-library" || screen === "bot-library-item" ? { target: libraryTarget(params) } : null);
   }, [routeKey]);
@@ -72,6 +72,22 @@ export function useBotsNavigation({ hostId, layout, screen, params, openScreen, 
     setTeamMap(false);
     setOpenGroupChatId(null);
     setOpenThreadId(null);
+  };
+
+  const openRoom = (roomId: string, threadId: string | null, title: string) => {
+    if (routed && (screen !== "bot-room" || openGroupChatId !== roomId || openThreadId !== threadId)) {
+      void flush();
+      setSelection(null);
+      setTeamMap(false);
+      setOpenGroupChatId(roomId);
+      setOpenThreadId(threadId);
+      openScreen!(roomScreen(roomId, threadId, title));
+      return;
+    }
+    setSelection(null);
+    setTeamMap(false);
+    setOpenGroupChatId(roomId);
+    setOpenThreadId(threadId);
   };
 
   const openPanel = (bot: Bot, section: SectionId | null, chatId: string | null = null) => {
@@ -161,6 +177,7 @@ export function useBotsNavigation({ hostId, layout, screen, params, openScreen, 
     preferencesOpen,
     setPreferencesOpen,
     select,
+    openRoom,
     openPanel,
     enterLibrary,
     goBack,

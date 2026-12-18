@@ -3,6 +3,7 @@ import { useToast } from "@getpaseo/plugin/client/ui";
 import { useRef, useState } from "react";
 import { newAttachmentId, normalizeMimeType, preflightFile, type ComposerAttachment } from "../../shared/attachments";
 import { uploadRpc } from "../../shared/rpc";
+import { t } from "../i18n";
 import { errorText } from "../native";
 import { decodeUtf8, type FileHandle } from "../web";
 
@@ -32,7 +33,7 @@ export function useAttachmentUpload(options: AttachmentUploadOptions) {
     const current = latest.current;
     const report = current.onError ?? ((message: string) => toast.error(message));
     if (current.blocked) {
-      if (files.length) report(current.blockedMessage ?? "This chat is not ready for attachments yet.");
+      if (files.length) report(current.blockedMessage ?? t("This chat is not ready for attachments yet."));
       return;
     }
     if (!files.length) return;
@@ -43,7 +44,7 @@ export function useAttachmentUpload(options: AttachmentUploadOptions) {
       // Size limits are checked before any bytes are read.
       const { kind, reason } = preflightFile(file.name, mimeType, file.size, current.canUpload);
       if (reason) {
-        report(`${file.name}: ${reason}`);
+        report(t("{{name}}: {{error}}", { name: file.name, error: t(reason) }));
         continue;
       }
       accepted.push({ file, kind, mimeType, pendingId: newAttachmentId() });
@@ -60,13 +61,16 @@ export function useAttachmentUpload(options: AttachmentUploadOptions) {
           if (kind === "image") attachment = { kind, id: newAttachmentId(), name: file.name, mimeType, size: file.size, data: base64 };
           else if (kind === "text") attachment = { kind, id: newAttachmentId(), name: file.name, size: file.size, text: decodeUtf8(base64) };
           else {
-            if (!current.botId) throw new Error("Only bots on this host can store files.");
-            const stored = await upload({ botId: current.botId, fileName: file.name, dataBase64: base64 });
+            if (!current.botId) throw new Error(t("Only bots on this host can store files."));
+            const stored = await upload({ botId: current.botId, fileName: file.name, dataBase64: base64 }).catch((error) => {
+              throw new Error(t("Failed to upload file: {{error}}", { error: errorText(error) }));
+            });
             attachment = { kind, id: newAttachmentId(), name: file.name, mimeType, size: stored.size, path: stored.path };
           }
           await current.onAdd(attachment);
         } catch (error) {
-          report(errorText(error));
+          const reason = error instanceof Error ? t(error.message) : errorText(error);
+          report(t("{{name}}: {{error}}", { name: file.name, error: reason }));
         } finally {
           setPending((entries) => entries.filter((entry) => entry.id !== pendingId));
         }

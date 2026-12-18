@@ -18,6 +18,12 @@ export interface ToolCaller {
   host: BotsHost;
   /** Starts other bots' chats with their tools. */
   relay: Relay;
+  /** JSON-RPC request id of this tools/call (unique per invocation within an MCP connection). */
+  requestId?: string | number | null;
+  /** Optional MCP session header, when the client sends one. */
+  sessionId?: string | null;
+  /** Optional host-provided tool call id, when available. */
+  toolCallId?: string | null;
 }
 
 export interface BotTool<Schema extends ZodType = ZodType> {
@@ -81,7 +87,7 @@ export async function answerMcp(message: JsonRpcRequest, tools: readonly BotTool
       const parsed = tool.input.safeParse(message.params?.arguments ?? {});
       if (!parsed.success) return ok({ content: [{ type: "text", text: `Invalid arguments. ${issues(parsed.error)}` }], isError: true });
       try {
-        return ok({ content: [{ type: "text", text: await tool.run(parsed.data, caller) }] });
+        return ok({ content: [{ type: "text", text: await tool.run(parsed.data, { ...caller, requestId: message.id ?? null }) }] });
       } catch (error) {
         return ok({ content: [{ type: "text", text: error instanceof Error ? error.message : String(error) }], isError: true });
       }

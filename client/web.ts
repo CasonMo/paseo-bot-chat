@@ -1,7 +1,6 @@
 import { Platform } from "react-native";
 
-// Web-only DOM helpers for the composer and avatars: file picking, clipboard images, drag and
-// drop, picture scaling, textarea measuring and focus. Pickers are no-ops off the web.
+// Shared file picking and web-only DOM helpers for the composer and avatars.
 // This plugin typechecks without the DOM library. Declare only what this module uses.
 
 interface DomFile {
@@ -117,6 +116,143 @@ interface WebListNode {
   scroll(options: { top: number; behavior: "smooth" | "instant" }): void;
 }
 type WebList = { getScrollableNode(): unknown } | null;
+
+interface WebRect {
+  top: number;
+  bottom: number;
+  height: number;
+}
+interface WebRowNode {
+  getAttribute(name: string): string | null;
+  getBoundingClientRect(): WebRect;
+}
+interface WebScrollNode extends WebListNode {
+  scrollTop: number;
+  clientHeight: number;
+  getBoundingClientRect(): WebRect;
+  querySelectorAll(selector: string): ArrayLike<WebRowNode>;
+}
+export interface WebScrollMetrics {
+  offset: number;
+  content: number;
+  viewport: number;
+}
+export interface WebReadingAnchor {
+  /** Stable stream row key (`e12`, `tool:…`, `plugin:…`). */
+  key: string;
+  /** Row top relative to the scroll viewport top, in CSS pixels. */
+  offset: number;
+}
+
+function webScrollNode(list: WebList): WebScrollNode | null {
+  if (!web || !list) return null;
+  let node: unknown = list;
+  const candidate = list as { getScrollableNode?: () => unknown };
+  if (typeof candidate.getScrollableNode === "function") node = candidate.getScrollableNode();
+  if (!node || typeof node !== "object") return null;
+  const scrollNode = node as Partial<WebScrollNode>;
+  return typeof scrollNode.getBoundingClientRect === "function" &&
+    typeof scrollNode.querySelectorAll === "function" &&
+    typeof scrollNode.scroll === "function"
+    ? (scrollNode as WebScrollNode)
+    : null;
+}
+
+function rowKeyOf(row: WebRowNode, prefix: string): string | null {
+  const id = row.getAttribute("data-testid");
+  return id && id.startsWith(prefix) ? id.slice(prefix.length) : null;
+}
+
+function rowsOf(node: WebScrollNode, prefix: string): ArrayLike<WebRowNode> {
+  return node.querySelectorAll(`[data-testid^="${prefix}"]`);
+}
+
+/** Reads the scroll container's measured content and viewport (null off web). */
+export function measureWebList(list: WebList): WebScrollMetrics | null {
+  const node = webScrollNode(list);
+  if (!node) return null;
+  return { offset: node.scrollTop, content: node.scrollHeight, viewport: node.clientHeight };
+}
+
+/**
+ * The first row visible at the top of the viewport, keyed by its stable row key.
+ * Row boxes are ordered top to bottom, so a binary search avoids laying out every row.
+ */
+export function anchorWebList(list: WebList, prefix: string): WebReadingAnchor | null {
+  const node = webScrollNode(list);
+  if (!node) return null;
+  const rows = rowsOf(node, prefix);
+  if (rows.length === 0) return null;
+  const viewportTop = node.getBoundingClientRect().top;
+  let low = 0;
+  let high = rows.length - 1;
+  let found = rows.length;
+  while (low <= high) {
+    const middle = (low + high) >> 1;
+    if (rows[middle]!.getBoundingClientRect().bottom > viewportTop + 0.5) {
+      found = middle;
+      high = middle - 1;
+    } else {
+      low = middle + 1;
+    }
+  }
+  if (found >= rows.length) return null;
+  const row = rows[found]!;
+  const key = rowKeyOf(row, prefix);
+  return key === null ? null : { key, offset: row.getBoundingClientRect().top - viewportTop };
+}
+
+/** Where a mounted row sits relative to the viewport top, or null once it is gone. */
+export function webListRowOffset(list: WebList, prefix: string, key: string): number | null {
+  const node = webScrollNode(list);
+  if (!node) return null;
+  const rows = rowsOf(node, prefix);
+  for (let index = 0; index < rows.length; index++) {
+    const row = rows[index]!;
+    if (rowKeyOf(row, prefix) !== key) continue;
+    return row.getBoundingClientRect().top - node.getBoundingClientRect().top;
+  }
+  return null;
+}
+
+/**
+ * The mounted newest row's bottom relative to the viewport bottom. Null when the
+ * newest row is not in the DOM, so an estimated spacer can never look like the end.
+ */
+export function webListEndDistance(list: WebList, prefix: string, lastKey: string): number | null {
+  const node = webScrollNode(list);
+  if (!node) return null;
+  const rows = rowsOf(node, prefix);
+  if (rows.length === 0) return null;
+  const row = rows[rows.length - 1]!;
+  if (rowKeyOf(row, prefix) !== lastKey) return null;
+  return row.getBoundingClientRect().bottom - node.getBoundingClientRect().bottom;
+}
+
+/** Scrolls by a measured pixel delta to keep the current reading row in place. */
+export function scrollWebListBy(list: WebList, delta: number): boolean {
+  const node = webScrollNode(list);
+  if (!node || !Number.isFinite(delta) || delta === 0) return false;
+  node.scroll({ top: Math.max(0, node.scrollTop + delta), behavior: "instant" });
+  return true;
+}
+
+/** Brings a row into view at `viewPosition` (0 = viewport top, 1 = bottom). */
+export function scrollWebListToRow(list: WebList, prefix: string, key: string, viewPosition = 0): boolean {
+  const node = webScrollNode(list);
+  if (!node) return false;
+  const rows = rowsOf(node, prefix);
+  for (let index = 0; index < rows.length; index++) {
+    const row = rows[index]!;
+    if (rowKeyOf(row, prefix) !== key) continue;
+    const viewport = node.getBoundingClientRect();
+    const rect = row.getBoundingClientRect();
+    const top = node.scrollTop + (rect.top - viewport.top) - (node.clientHeight - rect.height) * viewPosition;
+    node.scroll({ top: Math.max(0, top), behavior: "instant" });
+    return true;
+  }
+  return false;
+}
 
 /** Use the browser's measured end, including a footer still being laid out. */
 export function scrollWebListToEnd(list: WebList, animated = false): void {
@@ -267,7 +403,11 @@ interface ExpoDocumentPickerAsset {
   size?: number;
 }
 interface ExpoDocumentPickerModule {
-  getDocumentAsync(options: { type?: string | string[]; copyToCacheDirectory?: boolean; multiple?: boolean }): Promise<{ canceled?: boolean; assets?: ExpoDocumentPickerAsset[] }>;
+  getDocumentAsync(options: {
+    type: string[];
+    copyToCacheDirectory: boolean;
+    multiple: boolean;
+  }): Promise<{ canceled: boolean; assets: ExpoDocumentPickerAsset[] | null }>;
 }
 interface ExpoImagePickerAsset {
   uri: string;
@@ -277,10 +417,16 @@ interface ExpoImagePickerAsset {
 }
 interface ExpoImagePickerModule {
   requestMediaLibraryPermissionsAsync?(writeOnly?: boolean): Promise<{ granted?: boolean }>;
-  launchImageLibraryAsync(options: { mediaTypes?: string[]; allowsMultipleSelection?: boolean; quality?: number }): Promise<{ canceled?: boolean; assets?: ExpoImagePickerAsset[] }>;
+  launchImageLibraryAsync(options: {
+    mediaTypes: string[];
+    allowsMultipleSelection: boolean;
+    quality: number;
+    preferredAssetRepresentationMode?: "compatible";
+  }): Promise<{ canceled: boolean; assets: ExpoImagePickerAsset[] | null }>;
 }
 interface ExpoFileSystemFile {
-  info(options?: { md5?: boolean }): { size?: number };
+  readonly size?: number;
+  info?(): { size?: number };
   base64(): Promise<string>;
 }
 interface ExpoFileSystemModule {
@@ -288,16 +434,21 @@ interface ExpoFileSystemModule {
 }
 
 function expoModule<T>(name: string): T | null {
-  const expo = (globalThis as { expo?: { modules?: Record<string, unknown> } }).expo;
-  const module = expo?.modules?.[name];
-  return module && typeof module === "object" ? (module as T) : null;
+  try {
+    const expo = (globalThis as { expo?: { modules?: Record<string, unknown> } }).expo;
+    return (expo?.modules?.[name] as T | undefined) ?? null;
+  } catch {
+    // Expo's native module registry can throw when a host omits a module.
+    return null;
+  }
 }
 
-/** Whether this client can open a document picker: the browser input or the app's native picker. */
+/** Check at selection time so the menu can explain missing native support. */
 export function canAttachFiles(): boolean {
   if (web) return true;
-  const hasPicker = !!expoModule<ExpoDocumentPickerModule>("ExpoDocumentPicker") || !!expoModule<ExpoImagePickerModule>("ExponentImagePicker");
-  return hasPicker && !!expoModule<ExpoFileSystemModule>("FileSystem")?.FileSystemFile;
+  const hasPicker = typeof expoModule<ExpoDocumentPickerModule>("ExpoDocumentPicker")?.getDocumentAsync === "function"
+    || typeof expoModule<ExpoImagePickerModule>("ExponentImagePicker")?.launchImageLibraryAsync === "function";
+  return hasPicker && typeof expoModule<ExpoFileSystemModule>("FileSystem")?.FileSystemFile === "function";
 }
 
 /** Native picture upload still needs a native cropper; only show it on the web for now. */
@@ -317,32 +468,48 @@ function fileHandleFromUri(fileSystem: ExpoFileSystemModule, uri: string, name: 
   const file = new fileSystem.FileSystemFile(uri);
   const extension = name.includes(".") ? name.split(".").pop()!.toLowerCase() : "";
   let bytes = size;
-  if (bytes === undefined || bytes === 0) {
+  if (!bytes || !Number.isFinite(bytes) || bytes < 0) {
     try {
-      const measured = file.info().size;
-      if (typeof measured === "number" && measured > 0) bytes = measured;
+      bytes = file.size || file.info?.().size;
     } catch {}
   }
   if (bytes === undefined || !Number.isFinite(bytes) || bytes <= 0) throw new Error("Couldn't read that file's size. Pick it again or use the browser.");
-  return { name, mimeType: mimeType || IMAGE_MIME[extension] || "application/octet-stream", size: bytes, readBase64: () => file.base64() };
+  const type = !mimeType || mimeType === "application/octet-stream" ? IMAGE_MIME[extension] ?? "application/octet-stream" : mimeType;
+  return {
+    name, mimeType: type, size: bytes,
+    async readBase64() {
+      try {
+        const data = await file.base64();
+        if (data) return data;
+      } catch {
+        // Picker exceptions can include a local URI. Show a retryable message instead.
+      }
+      throw new Error("Couldn't read the selected file. Pick it again.");
+    },
+  };
 }
 
 function nameFromUri(uri: string, fallback: string): string {
-  return decodeURIComponent(uri.split("/").pop() || fallback);
+  const name = uri.split(/[?#]/, 1)[0]?.split("/").pop() || fallback;
+  try { return decodeURIComponent(name); } catch { return name; }
 }
 
 async function pickNativeImageHandles(options: { accept?: string; multiple?: boolean }, fileSystem: ExpoFileSystemModule): Promise<FileHandle[] | null> {
   const picker = expoModule<ExpoImagePickerModule>("ExponentImagePicker");
-  if (!picker) return null;
-  const permission = await picker.requestMediaLibraryPermissionsAsync?.(false).catch(() => null);
-  if (permission && permission.granted !== true) throw new Error("Allow photo access to attach images.");
+  if (typeof picker?.launchImageLibraryAsync !== "function") return null;
+  if (picker.requestMediaLibraryPermissionsAsync) {
+    const permission = await picker.requestMediaLibraryPermissionsAsync(false).catch(() => null);
+    if (!permission?.granted) throw new Error("Allow photo access to attach images.");
+  }
   const result = await picker.launchImageLibraryAsync({
     mediaTypes: ["images"],
     allowsMultipleSelection: options.multiple ?? true,
+    ...(Platform.OS === "ios" ? { preferredAssetRepresentationMode: "compatible" } : {}),
     quality: 1,
-  });
+  }).catch(() => { throw new Error("Couldn't open the photo library. Try again or choose Upload file."); });
   if (result.canceled) return [];
-  return (result.assets ?? []).map((asset) => fileHandleFromUri(fileSystem, asset.uri, asset.fileName || nameFromUri(asset.uri, "image"), asset.mimeType, asset.fileSize));
+  if (!result.assets?.length) throw new Error("Couldn't open the selected images. Try again.");
+  return result.assets.map((asset) => fileHandleFromUri(fileSystem, asset.uri, asset.fileName || nameFromUri(asset.uri, "image"), asset.mimeType, asset.fileSize));
 }
 
 async function pickNativeFileHandles(options: { accept?: string; multiple?: boolean }): Promise<FileHandle[]> {
@@ -354,14 +521,16 @@ async function pickNativeFileHandles(options: { accept?: string; multiple?: bool
     if (images) return images;
   }
   const picker = expoModule<ExpoDocumentPickerModule>("ExpoDocumentPicker");
-  if (!picker) return [];
+  if (typeof picker?.getDocumentAsync !== "function") throw new Error("The file picker is unavailable. Use Paseo on desktop or the web.");
+  // We call Expo's native module directly. Its JS wrapper normally converts '*/*' to an array.
   const result = await picker.getDocumentAsync({
-    type: options.accept ? options.accept.split(",").map((type) => type.trim()).filter(Boolean) : "*/*",
+    type: options.accept ? options.accept.split(",").map((type) => type.trim()).filter(Boolean) : ["*/*"],
     copyToCacheDirectory: true,
     multiple: options.multiple ?? true,
-  });
+  }).catch(() => { throw new Error("Couldn't open the file picker. Please try again."); });
   if (result.canceled) return [];
-  return (result.assets ?? []).map((asset) => fileHandleFromUri(fileSystem, asset.uri, asset.name || nameFromUri(asset.uri, "file"), asset.mimeType, asset.size));
+  if (!result.assets?.length) throw new Error("Couldn't read the selected file. Pick it again.");
+  return result.assets.map((asset) => fileHandleFromUri(fileSystem, asset.uri, asset.name || nameFromUri(asset.uri, "file"), asset.mimeType, asset.size));
 }
 
 function readBase64(file: DomFile): Promise<string> {
@@ -377,7 +546,7 @@ function toHandle(file: DomFile): FileHandle {
   return { name: file.name || "file", mimeType: file.type || "application/octet-stream", size: file.size, readBase64: () => readBase64(file) };
 }
 
-/** Opens the browser's file picker. Resolves with lazy handles so sizes can be checked before reading. */
+/** Return lazy handles so the composer can check size limits before reading file contents. */
 export function pickFileHandles(options: { accept?: string; multiple?: boolean } = {}): Promise<FileHandle[]> {
   if (!web) return pickNativeFileHandles(options);
   return new Promise((resolve) => {

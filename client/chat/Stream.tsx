@@ -1,12 +1,13 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import type { PaseoApi } from "../paseo";
-import { FlatList, Icon, useToast } from "@getpaseo/plugin/client/ui";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { FlatList, Icon, ScrollView, useToast } from "@getpaseo/plugin/client/ui";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Text,
   View,
   type FlatList as NativeFlatList,
+  type ScrollView as NativeScrollView,
   type LayoutChangeEvent,
   type ListRenderItemInfo,
   type NativeScrollEvent,
@@ -25,7 +26,7 @@ import { FindBar } from "./FindBar";
 import { buildRows, chatKeyboardDismissMode, findRows, foldProcessRows, groupToolRows, layoutStream, retainLayout, withPendingUserRows, type PendingUserMessage, type StreamEntry, type StreamLayout, type StreamLayoutItem, type StreamRow } from "./stream/model";
 import { CompletedTurnFooter, RowContent, RowFrame, WorkingIndicator, type RowContext } from "./stream/rows";
 import { ScrollToBottomButton, SecondaryButton } from "./stream/ui";
-import { scrollWebListToEnd, watchWebListSize } from "../web";
+import { anchorWebList, measureWebList, scrollWebListBy, scrollWebListToEnd, scrollWebListToRow, watchWebListSize, webListEndDistance, webListRowOffset, type WebReadingAnchor } from "../web";
 import { t } from "../i18n";
 
 type Colors = PluginTheme["colors"];
@@ -38,8 +39,15 @@ type Colors = PluginTheme["colors"];
 const WEB_NEAR_BOTTOM = 64;
 const NATIVE_NEAR_BOTTOM = 32;
 const HISTORY_START_THRESHOLD = 96;
+/** Each rendered web row is tagged with this prefix and its stable row key. */
+const STREAM_ROW_TESTID_PREFIX = "pbc-stream-row:";
+const WEB_SCROLL_KEYS = ["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "];
+const WEB_UP_KEYS = ["ArrowUp", "PageUp", "Home"];
 const EMPTY_ATTACHMENTS: ComposerAttachment[] = [];
 const EMPTY_PENDING: readonly PendingUserMessage[] = [];
+
+type WebKeyEvent = { key?: string; shiftKey?: boolean; nativeEvent?: { key?: string; shiftKey?: boolean } };
+type WebWheelEvent = { deltaY?: number; nativeEvent?: { deltaY?: number } };
 
 export interface ChatStreamProps {
   colors: Colors;
@@ -83,6 +91,7 @@ export function ChatStream({ colors, chat, api, agentId, compact, platform, type
   const running = isTurnRunning(chat);
   const inverted = platform !== "web";
   const list = useRef<NativeFlatList<StreamLayoutItem>>(null);
+  const scroll = useRef<NativeScrollView>(null);
   const scrollRetry = useRef<{ timer: ReturnType<typeof setTimeout> | null; attempts: number }>({ timer: null, attempts: 0 });
   useEffect(() => () => { if (scrollRetry.current.timer) clearTimeout(scrollRetry.current.timer); }, []);
   const previousLayout = useRef<StreamLayout | null>(null);
@@ -93,99 +102,204 @@ export function ChatStream({ colors, chat, api, agentId, compact, platform, type
     return next;
   }, [chat.entries, running, pending]);
   const data = useMemo(() => (inverted ? [...layout.items].reverse() : layout.items), [layout.items, inverted]);
+  const layoutRef = useRef(layout);
+  layoutRef.current = layout;
   const permissions = chat.agent?.pendingPermissions ?? [];
   const cwd = chat.agent?.cwd;
 
   // ---------------------------------------------------------------- scrolling
 
   const [nearBottom, setNearBottom] = useState(true);
-  const nearBottomRef = useRef(true);
-  // Web FlatList first measures a partial render window. Its initial
-  // scrollToEnd can therefore emit a scroll away from the eventual bottom.
-  // Keep following those measurements until the reader deliberately scrolls.
+  // Opening a web chat starts at the measured end; keep following late layout
+  // until the reader deliberately scrolls. Native keeps its inverted list.
   const initialFollow = useRef(!inverted);
+  const followBottom = useRef(true);
+  /** The first visible row and its viewport offset while reading history. */
+  const readingAnchor = useRef<WebReadingAnchor | null>(null);
+  /** The last wheel/key direction: -1 toward older history, 1 toward newer. */
+  const gestureDirection = useRef<-1 | 0 | 1>(0);
+  const userScroll = useRef(false);
   const metrics = useRef({ offset: 0, content: 0, viewport: 0 });
-  /** Set while an older page loads on web, so content added above doesn't move the reader. */
-  const olderAnchor = useRef(false);
+  const fillRequest = useRef<string | null>(null);
   const lastKey = useRef<string | null>(null);
 
   const updateNearBottom = (value: boolean) => {
-    nearBottomRef.current = value;
     setNearBottom((current) => (current === value ? current : value));
+  };
+
+  const webLastRowKey = () => {
+    const items = layoutRef.current.items;
+    return items.length > 0 ? items[items.length - 1]!.row.key : null;
+  };
+
+  /** The mounted newest row proves we reached the newest message; scroll metrics alone cannot. */
+  const webAtLatest = () => {
+    const key = webLastRowKey();
+    if (!key) return true;
+    const distance = webListEndDistance(scroll.current, STREAM_ROW_TESTID_PREFIX, key);
+    if (distance === null) return false;
+    const measured = measureWebList(scroll.current);
+    if (!measured) return false;
+    // The newest row bottom sits above a footer (working indicator, completed
+    // footer); require the real scroll end as well, not just the row's rect.
+    const remaining = measured.content - measured.offset - measured.viewport;
+    return distance <= WEB_NEAR_BOTTOM && remaining <= WEB_NEAR_BOTTOM;
+  };
+
+  const recallWebMetrics = () => {
+    const measured = measureWebList(scroll.current);
+    if (measured) metrics.current = measured;
+  };
+
+  const snapWebToEnd = () => {
+    scrollWebListToEnd(scroll.current, false);
+    recallWebMetrics();
+  };
+
+  const captureWebAnchor = () => {
+    if (inverted) return;
+    readingAnchor.current = anchorWebList(scroll.current, STREAM_ROW_TESTID_PREFIX);
+  };
+
+  const restoreWebAnchor = () => {
+    if (inverted || followBottom.current) return;
+    const anchor = readingAnchor.current;
+    if (!anchor) return;
+    const offset = webListRowOffset(scroll.current, STREAM_ROW_TESTID_PREFIX, anchor.key);
+    if (offset === null) {
+      readingAnchor.current = null;
+      return;
+    }
+    const delta = offset - anchor.offset;
+    if (Math.abs(delta) < 0.5) return;
+    userScroll.current = false;
+    gestureDirection.current = 0;
+    if (scrollWebListBy(scroll.current, delta)) recallWebMetrics();
+    else metrics.current.offset += delta;
   };
 
   const scrollToBottom = useCallback(
     (animated: boolean) => {
-      initialFollow.current = !inverted;
       updateNearBottom(true);
-      if (inverted) list.current?.scrollToOffset({ offset: 0, animated });
-      else scrollWebListToEnd(list.current, animated);
+      if (inverted) {
+        initialFollow.current = false;
+        list.current?.scrollToOffset({ offset: 0, animated });
+        return;
+      }
+      initialFollow.current = true;
+      followBottom.current = true;
+      readingAnchor.current = null;
+      userScroll.current = false;
+      gestureDirection.current = 0;
+      scrollWebListToEnd(scroll.current, animated);
+      recallWebMetrics();
     },
     [inverted],
   );
 
-  const maybeLoadOlder = () => {
+  const maybeLoadOlderNative = () => {
     const { offset, content, viewport } = metrics.current;
-    const fromStart = inverted ? content - viewport - offset : offset;
+    const fromStart = content - viewport - offset;
     if (fromStart > HISTORY_START_THRESHOLD || !chat.hasOlder || chat.loadingOlder || content <= 0) return;
-    if (!inverted) olderAnchor.current = true;
+    chat.loadOlder();
+  };
+
+  const maybeLoadOlderWeb = () => {
+    const { offset, content } = metrics.current;
+    if (offset > HISTORY_START_THRESHOLD || content <= 0) return;
+    if (!chat.hasOlder || chat.loadingOlder) return;
+    userScroll.current = false;
+    gestureDirection.current = 0;
+    chat.loadOlder();
+  };
+
+  const fillWebViewport = () => {
+    const { content, viewport } = metrics.current;
+    if (viewport <= 0 || content <= 0 || content > viewport + HISTORY_START_THRESHOLD) return;
+    if (!chat.hasOlder || chat.loadingOlder) return;
+    const marker = `${layout.items[0]?.row.key ?? "empty"}:${layout.items.length}`;
+    if (fillRequest.current === marker) return;
+    fillRequest.current = marker;
     chat.loadOlder();
   };
 
   const onScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
     const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+    const previousOffset = metrics.current.offset;
     metrics.current = { offset: contentOffset.y, content: contentSize.height, viewport: layoutMeasurement.height };
-    const distance = inverted ? contentOffset.y : contentSize.height - (contentOffset.y + layoutMeasurement.height);
-    if (!initialFollow.current || distance <= WEB_NEAR_BOTTOM) {
-      updateNearBottom(distance <= (inverted ? NATIVE_NEAR_BOTTOM : WEB_NEAR_BOTTOM));
+    if (inverted) {
+      const distance = contentOffset.y;
+      if (!initialFollow.current || distance <= NATIVE_NEAR_BOTTOM) updateNearBottom(distance <= NATIVE_NEAR_BOTTOM);
+      if (!initialFollow.current) maybeLoadOlderNative();
+      return;
     }
-    if (!initialFollow.current) maybeLoadOlder();
+    if (initialFollow.current && !userScroll.current) {
+      updateNearBottom(true);
+      return;
+    }
+    if (!userScroll.current) return;
+    if (webAtLatest()) {
+      followBottom.current = true;
+      readingAnchor.current = null;
+      updateNearBottom(true);
+      return;
+    }
+    followBottom.current = false;
+    updateNearBottom(false);
+    captureWebAnchor();
+    const movedUp = contentOffset.y < previousOffset - 0.5;
+    const movedDown = contentOffset.y > previousOffset + 0.5;
+    const direction = gestureDirection.current !== 0 ? gestureDirection.current : movedUp ? -1 : movedDown ? 1 : 0;
+    if (direction < 0) maybeLoadOlderWeb();
   };
 
   const onContentSizeChange = (_width: number, height: number) => {
-    const previous = metrics.current.content;
     metrics.current.content = height;
-    // A short page that doesn't fill the viewport never scrolls, so check the history start here too.
-    if (inverted || height <= metrics.current.viewport + HISTORY_START_THRESHOLD) maybeLoadOlder();
-    if (inverted) return;
-    if (olderAnchor.current && !nearBottomRef.current) {
-      // Older history (and its spinner) went in above: keep the reader where they were.
-      const delta = height - previous;
-      if (delta !== 0 && previous > 0) {
-        const offset = Math.max(0, metrics.current.offset + delta);
-        list.current?.scrollToOffset({ offset, animated: false });
-        metrics.current.offset = offset;
-      }
+    if (inverted) {
+      maybeLoadOlderNative();
       return;
     }
-    if (nearBottomRef.current && height !== previous) scrollWebListToEnd(list.current);
+    if (followBottom.current || initialFollow.current) {
+      snapWebToEnd();
+      updateNearBottom(true);
+    } else {
+      restoreWebAnchor();
+    }
+    fillWebViewport();
   };
 
   const onLayout = (event: LayoutChangeEvent) => {
     metrics.current.viewport = event.nativeEvent.layout.height;
-    if (!inverted && nearBottomRef.current) scrollWebListToEnd(list.current);
+    if (inverted) return;
+    if (followBottom.current || initialFollow.current) snapWebToEnd();
+    else restoreWebAnchor();
+    fillWebViewport();
   };
 
   useEffect(() => {
     if (inverted || chat.loading) return;
-    return watchWebListSize(list.current, () => {
-      if (initialFollow.current || nearBottomRef.current) scrollWebListToEnd(list.current);
+    return watchWebListSize(scroll.current, () => {
+      if (followBottom.current || initialFollow.current) snapWebToEnd();
+      else restoreWebAnchor();
     });
   }, [inverted, chat.loading]);
 
-  useEffect(() => {
-    if (!chat.loadingOlder) {
-      // A page that added nothing above (all duplicates) leaves no anchor to apply.
-      const timer = setTimeout(() => (olderAnchor.current = false), 500);
-      return () => clearTimeout(timer);
-    }
-  }, [chat.loadingOlder]);
+  // Older pages, async appends, spinners and height changes all settle by
+  // keeping the same row key at the same viewport offset.
+  useLayoutEffect(() => {
+    if (inverted) return;
+    if (followBottom.current || initialFollow.current) snapWebToEnd();
+    else restoreWebAnchor();
+  }, [layout, inverted]);
 
   // Sending a message jumps back to the bottom, like Paseo's bottom anchor on submit.
   useEffect(() => {
     const last = layout.items[layout.items.length - 1]?.row;
     const key = last?.key ?? null;
-    if (key && key !== lastKey.current && last?.kind === "user" && lastKey.current !== null) scrollToBottom(false);
+    // Only this client's pending send jumps to the bottom; a user message that
+    // arrives from another device or a refresh must not pull a reader out of history.
+    const sentHere = key?.startsWith("pending:") ?? false;
+    if (key && key !== lastKey.current && sentHere && last?.kind === "user" && lastKey.current !== null) scrollToBottom(false);
     lastKey.current = key;
   }, [layout.items, scrollToBottom]);
 
@@ -205,12 +319,22 @@ export function ChatStream({ colors, chat, api, agentId, compact, platform, type
     if (!item) return;
     initialFollow.current = false;
     updateNearBottom(false);
-    olderAnchor.current = false;
     if (scrollRetry.current.timer) clearTimeout(scrollRetry.current.timer);
     scrollRetry.current = { timer: null, attempts: 0 };
     setFound(item.row.key);
-    // A first jump near the row; on the web the row then centres itself once it renders.
-    list.current?.scrollToIndex({ index: inverted ? layout.items.length - 1 - itemIndex : itemIndex, animated: inverted, viewPosition: 0.3 });
+    if (inverted) {
+      list.current?.scrollToIndex({ index: layout.items.length - 1 - itemIndex, animated: true, viewPosition: 0.3 });
+      return;
+    }
+    followBottom.current = false;
+    if (scrollWebListToRow(scroll.current, STREAM_ROW_TESTID_PREFIX, item.row.key, 0.3)) {
+      userScroll.current = false;
+      gestureDirection.current = 0;
+      recallWebMetrics();
+      captureWebAnchor();
+    } else {
+      readingAnchor.current = null;
+    }
   };
 
   // A new search starts at the newest match.
@@ -346,16 +470,42 @@ export function ChatStream({ colors, chat, api, agentId, compact, platform, type
     </View>
   ) : null;
 
+  const onWheel = (event?: WebWheelEvent) => {
+    if (inverted) return;
+    initialFollow.current = false;
+    userScroll.current = true;
+    const delta = event?.deltaY ?? event?.nativeEvent?.deltaY ?? 0;
+    gestureDirection.current = delta < 0 ? -1 : delta > 0 ? 1 : 0;
+  };
+  const onTouchStart = () => {
+    if (inverted) return;
+    initialFollow.current = false;
+    userScroll.current = true;
+    gestureDirection.current = 0;
+  };
+  const onPointerDown = onTouchStart;
+  const onPointerUp = () => {
+    gestureDirection.current = 0;
+  };
+  const onKeyDown = (event?: WebKeyEvent) => {
+    if (inverted) return;
+    const key = event?.key ?? event?.nativeEvent?.key ?? "";
+    if (!WEB_SCROLL_KEYS.includes(key)) return;
+    const shift = event?.shiftKey ?? event?.nativeEvent?.shiftKey ?? false;
+    initialFollow.current = false;
+    userScroll.current = true;
+    gestureDirection.current = key === " " ? (shift ? -1 : 1) : WEB_UP_KEYS.includes(key) ? -1 : 1;
+  };
+
   return (
     <View
       style={{ flex: 1, backgroundColor: colors.surface0 }}
       {...(platform === "web" ? {
-        onWheel: () => { initialFollow.current = false; },
-        onTouchStart: () => { initialFollow.current = false; },
-        onPointerDown: () => { initialFollow.current = false; },
-        onKeyDown: (event: { key?: string; nativeEvent?: { key?: string } }) => {
-          if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(event.key ?? event.nativeEvent?.key ?? "")) initialFollow.current = false;
-        },
+        onWheel,
+        onTouchStart,
+        onPointerDown,
+        onPointerUp,
+        onKeyDown,
       } : {})}
     >
       {revealBookmark ? <View style={{ padding: 10, gap: 8, flexDirection: "row", flexWrap: "wrap", alignItems: "center", borderBottomWidth: 1, borderBottomColor: colors.border }}>
@@ -376,37 +526,58 @@ export function ChatStream({ colors, chat, api, agentId, compact, platform, type
           onClose={() => onCloseFind?.()}
         />
       ) : null}
-      <FlatList
-        ref={list}
-        data={data}
-        extraData={typeVersion}
-        inverted={inverted}
-        keyExtractor={(item) => item.row.key}
-        renderItem={renderItem}
-        ListHeaderComponent={inverted ? auxiliary : olderSpinner}
-        ListFooterComponent={inverted ? olderSpinner : auxiliary}
-        style={{ flex: 1 }}
-        contentContainerStyle={{ flexGrow: 1, paddingHorizontal: compact ? 12 : 16, ...(inverted ? { paddingVertical: 0 } : { paddingTop: 16, paddingBottom: 16 }) }}
-        onScroll={onScroll}
-        scrollEventThrottle={16}
-        onContentSizeChange={onContentSizeChange}
-        onLayout={onLayout}
-        maintainVisibleContentPosition={platform === "ios" ? { minIndexForVisible: 0, autoscrollToTopThreshold: 0 } : undefined}
-        initialNumToRender={12}
-        windowSize={10}
-        removeClippedSubviews={false}
-        onScrollToIndexFailed={({ index, averageItemLength }) => {
-          // Rows outside the rendered window: jump near it, then land on it once it renders.
-          list.current?.scrollToOffset({ offset: averageItemLength * index, animated: false });
-          if (scrollRetry.current.timer) clearTimeout(scrollRetry.current.timer);
-          if (scrollRetry.current.attempts >= 3) return;
-          scrollRetry.current.attempts += 1;
-          scrollRetry.current.timer = setTimeout(() => list.current?.scrollToIndex({ index, animated: true, viewPosition: 0.3 }), 100);
-        }}
-        keyboardShouldPersistTaps="handled"
-        keyboardDismissMode={chatKeyboardDismissMode(platform)}
-        showsVerticalScrollIndicator
-      />
+      {inverted ? (
+        <FlatList
+          ref={list}
+          data={data}
+          extraData={typeVersion}
+          inverted
+          keyExtractor={(item) => item.row.key}
+          renderItem={renderItem}
+          ListHeaderComponent={auxiliary}
+          ListFooterComponent={olderSpinner}
+          style={{ flex: 1 }}
+          contentContainerStyle={{ flexGrow: 1, paddingHorizontal: compact ? 12 : 16, paddingVertical: 0 }}
+          onScroll={onScroll}
+          scrollEventThrottle={16}
+          onContentSizeChange={onContentSizeChange}
+          onLayout={onLayout}
+          maintainVisibleContentPosition={platform === "ios" ? { minIndexForVisible: 0, autoscrollToTopThreshold: 0 } : undefined}
+          initialNumToRender={12}
+          windowSize={10}
+          removeClippedSubviews={false}
+          onScrollToIndexFailed={({ index, averageItemLength }) => {
+            // Rows outside the rendered window: jump near it, then land on it once it renders.
+            list.current?.scrollToOffset({ offset: averageItemLength * index, animated: false });
+            if (scrollRetry.current.timer) clearTimeout(scrollRetry.current.timer);
+            if (scrollRetry.current.attempts >= 3) return;
+            scrollRetry.current.attempts += 1;
+            scrollRetry.current.timer = setTimeout(() => list.current?.scrollToIndex({ index, animated: true, viewPosition: 0.3 }), 100);
+          }}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode={chatKeyboardDismissMode(platform)}
+          showsVerticalScrollIndicator
+        />
+      ) : (
+        <ScrollView
+          ref={scroll}
+          style={{ flex: 1 }}
+          contentContainerStyle={{ flexGrow: 1, paddingHorizontal: compact ? 12 : 16, paddingTop: 16, paddingBottom: 16 }}
+          onScroll={onScroll}
+          scrollEventThrottle={16}
+          onContentSizeChange={onContentSizeChange}
+          onLayout={onLayout}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode={chatKeyboardDismissMode(platform)}
+          showsVerticalScrollIndicator
+        >
+          {olderSpinner}
+          {layout.items.map((item) => (
+            <StreamItem key={item.row.key} item={item} context={context} typeVersion={typeVersion} testID={`${STREAM_ROW_TESTID_PREFIX}${item.row.key}`} />
+          ))}
+          {auxiliary}
+        </ScrollView>
+      )}
       <ScrollToBottomButton colors={colors} visible={!nearBottom && data.length > 0} onPress={() => scrollToBottom(true)} />
       {chat.error && !chat.loading ? <SyncErrorCallout colors={colors} retrying={chat.retrying} onRetry={chat.retry} /> : null}
       {chat.agent?.archivedAt ? <ArchivedCallout colors={colors} compact={compact} /> : null}
@@ -421,11 +592,11 @@ export function ChatStream({ colors, chat, api, agentId, compact, platform, type
 }
 
 /** A row renders again only when its layout item (or the type scale) changes. */
-const StreamItem = memo(function StreamItem({ item, context, typeVersion }: { item: StreamLayoutItem; context: RowContext; typeVersion: number }) {
+const StreamItem = memo(function StreamItem({ item, context, typeVersion, testID }: { item: StreamLayoutItem; context: RowContext; typeVersion: number; testID?: string }) {
   return (
     <>
       {/* Rows read Paseo's font sizes while rendering; a size change remounts them. */}
-      <RowFrame key={typeVersion} gapBelow={item.gapBelow} highlight={context.highlightKey === item.row.key ? context.colors.surface2 : undefined}>
+      <RowFrame key={typeVersion} testID={testID} gapBelow={item.gapBelow} highlight={context.highlightKey === item.row.key ? context.colors.surface2 : undefined}>
         <RowContent row={item.row} context={context} compactBottom={item.compactBottom} />
       </RowFrame>
       {item.footer ? <CompletedTurnFooter colors={context.colors} footer={item.footer} voice={context.voice} /> : null}

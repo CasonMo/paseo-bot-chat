@@ -151,7 +151,8 @@ export class Relay {
   }
 
   /** The plugin's tools for one chat. */
-  async mountTools(botId: string, agentId: string): Promise<McpServerConfig> {
+  async mountTools(botId: string, agentId: string, room?: { roomId: string; threadId: string }): Promise<McpServerConfig> {
+    if (room) await this.host.reserveRoomAgent(agentId, botId, room.roomId, room.threadId);
     const state = await readState();
     const port = await this.start();
     return { type: "http", url: `http://127.0.0.1:${port}/bots/${botId}/${agentId}`, headers: { Authorization: `Bearer ${toolsToken(state.secret, botId, agentId)}` } };
@@ -200,7 +201,8 @@ export class Relay {
     const bot = await this.host.bot(botId);
     const id = (parsed.message.id as string | number | undefined) ?? null;
     if (!bot || bot.archived) return json(response, 403, { jsonrpc: "2.0", id, error: { code: -32001, message: "This bot no longer exists." } });
-    const answer = await answerMcp(parsed.message, this.tools, { bot, agentId, host: this.host, relay: this });
+    const sessionId = typeof request.headers["mcp-session-id"] === "string" ? request.headers["mcp-session-id"] : null;
+    const answer = await answerMcp(parsed.message, this.tools, { bot, agentId, host: this.host, relay: this, sessionId });
     if (!answer) return response.writeHead(202).end();
     json(response, 200, answer);
   }

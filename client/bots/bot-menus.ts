@@ -14,7 +14,7 @@ import { confirmDialog, errorText } from "../native";
 import { fullTimeline } from "../useChat";
 import type { SectionId } from "../panel/BotPanel";
 import type { ChatMenuContext, MenuSource, Selection } from "../sidebar/types";
-import type { useMenu } from "../ui/Menu";
+import type { MenuEntry, useMenu } from "../ui/Menu";
 
 type Commit = (mutate: (values: BotSettingsValues) => BotSettingsValues) => Promise<boolean>;
 type Menu = ReturnType<typeof useMenu>;
@@ -52,43 +52,44 @@ interface BotMenusInput {
 export function createBotMenus(input: BotMenusInput) {
   const { listUi, archivedCount, selection, selectionRef, selectionKey, menu, toast, queryClient, resolveHost, navigation, openScreen, updateUi, updateBot, flush, commit, openPanel, onTeamMap, setRenaming, setExporting, setSelection, remove, moveBot, duplicate, copy } = input;
 
-  const openBotMenu = (bot: Bot, anchor: LayoutRectangle, source: MenuSource) => {
+  const openBotMenu = (bot: Bot, anchor: LayoutRectangle, source: MenuSource, extra?: { title?: string; entries: MenuEntry[] }) => {
     const botHost = resolveHost(bot.hostId);
     const chats = queryClient.getQueriesData<PaseoAgent[]>({ queryKey: ["paseo-bot-chat", "chats", botHost.key, bot.id] }).flatMap(([, data]) => data ?? []);
     const workspaceId = chats.find((chat) => chat.workspaceId)?.workspaceId;
     const openWorkspace = navigation?.openWorkspace;
+    const entries = botMenuEntries({
+      bot,
+      onOpenInPaseo: openWorkspace && workspaceId && botHost.online ? () => openWorkspace({ workspaceId, serverId: botHost.key }) : undefined,
+      onOpenSettings: () => openPanel(bot, null),
+      onTogglePin: () => void updateBot(bot.id, { pinned: !bot.pinned }),
+      onMoveUp: moveBot(bot, -1),
+      onMoveDown: moveBot(bot, 1),
+      onRename: () => setRenaming(bot),
+      onDuplicate: () => duplicate(bot).catch((error: unknown) => toast.error(t("Couldn't duplicate: {{error}}", { error: errorText(error) }))),
+      onExport: () => setExporting(bot),
+      onCopyId: () => copy(bot.id, t("Bot ID copied")),
+      onSaveAsPreset: () =>
+        void flush()
+          .then(() => commit((values) => ({ ...values, presets: [...(values.presets ?? []), presetFromBot(values.bots.find((entry) => entry.id === bot.id) ?? bot)] })))
+          .then((saved) => saved && toast.show(t("Saved {{name}} as a preset. It's under New bot.", { name: bot.name }), { variant: "success" })),
+      onToggleArchive: () => void updateBot(bot.id, { archived: !bot.archived }),
+      onDelete: async () => {
+        const confirmed = await confirmDialog({
+          title: t("Delete bot?"),
+          message: t("Delete \"{{name}}\"?\n\nAll its chats are archived.", { name: bot.name }),
+          confirmLabel: t("Delete"),
+          cancelLabel: t("Cancel"),
+          destructive: true,
+        });
+        if (confirmed) await remove(bot);
+      },
+    });
     menu.open({
       anchor,
       align: source === "kebab" ? "end" : "start",
       width: 220,
-      title: t("Bot actions"),
-      entries: botMenuEntries({
-        bot,
-        onOpenInPaseo: openWorkspace && workspaceId && botHost.online ? () => openWorkspace({ workspaceId, serverId: botHost.key }) : undefined,
-        onOpenSettings: () => openPanel(bot, null),
-        onTogglePin: () => void updateBot(bot.id, { pinned: !bot.pinned }),
-        onMoveUp: moveBot(bot, -1),
-        onMoveDown: moveBot(bot, 1),
-        onRename: () => setRenaming(bot),
-        onDuplicate: () => duplicate(bot).catch((error: unknown) => toast.error(t("Couldn't duplicate: {{error}}", { error: errorText(error) }))),
-        onExport: () => setExporting(bot),
-        onCopyId: () => copy(bot.id, t("Bot ID copied")),
-        onSaveAsPreset: () =>
-          void flush()
-            .then(() => commit((values) => ({ ...values, presets: [...(values.presets ?? []), presetFromBot(values.bots.find((entry) => entry.id === bot.id) ?? bot)] })))
-            .then((saved) => saved && toast.show(t("Saved {{name}} as a preset. It's under New bot.", { name: bot.name }), { variant: "success" })),
-        onToggleArchive: () => void updateBot(bot.id, { archived: !bot.archived }),
-        onDelete: async () => {
-          const confirmed = await confirmDialog({
-            title: t("Delete bot?"),
-            message: t("Delete \"{{name}}\"?\n\nAll its chats are archived.", { name: bot.name }),
-            confirmLabel: t("Delete"),
-            cancelLabel: t("Cancel"),
-            destructive: true,
-          });
-          if (confirmed) await remove(bot);
-        },
-      }),
+      title: extra?.title ?? t("Bot actions"),
+      entries: extra?.entries.length ? [...extra.entries, { kind: "separator" }, ...entries] : entries,
     });
   };
 

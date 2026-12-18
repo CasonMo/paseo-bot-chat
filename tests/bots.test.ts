@@ -10,6 +10,8 @@ vi.mock("../server/chats", () => ({
     started.push({ botId: bot.id, ...input });
     return "chat-new";
   }),
+  findRoomThreadAgents: vi.fn(async () => new Map<string, string>()),
+  listRoomThreadAgents: vi.fn(async () => new Map<string, string>()),
 }));
 
 interface FakeChat {
@@ -241,6 +243,19 @@ describe("asking other bots", () => {
     expect(await askBot.run({ bot: "inbox-2", message: "Count emails", wait: false }, caller)).toContain("Asked inbox");
     expect(started.at(-1)?.botId).toBe("inbox-2");
   });
+
+  it("accepts an unambiguous short name or id prefix but rejects ambiguous prefixes", async () => {
+    const { askBot } = await import("../server/tools/bots");
+    const scout = makeBot({ id: "scout", name: "Scout" });
+    const host = fakeHost([scout, makeBot({ id: "bot-review", name: "Reviewer" }), makeBot({ id: "bot-review-2", name: "Review Two" })]);
+    host.attach(fakePaseo({}));
+    const caller = { bot: scout, agentId: "requester", host, relay: null as never };
+    expect(await askBot.run({ bot: "bot-review", message: "check", wait: false }, caller)).toContain("Asked Reviewer");
+    await expect(askBot.run({ bot: "review", message: "check" }, caller)).rejects.toThrow("More than one bot");
+    const only = fakeHost([scout, makeBot({ id: "bot-review", name: "Reviewer" })]);
+    only.attach(fakePaseo({}));
+    expect(await askBot.run({ bot: "review", message: "check", wait: false }, { ...caller, host: only })).toContain("Asked Reviewer");
+  });
 });
 
 describe("continuing a delegated conversation", () => {
@@ -264,7 +279,7 @@ describe("continuing a delegated conversation", () => {
     expect(await askBot.run({ bot: "Worker", chat_id: "delegated", message: "Revise your previous answer", wait: false }, f.caller)).toContain("chat delegated");
     expect(started.length).toBe(before);
     expect(f.send).toHaveBeenCalledWith("delegated", askPrompt("Lead", "Revise your previous answer"), {
-      messageId: expect.stringMatching(/^bots-followup-/), activeTurnBehavior: "steer",
+      messageId: expect.stringMatching(/^bots-followup-/), activeTurnBehavior: "steer", sourceAgentId: "requester",
     });
     expect(f.chats.delegated!.metadata).toEqual({ unrelated: "preserved", [HANDOFF_REQUEST_METADATA]: { requesterBotId: "lead", requesterAgentId: "requester", notify: true } });
     expect(f.append).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ requesterAgentId: "requester", targetAgentId: "delegated" }) }));

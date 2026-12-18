@@ -2,11 +2,12 @@ import type { PluginOpenScreenInput, PluginScreenLocation, PluginScreenParams } 
 import type { LibraryTarget } from "./navigation";
 import { newUuid } from "../shared/uuid";
 
-export type BotScreen = "bots" | "bot-chat" | "bot-settings" | "bot-section" | "bot-library" | "bot-library-item" | "bot-teams";
+export type BotScreen = "bots" | "bot-chat" | "bot-room" | "bot-settings" | "bot-section" | "bot-library" | "bot-library-item" | "bot-teams";
 
 export const BOT_SCREENS: { id: BotScreen; title: string }[] = [
   { id: "bots", title: "Bots" },
   { id: "bot-chat", title: "Chat" },
+  { id: "bot-room", title: "Group chat" },
   { id: "bot-settings", title: "Bot settings" },
   { id: "bot-section", title: "Bot settings" },
   { id: "bot-library", title: "Skills & Tools" },
@@ -31,6 +32,10 @@ export function chatScreen(selection: { botId: string; chatId: string | null; pr
       ...(panel?.open ? { panel: "open", ...(panel.section ? { section: panel.section } : {}) } : {}),
     },
   };
+}
+
+export function roomScreen(roomId: string, threadId: string | null, title: string): PluginOpenScreenInput {
+  return { screenId: "bot-room", params: { roomId, title, ...(threadId ? { threadId } : {}) } };
 }
 
 /** A bot shortcut resumes work; only the explicit New chat action starts over. */

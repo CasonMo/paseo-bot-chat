@@ -4,11 +4,50 @@ const platform = vi.hoisted(() => ({ OS: "ios" }));
 vi.mock("react-native", () => ({ Platform: platform }));
 
 afterEach(() => {
+  platform.OS = "ios";
   vi.unstubAllGlobals();
   vi.resetModules();
 });
 
 describe("native attachment picker", () => {
+  it.each(["ios", "android"])("passes a MIME list to the raw %s document module and reads FileSystemFile.size", async (os) => {
+    platform.OS = os;
+    const read = vi.fn(async () => "YWJj");
+    const getDocumentAsync = vi.fn(async () => ({ canceled: false, assets: [{ name: "sample.pdf", uri: "file:///example/sample.pdf" }] }));
+    class FileSystemFile {
+      size = 3;
+      base64 = read;
+    }
+    vi.stubGlobal("expo", { modules: { ExpoDocumentPicker: { getDocumentAsync }, FileSystem: { FileSystemFile } } });
+    const { pickFileHandles } = await import("../client/web");
+    const [file] = await pickFileHandles();
+    expect(getDocumentAsync).toHaveBeenCalledWith({ type: ["*/*"], copyToCacheDirectory: true, multiple: true });
+    expect(file?.size).toBe(3);
+    expect(read).not.toHaveBeenCalled();
+    expect(await file!.readBase64()).toBe("YWJj");
+  });
+
+  it("does not turn a failed permission request into permission to open the album", async () => {
+    const launch = vi.fn(async () => ({ canceled: true }));
+    vi.stubGlobal("expo", { modules: {
+      ExponentImagePicker: { launchImageLibraryAsync: launch, requestMediaLibraryPermissionsAsync: async () => { throw new Error("request failed"); } },
+      FileSystem: { FileSystemFile: class {} },
+    } });
+    const { pickFileHandles } = await import("../client/web");
+    await expect(pickFileHandles({ accept: "image/*" })).rejects.toThrow("photo access");
+    expect(launch).not.toHaveBeenCalled();
+  });
+
+  it("distinguishes a missing document picker from a canceled album selection", async () => {
+    vi.stubGlobal("expo", { modules: {
+      ExponentImagePicker: { launchImageLibraryAsync: async () => ({ canceled: true, assets: null }) },
+      FileSystem: { FileSystemFile: class {} },
+    } });
+    const { pickFileHandles } = await import("../client/web");
+    await expect(pickFileHandles()).rejects.toThrow("file picker");
+    expect(await pickFileHandles({ accept: "image/*" })).toEqual([]);
+  });
+
   it("picks files through the app's document picker and reads them as base64", async () => {
     const getDocumentAsync = vi.fn(async () => ({
       canceled: false,
@@ -59,7 +98,7 @@ describe("native attachment picker", () => {
     const { canAttachFiles, pickFileHandles } = await import("../client/web");
     expect(canAttachFiles()).toBe(true);
     const files = await pickFileHandles({ accept: "image/*" });
-    expect(launchImageLibraryAsync).toHaveBeenCalledWith({ mediaTypes: ["images"], allowsMultipleSelection: true, quality: 1 });
+    expect(launchImageLibraryAsync).toHaveBeenCalledWith({ mediaTypes: ["images"], allowsMultipleSelection: true, quality: 1, preferredAssetRepresentationMode: "compatible" });
     expect(files[0]).toMatchObject({ name: "a.jpg", mimeType: "image/jpeg", size: 4 });
     expect(await files[0]!.readBase64()).toBe("YWJjZA==");
   });

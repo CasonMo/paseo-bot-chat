@@ -26,6 +26,8 @@ import { ProposalCard } from "./ProposalCard";
 import { RoutineRunCard } from "./RoutineRunCard";
 import { InteractionCard } from "./InteractionCard";
 import { HandoffCard } from "./HandoffCard";
+import { TaskRunCard } from "./TaskRunCard";
+import { relayStopMessage } from "./relay-stop-text";
 import { extractToolSources } from "../../../shared/tool-results";
 import { SourceCards } from "./SourceCards";
 import { CopyButton, ExpandableBadge, isWeb, MessageAction, SpeakButton, Spinner } from "./ui";
@@ -48,6 +50,7 @@ export interface RowContext {
   /** Opens another chat of the same bot (a routine run's own chat). */
   openChat?(agentId: string): void;
   openBotChat?(botId: string, agentId: string): void;
+  openTaskTopic?(roomId: string, threadId: string): void;
   agentId: string | null;
   /** Set for bots on this host. */
   botId: string | null;
@@ -68,13 +71,13 @@ export interface RowContext {
 }
 
 /** One stream item, laid out like Paseo's StreamItemWrapper (820 wide, 8 inset). */
-export function RowFrame({ gapBelow, highlight, children }: { gapBelow: number; /** Background of the current find match, which scrolls into view. */ highlight?: string; children: ReactNode }) {
+export function RowFrame({ gapBelow, highlight, testID, children }: { gapBelow: number; /** Background of the current find match, which scrolls into view. */ highlight?: string; /** Web row identity for reading anchors (stable row key). */ testID?: string; children: ReactNode }) {
   const ref = useRef<View>(null);
   useEffect(() => {
     if (highlight) scrollIntoView(ref.current);
   }, [highlight]);
   return (
-    <View ref={ref} style={{ width: "100%", maxWidth: CONTENT_MAX_WIDTH, alignSelf: "center", paddingHorizontal: 8, marginBottom: gapBelow, ...(highlight ? { backgroundColor: highlight, borderRadius: 8 } : {}) }}>
+    <View ref={ref} testID={testID} style={{ width: "100%", maxWidth: CONTENT_MAX_WIDTH, alignSelf: "center", paddingHorizontal: 8, marginBottom: gapBelow, ...(highlight ? { backgroundColor: highlight, borderRadius: 8 } : {}) }}>
       {children}
     </View>
   );
@@ -114,6 +117,10 @@ export function RowContent({ row, context, compactBottom, hideActions = false, p
       return <InteractionCard colors={colors} compact={context.compact} initial={row.card} onUseDraft={context.useDraft} />;
     case "handoff":
       return <HandoffCard colors={colors} compact={context.compact} card={row.card} onOpenChat={context.openBotChat} onAdoptRoomAgent={context.adoptRoomAgent} />;
+    case "task-run":
+      return <TaskRunCard colors={colors} card={row.card} onOpen={context.openTaskTopic ? () => context.openTaskTopic?.(row.card.roomId, row.card.threadId) : context.openBotChat ? () => context.openBotChat?.(row.card.botId, row.card.agentId) : undefined} />;
+    case "relay-stop":
+      return <Notification colors={colors} level="warning" message={relayStopMessage(row.reason, row.targetName)} />;
     case "foreign-plugin":
       return <ForeignPluginCard colors={colors} row={row} />;
   }

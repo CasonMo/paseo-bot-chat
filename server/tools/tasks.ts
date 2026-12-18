@@ -49,14 +49,16 @@ export const listTasks = defineTool({
 
 export const createTask = defineTool({
   name: "create_task",
-  description: "Create a task in this room and assign it to a member bot. Only the room lead or the global admin may create tasks. The room opens a task topic for it when it is next open; the user sees it in the ledger. Use update_task to report progress.",
+  description: "Create a task in this room and assign it to a member bot. Only the room lead or global admin may create tasks. Set start_now when the user wants work started, and reuse request_key when retrying that request. Use update_task to report progress.",
   input: z.object({
     title: z.string().trim().min(1).max(200).describe("Short task title."),
     assignee: z.string().trim().min(1).max(100).describe("The member bot's name or id."),
     brief: z.string().max(4000).optional().describe("What the assignee should do, with any context it needs."),
+    start_now: z.boolean().optional().describe("Start the task now when the user asks for it."),
+    request_key: z.string().trim().min(1).max(100).optional().describe("Stable unique key for this request, reused on retries when start_now is true."),
   }),
   available: async ({ host, agentId }) => !!(await roomOf(host, agentId)),
-  async run({ title, assignee, brief }, caller) {
+  async run({ title, assignee, brief, start_now, request_key }, caller) {
     const room = await requireRoom(caller.host, caller.agentId);
     if (caller.bot.id !== leadId(room) && !caller.bot.isAdmin) throw new Error("Only the room lead or the global admin can create tasks. Ask the lead, or let the user create it.");
     const members = room.room.members.flatMap((member) => {
@@ -69,7 +71,13 @@ export const createTask = defineTool({
     if (!exact && named.length > 1) throw new Error(`More than one member is called "${assignee}". Use one of their ids: ${named.map((bot) => bot.id).join(", ")}.`);
     const target = exact ?? named[0];
     if (!target) throw new Error(members.length ? `There's no member called "${assignee}". Assign one of: ${members.map((bot) => bot.name).join(", ")}.` : "This room has no available bots to assign.");
-    const task = await createGroupTask({ roomId: room.room.id, title, brief, assigneeBotId: target.id, createdBy: caller.bot.id });
+    if (start_now && !request_key) throw new Error("Give a stable request_key when starting the task.");
+    const dispatcher = start_now ? caller.host.requireTaskDispatcher() : null;
+    const task = await createGroupTask({ roomId: room.room.id, title, brief, assigneeBotId: target.id, createdBy: caller.bot.id, ...(start_now && request_key ? { start: { requestKey: request_key, sourceThreadId: room.thread.id, sourceAgentId: caller.agentId } } : {}) });
+    if (dispatcher) {
+      dispatcher.kick();
+      return `Created and queued ${task.id} "${task.title}" for ${target.name}. Its progress and result will be reported to this topic.`;
+    }
     return `Created ${task.id} [todo] "${task.title}" for ${target.name}. The room creates its task topic when it is next open; use list_tasks to see updates.`;
   },
 });

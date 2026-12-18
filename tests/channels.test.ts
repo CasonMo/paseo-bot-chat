@@ -8,6 +8,7 @@ import { decodeBotCardAction, encodeBotCardAction } from "../server/bot-cards";
 import { feishuButtonCard, feishuMenuCard } from "../server/feishu-channel";
 import { wecomButtonCard, wecomCardActionKey, wecomMenuCard } from "../server/wecom-channel";
 import { BotsHost } from "../server/host";
+import { createGroupTask, updateGroupTask } from "../server/group-tasks";
 import { sendExternalMessage } from "../server/tools/channels";
 import {
   channelSubscriptionsForAgent,
@@ -188,6 +189,45 @@ describe("external channel routing helpers", () => {
     expect(pickRoomBot(values, room)?.id).toBe("bot-2");
     expect(pickRoomBot({ ...values, groups: [] }, room)?.id).toBe("bot-1");
     expect(pickRoomBot(values, { ...room, members: [{ botId: "bot-3" }] })).toBeNull();
+  });
+
+  it("lists a task topic assigned to a member other than the room lead", async () => {
+    const thread = { id: "task-thread", taskId: "task-1", title: "Task", members: [{ botId: "bot-1", agentId: "task-agent" }], createdAt: now, updatedAt: now };
+    const roomValues = { ...values, groupChats: [{ ...room, threads: [thread] }] };
+    const host = new BotsHost({ read: async () => ({ status: "ready", values: roomValues, revision: "1" }) } as never);
+    host.attach({ agents: { list: async () => ({ entries: [] }) } } as never);
+
+    const topics = await listRoomTopics(host, roomValues, room.id);
+    expect(topics).toEqual([expect.objectContaining({ threadId: "task-thread", botId: "bot-1", agentId: "task-agent" })]);
+  });
+
+  it("sends an external task-topic message to its assignee with the task brief", async () => {
+    const task = await createGroupTask({ roomId: room.id, title: "Prepare notes", brief: "Keep the outcome brief", assigneeBotId: "bot-1", createdBy: "user" });
+    const thread = { id: "task-thread", taskId: task.id, title: "Task", members: [{ botId: "bot-1", agentId: "task-agent" }], createdAt: now, updatedAt: now };
+    await updateGroupTask({ id: task.id, threadId: thread.id, by: "user" });
+    const roomValues = { ...values, groupChats: [{ ...room, threads: [thread] }] };
+    const host = new BotsHost({ read: async () => ({ status: "ready", values: roomValues, revision: "1" }) } as never);
+    const sends: { agentId: string; text: string }[] = [];
+    host.attach({ agents: {
+      list: async () => ({ entries: [{ agent: { id: "lead-agent", updatedAt: now, archivedAt: null, labels: { [BOT_LABEL]: "bot-2", [GROUP_CHAT_LABEL]: room.id, [GROUP_THREAD_LABEL]: thread.id } } }] }),
+      ref: (agentId: string) => ({
+        refresh: async () => ({ agent: { id: agentId, archivedAt: null, labels: { [BOT_LABEL]: agentId === "lead-agent" ? "bot-2" : "bot-1", [GROUP_CHAT_LABEL]: room.id, [GROUP_THREAD_LABEL]: thread.id } } }),
+        send: async (text: string) => { sends.push({ agentId, text }); },
+        waitForFinish: async () => ({ status: "idle", lastMessage: "Done" }),
+        timeline: { refetch: async () => ({ entries: [] }) },
+      }),
+    } } as never);
+    const manager = new ChannelManager(host, {} as never);
+    const replies: string[] = [];
+    const message = (text: string) => ({ id: `test-${replies.length}`, conversationId: "external-group", text, ack: async () => {}, reply: async (value: string) => { replies.push(value); } });
+    const binding = { targetKind: "room" as const, targetId: room.id, wecom: null, feishu: null };
+    const handle = (text: string) => (manager as unknown as { handle: (...args: unknown[]) => Promise<void> }).handle("wecom", "test-account", binding, message(text), "wecom:test-account:room:room-1:external-group");
+
+    await handle("/话题");
+    await handle("/话题 1");
+    await handle("Please begin");
+    expect(sends).toHaveLength(1);
+    expect(sends[0]).toEqual(expect.objectContaining({ agentId: "task-agent", text: expect.stringContaining("Keep the outcome brief") }));
   });
 
   it("parses topic commands in Chinese and English", () => {

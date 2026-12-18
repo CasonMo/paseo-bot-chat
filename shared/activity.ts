@@ -80,12 +80,13 @@ export function localTime(date: Date): string {
  * One daily-log line: "- 09:05 · from chat "Title" · reply [tools: a, b]".
  * Null for a turn that finished without saying anything.
  */
-export function logLine(input: { at: Date; chat: string; reply: string; tools: readonly string[]; failure?: string | null }): string | null {
+export function logLine(input: { at: Date; chat: string; reply: string; tools: readonly string[]; failure?: string | null; note?: string | null }): string | null {
   const reply = foldText(redactSecrets(input.reply), REPLY_MAX);
   const failure = input.failure ? `(turn failed: ${foldText(input.failure, 120)})` : "";
-  if (!reply && !failure) return null;
+  const note = input.note ? `(${foldText(input.note, 160)})` : "";
+  if (!reply && !failure && !note) return null;
   const tools = input.tools.length ? `[tools: ${input.tools.join(", ")}]` : "";
-  const text = [reply, tools, failure].filter(Boolean).join(" ");
+  const text = [reply, tools, failure, note].filter(Boolean).join(" ");
   return `- ${localTime(input.at)} · from chat "${foldText(input.chat.replace(/"/g, "'"), TITLE_MAX)}" · ${text}`;
 }
 

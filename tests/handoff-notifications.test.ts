@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -5,15 +6,26 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { HandoffNotifications } from "../server/handoff-notifications";
 import { BOT_LABEL, GROUP_CHAT_LABEL } from "../shared/bot";
 import { ASKED_BY_LABEL, ASKED_IN_LABEL, ASK_NOTIFY_LABEL, GROUP_HANDOFF_METADATA, HANDOFF_REQUEST_METADATA } from "../shared/handoff";
+import { groupPrompt } from "../shared/group-chat";
 import { fakeHost, makeBot } from "./helpers";
 
 let temporary: string;
+const previousHome = process.env.PASEO_HOME;
 beforeAll(async () => {
   const root = process.env.HS_TEMP || join(homedir(), "Temp");
   await mkdir(root, { recursive: true });
   temporary = await mkdtemp(join(root, "bots-handoff-tests-"));
+  process.env.PASEO_HOME = temporary;
 });
-afterAll(async () => { await rm(temporary, { recursive: true, force: true }); });
+afterAll(async () => {
+  if (previousHome === undefined) delete process.env.PASEO_HOME; else process.env.PASEO_HOME = previousHome;
+  await rm(temporary, { recursive: true, force: true });
+});
+
+async function noticeRecords(directory: string): Promise<Array<{ settled: boolean }>> {
+  const names = (await readdir(directory).catch(() => [])).filter((name) => /^[a-f0-9]{64}\.json$/.test(name));
+  return Promise.all(names.map(async (name) => JSON.parse(await readFile(join(directory, name), "utf8")) as { settled: boolean }));
+}
 
 function fixture(directory: string) {
   const bots = [makeBot({ id: "lead", name: "Lead" }), makeBot({ id: "worker", name: "Worker" })];
@@ -65,7 +77,10 @@ describe("delegation completion notifications", () => {
     await expect(f.notifications.finished(f.event, f.paseo)).rejects.toThrow("Connection lost");
     const original = f.send.mock.calls[0];
     await f.notifications.stop();
-    f.timeline.mockResolvedValue({ entries: [{ seqEnd: 3, turnId: "turn-2", item: { type: "assistant_message", text: "Different later answer" } }] });
+    f.timeline.mockResolvedValue({ entries: [
+      { seqEnd: 2, turnId: "turn-1", item: { type: "assistant_message", text: "The worker finished its task." } },
+      { seqEnd: 3, turnId: "turn-2", item: { type: "assistant_message", text: "Different later answer" } },
+    ] });
     const restarted = new HandoffNotifications(f.host, directory);
     await restarted.retry();
     expect(f.send).toHaveBeenCalledTimes(2);
@@ -108,12 +123,166 @@ describe("delegation completion notifications", () => {
     await f.notifications.stop();
   });
 
-  it("still provides the handle when the timeline is temporarily unavailable", async () => {
-    const f = fixture(join(temporary, "timeline-failed"));
-    f.timeline.mockRejectedValue(new Error("timeline unavailable"));
-    await f.notifications.finished(f.event, f.paseo);
-    expect(f.send).toHaveBeenCalledWith("asking", expect.stringContaining("Use check_chat"), expect.anything());
+  it.each(["throw", "error"] as const)("keeps a private handoff retryable when the timeline read fails (%s)", async (mode) => {
+    const directory = join(temporary, `timeline-failed-${mode}`);
+    const f = fixture(directory);
+    if (mode === "throw") f.timeline.mockRejectedValue(new Error("timeline unavailable"));
+    else f.timeline.mockResolvedValue({ entries: [], error: "timeline unavailable" } as never);
+    await expect(f.notifications.finished(f.event, f.paseo)).rejects.toThrow(/Couldn't read/);
+    expect(f.send).not.toHaveBeenCalled();
+    expect((await readdir(directory)).some((name) => name.startsWith("capture-"))).toBe(true);
     await f.notifications.stop();
+
+    f.timeline.mockResolvedValue({ entries: [{ seqEnd: 2, turnId: "turn-1", item: { type: "assistant_message", text: "The worker finished its task." } }] });
+    const restarted = new HandoffNotifications(f.host, directory);
+    await restarted.retry();
+    expect(f.send).toHaveBeenCalledOnce();
+    expect(f.send.mock.calls[0]![1]).toContain("The worker finished its task.");
+    expect((await readdir(directory)).some((name) => name.startsWith("capture-"))).toBe(false);
+    await restarted.stop();
+  });
+
+  it("marks a null-turn private handoff as unattributed without reading a newer turn", async () => {
+    const directory = join(temporary, "null-turn-unknown");
+    const f = fixture(directory);
+    await f.notifications.finished({ ...f.event, turnId: null }, f.paseo);
+    expect(f.timeline).toHaveBeenCalledTimes(1);
+    expect(f.send).toHaveBeenCalledOnce();
+    expect(f.send.mock.calls[0]![1]).toContain("uncertain");
+    expect(f.send.mock.calls[0]![1]).toContain("did not report a turn id");
+    expect(f.send.mock.calls[0]![1]).toContain("Use check_chat");
+    expect(f.send.mock.calls[0]![1]).not.toContain("The worker finished its task.");
+
+    expect((await readdir(directory)).some((name) => name.startsWith("capture-"))).toBe(false);
+    await f.notifications.stop();
+
+    const failed = fixture(join(temporary, "null-turn-failed-event"));
+    await failed.notifications.finished({ ...failed.event, turnId: null, outcome: { kind: "failed", error: { message: "boom" } } }, failed.paseo);
+    expect(failed.timeline).not.toHaveBeenCalled();
+    expect(failed.send).toHaveBeenCalledOnce();
+    expect(failed.send.mock.calls[0]![1]).toContain("stopped with an error: boom");
+    expect(failed.send.mock.calls[0]![1]).not.toContain("The worker finished its task.");
+    await failed.notifications.stop();
+  });
+
+  it("keeps a null-turn private handoff capture retryable when the latest timeline read fails", async () => {
+    const directory = join(temporary, "null-turn-read-failed");
+    const f = fixture(directory);
+    f.timeline.mockRejectedValueOnce(new Error("timeline unavailable"));
+    await expect(f.notifications.finished({ ...f.event, turnId: null }, f.paseo)).rejects.toThrow(/Couldn't read the latest turn/);
+    expect(f.send).not.toHaveBeenCalled();
+    expect((await readdir(directory)).some((name) => name.startsWith("capture-"))).toBe(true);
+    await f.notifications.stop();
+    const restarted = new HandoffNotifications(f.host, directory);
+    await restarted.retry();
+    expect(f.send).toHaveBeenCalledOnce();
+    expect(f.send.mock.calls[0]![1]).toContain("uncertain");
+    expect(f.send.mock.calls[0]![1]).not.toContain("The worker finished its task.");
+    expect((await readdir(directory)).some((name) => name.startsWith("capture-"))).toBe(false);
+    await restarted.stop();
+  });
+
+  it("gives consecutive null-turn private completions distinct persisted occurrence identities", async () => {
+    const directory = join(temporary, "null-turn-occurrences");
+    const f = fixture(directory);
+    await f.notifications.finished({ ...f.event, turnId: null }, f.paseo);
+    await f.notifications.finished({ ...f.event, turnId: null }, f.paseo);
+    expect(f.send).toHaveBeenCalledTimes(2);
+    const firstOptions = f.send.mock.calls[0]![2] as { messageId: string };
+    const secondOptions = f.send.mock.calls[1]![2] as { messageId: string };
+    expect(firstOptions.messageId).not.toBe(secondOptions.messageId);
+    for (const call of f.send.mock.calls) {
+      expect(call[1]).toContain("uncertain");
+      expect(call[1]).not.toContain("The worker finished its task.");
+    }
+    await f.notifications.stop();
+
+    const mixed = fixture(join(temporary, "null-turn-outcomes"));
+    await mixed.notifications.finished({ ...mixed.event, turnId: null, outcome: { kind: "completed" } }, mixed.paseo);
+    await mixed.notifications.finished({ ...mixed.event, turnId: null, outcome: { kind: "failed", error: { message: "boom" } } }, mixed.paseo);
+    await mixed.notifications.finished({ ...mixed.event, turnId: null, outcome: { kind: "canceled", reason: "user" } }, mixed.paseo);
+    expect(mixed.send).toHaveBeenCalledTimes(3);
+    expect(new Set(mixed.send.mock.calls.map((call) => (call[2] as { messageId: string }).messageId)).size).toBe(3);
+    expect(mixed.send.mock.calls[0]![1]).toContain("uncertain");
+    expect(mixed.send.mock.calls[1]![1]).toContain("stopped with an error: boom");
+    expect(mixed.send.mock.calls[2]![1]).toContain("was stopped before completing the request");
+    await mixed.notifications.stop();
+  });
+
+  it("persists the null-turn occurrence id and replays one capture idempotently", async () => {
+    const directory = join(temporary, "null-turn-replay");
+    const f = fixture(directory);
+    f.timeline.mockRejectedValueOnce(new Error("timeline unavailable"));
+    await expect(f.notifications.finished({ ...f.event, turnId: null }, f.paseo)).rejects.toThrow(/Couldn't read the latest turn/);
+    const captureName = (await readdir(directory)).find((name) => name.startsWith("capture-"))!;
+    const capture = JSON.parse(await readFile(join(directory, captureName), "utf8")) as { occurrenceId?: string };
+    expect(capture.occurrenceId).toEqual(expect.any(String));
+    await f.notifications.stop();
+
+    const restarted = new HandoffNotifications(f.host, directory);
+    await restarted.retry();
+    await restarted.retry();
+    expect(f.send).toHaveBeenCalledTimes(1);
+    expect(f.send.mock.calls[0]![1]).toContain("uncertain");
+    expect((await readdir(directory)).some((name) => name.startsWith("capture-"))).toBe(false);
+    await restarted.stop();
+  });
+
+  it("does not send a second receipt when a legacy non-null-turn private capture replays against its settled notice", async () => {
+    const directory = join(temporary, "legacy-turn-receipt");
+    const f = fixture(directory);
+    const oldId = createHash("sha256").update(JSON.stringify(["working", "turn-1"])).digest("hex");
+    await mkdir(directory, { recursive: true });
+    await writeFile(join(directory, `${oldId}.json`), JSON.stringify({
+      id: oldId, targetId: "working", targetBotId: "worker",
+      requesterId: "asking", requesterBotId: "lead",
+      text: "旧版已完成回执", createdAt: Date.now(), settled: true,
+    }));
+    f.timeline.mockRejectedValueOnce(new Error("timeline unavailable"));
+    await expect(f.notifications.finished(f.event, f.paseo)).rejects.toThrow(/Couldn't read/);
+    expect((await readdir(directory)).some((name) => name.startsWith("capture-"))).toBe(true);
+    await f.notifications.stop();
+
+    const restarted = new HandoffNotifications(f.host, directory);
+    await restarted.retry();
+    await restarted.retry();
+    expect(f.send).not.toHaveBeenCalled();
+    const files = await readdir(directory);
+    expect(files).toContain(`${oldId}.json`);
+    expect(files.filter((name) => /^[a-f0-9]{64}\.json$/.test(name))).toEqual([`${oldId}.json`]);
+    expect(files.some((name) => name.startsWith("capture-"))).toBe(false);
+    await restarted.stop();
+  });
+
+  it("keeps a completion notice unsettled when requester or target refresh is null", async () => {
+    const requesterDirectory = join(temporary, "deliver-null-requester");
+    const f = fixture(requesterDirectory);
+    const requester = f.agents.asking!;
+    delete f.agents.asking;
+    await f.notifications.finished(f.event, f.paseo);
+    expect(f.send).not.toHaveBeenCalled();
+    expect((await noticeRecords(requesterDirectory))[0]?.settled).toBe(false);
+    f.agents.asking = requester;
+    await f.notifications.retry();
+    expect(f.send).toHaveBeenCalledOnce();
+    expect((await noticeRecords(requesterDirectory))[0]?.settled).toBe(true);
+    await f.notifications.stop();
+
+    const targetDirectory = join(temporary, "deliver-null-target");
+    const g = fixture(targetDirectory);
+    g.send.mockRejectedValueOnce(new Error("offline"));
+    await expect(g.notifications.finished(g.event, g.paseo)).rejects.toThrow("offline");
+    const target = g.agents.working!;
+    delete g.agents.working;
+    g.send.mockClear();
+    await g.notifications.retry();
+    expect(g.send).not.toHaveBeenCalled();
+    expect((await noticeRecords(targetDirectory))[0]?.settled).toBe(false);
+    g.agents.working = target;
+    await g.notifications.retry();
+    expect(g.send).toHaveBeenCalledOnce();
+    expect((await noticeRecords(targetDirectory))[0]?.settled).toBe(true);
+    await g.notifications.stop();
   });
 
   it("bounds large replies and isolates malformed receipts without following symlinks", async () => {
@@ -197,6 +366,10 @@ describe("delegation completion notifications", () => {
 
   it("notifies each completed turn once, even when a chat has several turns", async () => {
     const f = fixture(join(temporary, "multi-turn"));
+    f.timeline.mockResolvedValue({ entries: [
+      { seqEnd: 1, turnId: "turn-1", item: { type: "assistant_message", text: "First answer." } },
+      { seqEnd: 2, turnId: "turn-2", item: { type: "assistant_message", text: "Second answer." } },
+    ] });
     await f.notifications.finished(f.event, f.paseo);
     await f.notifications.finished({ ...f.event, turnId: "turn-2" }, f.paseo);
     await f.notifications.finished(f.event, f.paseo);
@@ -231,9 +404,17 @@ describe("delegation completion notifications", () => {
       createdAt: at,
       updatedAt: at,
     }];
+    const room = (await f.host.values())!.groupChats![0]!;
+    f.timeline.mockResolvedValue({ entries: [
+      {
+        seqEnd: 2, turnId: "turn-1",
+        item: { type: "user_message", text: groupPrompt({ chat: room, self: f.bots[1]!, bots: f.bots, history: [], text: "review", peer: "Lead" }) },
+      },
+      { seqEnd: 3, turnId: "turn-1", item: { type: "assistant_message", text: "The worker finished its task." } },
+    ] });
     await f.notifications.finished(f.event, f.paseo);
     expect(f.send).toHaveBeenCalledWith("asking", expect.stringContaining("群成员「Worker」"), {
-      sourceAgentId: "working", messageId: expect.stringMatching(/^bots-handoff-[a-f0-9]{64}$/), activeTurnBehavior: "steer",
+      sourceAgentId: "working", messageId: expect.stringMatching(/^bots-relay:v1:/), activeTurnBehavior: "steer",
     });
     expect(f.send.mock.calls[0]![1]).toContain("Worker finished");
     expect(f.setMetadata).toHaveBeenCalledWith("working", { [GROUP_HANDOFF_METADATA]: null });

@@ -2,13 +2,13 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import type { PluginScreenProps, PluginOpenScreenInput } from "@getpaseo/plugin/client";
 import { useRpc } from "@getpaseo/plugin/client";
 import { Icon, SettingsAction, SettingsCard, useToast } from "@getpaseo/plugin/client/ui";
-import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, type LayoutRectangle, Pressable, Text, View } from "react-native";
 import { applyDefaults, DEFAULT_BOT_DEFAULTS, DEFAULT_BOT_LIST_UI, EMPTY_LIBRARY, modeAppliesToAgent, newGroupId, TEAM_CONTEXT_METADATA, type Bot, type BotGroup, type BotListUi, type GroupChat, type GroupChatThread, type Library } from "../shared/bot";
 import { roomsForTab, saveTeam, teamTabs } from "../shared/groups";
-import { latestThread, newTaskThread, roomLead, threadOf, withAdminMember, withRoomMembers } from "../shared/group-chat";
-import type { GroupTask } from "../shared/group-tasks";
+import { latestThread, roomLead, threadOf, withAdminMember, withRoomMembers } from "../shared/group-chat";
+import { withTaskThreads, type GroupTask } from "../shared/group-tasks";
 import { addImportedBots } from "../shared/library";
 import { startBotChat, syncBotWorkspaceTitle } from "../shared/chat";
 import { agentContextsSaveRpc, ensureBotHomeRpc, groupTaskUpdateRpc, groupTasksRpc, mountRpc, exportBotRpc, importBotRpc, importTeamRpc, legacyImportRpc, setAgentModeRpc, systemPromptRpc } from "../shared/rpc";
@@ -20,6 +20,7 @@ import { ExportDialog, NewBotDialog, RenameDialog } from "./BotDialogs";
 import { BotSidebar, type ChatMenuContext, type MenuSource, type Selection } from "./BotSidebar";
 import { ChatPane, type OutgoingMessage } from "./ChatPane";
 import { GroupChatPane } from "./GroupChatPane";
+import { useGroupTasks } from "./GroupTasks";
 import { movePendingMessages } from "./chat/pending-store";
 import { GroupChatsDialog } from "./GroupChatsDialog";
 import { ImportAgentsDialog } from "./ImportAgentsDialog";
@@ -38,9 +39,9 @@ import { ResizeHandle, SlideOver } from "./ui/Columns";
 import { hasTouchScreen } from "./web";
 import { fitColumns, isTouchLayout } from "../shared/layout";
 import { confirmDialog, errorText, nativeTokens } from "./native";
-import { measureAnchor, MenuProvider, useMenu } from "./ui/Menu";
+import { measureAnchor, MenuProvider, useMenu, type MenuEntry } from "./ui/Menu";
 import { useTooltipTheme } from "./ui/Tooltip";
-import { homeIndicatorInset, useKeyboardHeight } from "./keyboard";
+import { homeIndicatorInset, measureHostBottom, useKeyboardHeight } from "./keyboard";
 import { newMessageId } from "./sent-attachments";
 import { BotPanel } from "./panel/BotPanel";
 import { useBotSettings } from "./useBotSettings";
@@ -80,19 +81,30 @@ interface BotsSurfaceProps extends PluginScreenProps {
 export function BotsSurface(props: BotsSurfaceProps) {
   const colors = workbenchColors(props.theme.colors);
   useTooltipTheme(colors);
-  return (
+  const frame = useRef<View>(null);
+  const [hostBottom, setHostBottom] = useState(0);
+  const content = (
     <MenuProvider colors={colors} compact={props.layout.compact}>
       <AvatarTheme dark={nativeTokens(colors).dark}>
         <AppI18n>
-          <BotsSurfaceContent {...props} theme={{ ...props.theme, colors }} />
+          <BotsSurfaceContent {...props} hostBottom={hostBottom} theme={{ ...props.theme, colors }} />
         </AppI18n>
       </AvatarTheme>
     </MenuProvider>
   );
+  if (props.layout.platform === "web") return content;
+
+  // Paint through Paseo's bottom padding. Only the controls keep the safe inset.
+  return (
+    <View ref={frame} collapsable={false} onLayout={() => measureHostBottom(frame.current, setHostBottom)} style={{ flex: 1 }}>
+      <View style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: -hostBottom }}>
+        {content}
+      </View>
+    </View>
+  );
 }
 
-
-function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = "bots", openScreen }: BotsSurfaceProps) {
+function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = "bots", openScreen, hostBottom }: BotsSurfaceProps & { hostBottom: number }) {
   const { colors } = theme;
   const { settings, latest, commit } = useBotSettings();
   const { drafts, flush, patchBot, updateBot } = useBotDrafts({ latest, commit });
@@ -113,6 +125,12 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
   const importLegacy = useRpc(legacyImportRpc);
   const updateTask = useRpc(groupTaskUpdateRpc);
   const listTasks = useRpc(groupTasksRpc);
+  const allTasks = useQuery({
+    queryKey: ["paseo-bot-chat", "group-tasks", "all"],
+    queryFn: () => listTasks({}),
+    enabled: settings.status === "ready" && !!settings.values.groupChats?.length,
+    refetchInterval: 4000,
+  });
   const saveContexts = useRpc(agentContextsSaveRpc);
   const importFromLegacy = useLegacyImport({ importLegacy: () => importLegacy({}), commit, toast });
 
@@ -133,7 +151,7 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
   const paneRef = useRef<View>(null);
   const keyboardHeight = useKeyboardHeight();
   /** The home indicator on phones; the keyboard covers it while it's up. */
-  const bottomInset = keyboardHeight > 0 ? 0 : homeIndicatorInset();
+  const bottomInset = keyboardHeight > 0 ? 0 : hostBottom || homeIndicatorInset();
   const [surfaceWidth, setSurfaceWidth] = useState(0);
   /** Widths while a resize handle is being dragged; saved to the list UI on release. */
   const [dragWidths, setDragWidths] = useState<{ list?: number; panel?: number }>({});
@@ -143,7 +161,6 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
   const listUi = uiOverride ?? (settings.status === "ready" ? settings.values.ui : undefined) ?? DEFAULT_BOT_LIST_UI;
   const allBots = settings.status === "ready" ? settings.values.bots.map((bot) => drafts[bot.id] ? mergeBotEdit(bot, drafts[bot.id]!) : bot) : [];
   const groups = settings.status === "ready" ? settings.values.groups ?? [] : [];
-  const groupChats = settings.status === "ready" ? settings.values.groupChats ?? [] : [];
   const summarizer = (() => {
     const admin = allBots.find((bot) => bot.isAdmin && !bot.archived);
     return admin ? { provider: admin.provider, model: admin.model, modeId: admin.modeId, thinkingOptionId: admin.thinkingOptionId } : null;
@@ -153,7 +170,6 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
     .sort((a, b) => Number(b.pinned) - Number(a.pinned));
   const tabs = teamTabs(groups, listed);
   const openTab = tabs.find((tab) => tab.id === listUi.tab) ?? tabs[0] ?? null;
-  const visibleGroupChats = roomsForTab(groupChats, openTab, groups);
 
   const currentUi = (): BotListUi =>
     uiRef.current ?? (latest.current.status === "ready" ? latest.current.values.ui : undefined) ?? DEFAULT_BOT_LIST_UI;
@@ -191,6 +207,7 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
     preferencesOpen,
     setPreferencesOpen,
     select,
+    openRoom,
     openPanel,
     enterLibrary,
     goBack,
@@ -210,6 +227,48 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
   });
   const selectionStateRef = useRef(selection);
   selectionStateRef.current = selection;
+  // The open room's own task query can land before the all-rooms list; prefer
+  // whichever snapshot is fresher so projections never use stale task data.
+  const openRoomTasks = useGroupTasks(openGroupChatId);
+  const projectedTasks = useMemo(() => {
+    const all = allTasks.data?.tasks ?? [];
+    const roomTasks = openRoomTasks.data && Array.isArray(openRoomTasks.data.tasks) ? openRoomTasks.data.tasks : null;
+    if (!openGroupChatId || !roomTasks) return all;
+    if (openRoomTasks.dataUpdatedAt < allTasks.dataUpdatedAt) return all;
+    return [...all.filter((task) => task.roomId !== openGroupChatId), ...roomTasks];
+  }, [allTasks.data, allTasks.dataUpdatedAt, openRoomTasks.data, openRoomTasks.dataUpdatedAt, openGroupChatId]);
+  const groupChats = useMemo(() => withTaskThreads(settingsValues?.groupChats ?? [], projectedTasks), [settingsValues?.groupChats, projectedTasks]);
+  const visibleGroupChats = roomsForTab(groupChats, openTab, groups);
+  const openGroupChat = openGroupChatId ? groupChats.find((chat) => chat.id === openGroupChatId) ?? null : null;
+  // An explicitly requested topic must never silently fall back to another one.
+  const openThread = openGroupChat ? (openThreadId ? threadOf(openGroupChat, openThreadId) : latestThread(openGroupChat)) : null;
+  // A task topic can be projected from the ledger after its room query lands;
+  // wait for that query before declaring an explicitly opened topic missing.
+  const missingTopicKey = openGroupChat && openThreadId && !openThread ? `${openGroupChat.id}:${openThreadId}` : null;
+  const [, setTopicSettleRevision] = useState(0);
+  useEffect(() => {
+    if (!missingTopicKey) return;
+    let cancelled = false;
+    const keys = [
+      ["paseo-bot-chat", "group-tasks", "all"] as const,
+      ...(openGroupChatId ? [["paseo-bot-chat", "group-tasks", openGroupChatId] as const] : []),
+    ];
+    const pending = keys
+      .map((queryKey) => queryClient.getQueryCache().find({ queryKey })?.promise)
+      .filter((promise): promise is Promise<unknown> => promise !== undefined);
+    if (pending.length === 0) return;
+    void Promise.allSettled(pending).then(() => {
+      if (!cancelled) setTopicSettleRevision((value) => value + 1);
+    });
+    return () => { cancelled = true; };
+  }, [missingTopicKey, openGroupChatId, queryClient]);
+  const missingTopicLoading = missingTopicKey !== null
+    && (allTasks.isLoading || allTasks.isFetching || openRoomTasks.isLoading || openRoomTasks.isFetching);
+  const missingTopicError = missingTopicKey !== null && !missingTopicLoading && (allTasks.isError || openRoomTasks.isError);
+  const retryMissingTopic = () => {
+    void allTasks.refetch();
+    void openRoomTasks.refetch();
+  };
 
   const roomActions = useRoomActions({
     groupChats,
@@ -222,6 +281,7 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
     setTeamMap,
     setOpenGroupChatId,
     setOpenThreadId,
+    openRoom,
     setRenamingRoom,
     setEditingRoom,
     setRenamingTopic,
@@ -260,10 +320,7 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
     setPendingSeed(seed);
     await deviceStorage.writeItem(PENDING_SEED_KEY, JSON.stringify(seed)).catch(() => {});
     setImportAgentsOpen(false);
-    setSelection(null);
-    setTeamMap(false);
-    setOpenGroupChatId(targetRoomId);
-    setOpenThreadId(threadId);
+    openRoom(targetRoomId, threadId, target.roomName ?? groupChats.find((room) => room.id === targetRoomId)?.name ?? t("Group chat"));
     if (targetTeamId) updateUi((current) => ({ ...current, tab: targetTeamId }));
   };
 
@@ -299,14 +356,14 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
   useEffect(() => {
     if (!surfaceVisibility.visible || !settingsValues) return;
     const chatId = selection?.chatId;
-    const room = openGroupChatId ? (settingsValues.groupChats ?? []).find((entry) => entry.id === openGroupChatId) : null;
+    const room = openGroupChatId ? groupChats.find((entry) => entry.id === openGroupChatId) : null;
     const threadId = room ? openThreadId ?? latestThread(room)?.id ?? null : null;
     const key = chatId ? readKey(localHost.id, "chat", chatId) : threadId ? readKey(localHost.id, "thread", threadId) : null;
     const at = chatId ? unread.chatActivity[chatId] : threadId ? unread.threadActivity[threadId] : null;
     if (!key || !at || !(chatId ? unread.chats[chatId] : threadId ? unread.threads[threadId] : false)) return;
     const timer = setTimeout(() => markRead(key, at), 750);
     return () => clearTimeout(timer);
-  }, [settingsValues, selection?.chatId, openGroupChatId, openThreadId, surfaceVisibility.visible, unread.chatActivity, unread.threadActivity, markRead]);
+  }, [settingsValues, groupChats, selection?.chatId, openGroupChatId, openThreadId, surfaceVisibility.visible, unread.chatActivity, unread.threadActivity, markRead]);
 
   // "New bot" from the Command Center opens a fresh Bots screen; only that one consumes it.
   useEffect(() => {
@@ -362,37 +419,51 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
     updateUi((current) => ({ ...current, [key]: Math.round(width) }));
   };
   const library = settings.values.library ?? EMPTY_LIBRARY;
-  const openGroupChat = openGroupChatId ? groupChats.find((chat) => chat.id === openGroupChatId) ?? null : null;
-  const openThread = openGroupChat ? threadOf(openGroupChat, openThreadId) ?? latestThread(openGroupChat) : null;
   const ensureTaskThread = (task: GroupTask): Promise<string | null> => {
+    // The ledger's threadId is authoritative: never create a second topic for it.
+    if (task.threadId) return Promise.resolve(task.threadId);
     const running = taskThreadsInFlight.current.get(task.id);
     if (running) return running;
     const work = (async (): Promise<string | null> => {
-      const room = openGroupChat;
-      if (!room) return null;
-      const linked = task.threadId ? room.threads.find((thread) => thread.id === task.threadId) : null;
-      if (linked && task.assigneeBotId && linked.members.length === 1 && linked.members[0]?.botId === task.assigneeBotId) return linked.id;
-      const assignee = task.assigneeBotId ? allBots.find((bot) => bot.id === task.assigneeBotId && !bot.archived) : null;
-      if (!assignee || !room.members.some((member) => member.botId === assignee.id)) {
+      const state = latest.current;
+      const values = state.status === "ready" ? state.values : null;
+      const room = values?.groupChats?.find((entry) => entry.id === task.roomId) ?? null;
+      const assigneeId = task.assigneeBotId;
+      const assignee = assigneeId ? values?.bots.find((bot) => bot.id === assigneeId && !bot.archived) : null;
+      if (!values || !room || !assignee || !room.members.some((member) => member.botId === assignee.id)) {
         toast.error(t("Assign the task to an active member of this room first."));
         return null;
       }
       const owned = room.threads.find((thread) => thread.taskId === task.id && thread.members.length === 1 && thread.members[0]?.botId === assignee.id);
       if (owned) {
-        await updateTask({ id: task.id, threadId: owned.id }).catch(() => null);
-        return owned.id;
+        const linked = await updateTask({ id: task.id, threadId: owned.id }).catch(() => null);
+        // The ledger is authoritative: if another writer already linked this
+        // task to a different topic, open that one instead of the stale topic.
+        return linked?.task?.threadId ?? owned.id;
       }
+      // Let the ledger arbitrate the single authoritative topic before writing
+      // it to settings; a failed or losing update therefore never leaves an
+      // orphan topic behind.
+      const proposed = newUuid();
+      const linked = await updateTask({ id: task.id, threadId: proposed }).catch(() => null);
+      if (!linked) return null;
+      const resolved = linked.task?.threadId ?? proposed;
+      const effective: GroupTask = linked.task && linked.task.threadId === resolved ? linked.task : { ...task, threadId: resolved };
       const now = new Date().toISOString();
-      const title = t("Task · {{title}}", { title: task.title }).slice(0, 200);
-      const thread = newTaskThread(room, newUuid(), title, assignee.id, now, task.id);
-      const saved = await commit((values) => ({
-        ...values,
-        groupChats: (values.groupChats ?? []).map((chat) => (chat.id === room.id ? { ...chat, threads: [...chat.threads, thread], updatedAt: now } : chat)),
-      }));
-      if (!saved) return null;
-      // The ledger is host-local; a failed link is retried from the room's task list.
-      await updateTask({ id: task.id, threadId: thread.id }).catch(() => null);
-      return thread.id;
+      const projected = withTaskThreads([room], [effective])[0]?.threads.find((thread) => thread.id === resolved);
+      const thread: GroupChatThread = projected ?? {
+        id: resolved, taskId: task.id, title: t("Task · {{title}}", { title: task.title }).slice(0, 200),
+        members: [{ botId: assignee.id, agentId: null }], createdAt: now, updatedAt: now,
+      };
+      await commit((current) => {
+        const target = current.groupChats?.find((entry) => entry.id === task.roomId);
+        if (!target || target.threads.some((entry) => entry.id === thread.id)) return current;
+        return {
+          ...current,
+          groupChats: (current.groupChats ?? []).map((chat) => (chat.id === task.roomId ? { ...chat, threads: [...chat.threads, thread], updatedAt: now } : chat)),
+        };
+      });
+      return resolved;
     })();
     taskThreadsInFlight.current.set(task.id, work);
     void work.finally(() => {
@@ -454,9 +525,9 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
   });
 
   /** The chat header's bot menu has no anchor of its own; hang it from the pane's top-right corner. */
-  const openBotMenuFromPane = (bot: Bot) =>
+  const openBotMenuFromPane = (bot: Bot, extra?: { title?: string; entries: MenuEntry[] }) =>
     void measureAnchor(paneRef).then((rect) =>
-      botMenus.openBotMenu(bot, rect ? { x: rect.x + rect.width - 44, y: rect.y, width: 36, height: 36 } : { x: 0, y: 0, width: 0, height: 0 }, "kebab"),
+      botMenus.openBotMenu(bot, rect ? { x: rect.x + rect.width - 44, y: rect.y, width: 36, height: 36 } : { x: 0, y: 0, width: 0, height: 0 }, "kebab", extra),
     );
 
   const sidebar = (
@@ -509,10 +580,7 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
       openGroupChatId={openGroupChatId}
       openThreadId={openThreadId}
       onOpenGroupChat={(chatId, threadId) => {
-        setSelection(null);
-        setTeamMap(false);
-        setOpenGroupChatId(chatId);
-        setOpenThreadId(threadId ?? null);
+        openRoom(chatId, threadId ?? null, groupChats.find((chat) => chat.id === chatId)?.name ?? t("Group chat"));
       }}
       onNewGroupChat={() => setGroupChatsOpen(true)}
       onImportAgents={() => setImportAgentsOpen(true)}
@@ -545,13 +613,12 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
       team={openTab?.group ? { id: openTab.group.id, name: openTab.group.name || t("Untitled team") } : null}
       localHost={localHost}
       panelOpen={panel.open}
-      hostHeader={routed}
       layout={layout}
-      keyboardOpen={keyboardHeight > 0}
+      bottomInset={bottomInset}
       typeVersion={typeVersion}
       processExpanded={listUi.processExpanded}
-      onBack={layout.compact && !routed ? () => setSelection(null) : undefined}
-      onBotMenu={(anchor) => (anchor ? botMenus.openBotMenu(selectedBot, anchor, "kebab") : openBotMenuFromPane(selectedBot))}
+      onBack={layout.compact ? (routed ? () => openScreen!({ screenId: "bots" }) : () => setSelection(null)) : undefined}
+      onBotMenu={(anchor, extra) => (anchor ? botMenus.openBotMenu(selectedBot, anchor, "kebab", extra) : openBotMenuFromPane(selectedBot, extra))}
       onTogglePanel={() => routed ? openPanel(selectedBot, null) : setPanel({ open: !panel.open, section: panel.section })}
       onStarted={(chatId) => {
         const hostKey = selectedBot.hostId ?? localHost.id;
@@ -561,8 +628,7 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
         const live = selectionStateRef.current;
         if (!live || live.botId !== selectedBot.id || live.chatId !== null) return;
         const next = { botId: selectedBot.id, chatId };
-        if (surfaceVisibility.isVisible()) select(next);
-        else setSelection(next);
+        setSelection(next);
       }}
       onOpenChat={(chatId) => select({ botId: selectedBot.id, chatId })}
       onOpenBotChat={(botId, chatId) => select({ botId, chatId })}
@@ -596,10 +662,19 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
         }
         setPendingSeed((current) => (current?.id === id ? null : current));
       }}
-      onBack={layout.compact && !routed ? () => { setOpenGroupChatId(null); setOpenThreadId(null); } : undefined}
+      onBack={layout.compact ? (routed ? () => openScreen!({ screenId: "bots" }) : () => { setOpenGroupChatId(null); setOpenThreadId(null); }) : undefined}
       onOpenBotChat={(botId, chatId) => select({ botId, chatId })}
-      onOpenThread={(threadId) => setOpenThreadId(threadId)}
+      onOpenThread={(threadId) => openRoom(openGroupChat.id, threadId, openGroupChat.name)}
       onEnsureTaskThread={ensureTaskThread}
+      onPreserveTaskThreads={async (task) => {
+        const room = groupChats.find((entry) => entry.id === task.roomId);
+        if (!room) return false;
+        const topics = withTaskThreads([room], [task])[0]!.threads.filter((thread) => thread.taskId === task.id);
+        return commit((values) => ({
+          ...values,
+          groupChats: (values.groupChats ?? []).map((entry) => entry.id === room.id ? { ...entry, threads: [...entry.threads, ...topics.filter((topic) => !entry.threads.some((thread) => thread.id === topic.id))] } : entry),
+        }));
+      }}
       onThreads={async (agentIds) =>
         commit((values) => ({
           ...values,
@@ -619,6 +694,39 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
         }))
       }
     />
+  ) : openGroupChat && openThreadId ? (
+    // An old task card or link can point at a topic deleted afterwards. Never
+    // silently switch to another topic; show what happened and offer the latest.
+    missingTopicLoading ? (
+      <View style={{ flex: 1, alignItems: "center", justifyContent: "center", gap: 12, padding: 24, backgroundColor: colors.surface0 }}>
+        <ActivityIndicator size="large" color={colors.foregroundMuted} accessibilityLabel={t("Loading…")} />
+        <Text style={{ fontSize: ui(13), color: colors.foregroundMuted }}>{t("Loading…")}</Text>
+      </View>
+    ) : missingTopicError ? (
+      <View style={{ flex: 1, alignItems: "center", justifyContent: "center", gap: 12, padding: 24, backgroundColor: colors.surface0 }}>
+        <Text accessibilityRole="alert" style={{ fontSize: ui(14), color: colors.foreground, textAlign: "center" }}>{t("Couldn't check this topic.")}</Text>
+        <Pressable accessibilityRole="button" accessibilityLabel={t("Retry")} onPress={retryMissingTopic} style={{ paddingHorizontal: 14, paddingVertical: 10, borderRadius: 10, backgroundColor: colors.surface2 }}>
+          <Text style={{ fontSize: ui(13), fontWeight: "600", color: colors.accent }}>{t("Retry")}</Text>
+        </Pressable>
+      </View>
+    ) : (
+      <View style={{ flex: 1, alignItems: "center", justifyContent: "center", gap: 12, padding: 24, backgroundColor: colors.surface0 }}>
+        <Text accessibilityRole="alert" style={{ fontSize: ui(14), color: colors.foreground, textAlign: "center" }}>{t("This topic is no longer available.")}</Text>
+        {latestThread(openGroupChat) ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={t("Open latest topic")}
+            onPress={() => {
+              const latest = latestThread(openGroupChat);
+              if (latest) openRoom(openGroupChat.id, latest.id, openGroupChat.name);
+            }}
+            style={{ paddingHorizontal: 14, paddingVertical: 10, borderRadius: 10, backgroundColor: colors.surface2 }}
+          >
+            <Text style={{ fontSize: ui(13), fontWeight: "600", color: colors.accent }}>{t("Open latest topic")}</Text>
+          </Pressable>
+        ) : null}
+      </View>
+    )
   ) : teamMap ? (
     <TeamMap
       colors={colors}
@@ -694,6 +802,12 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
     <SettingsView colors={colors} ui={listUi} bottomInset={bottomInset} onChange={(patch) => updateUi((current) => ({ ...current, ...patch }))} onBack={() => setPreferencesOpen(false)} />
   ) : null;
 
+  /** On phones the conversation header owns the list entry; other pages keep the nav row. */
+  const conversationVisible = !libraryScreen && !settingsPanel && (
+    (screen === "bot-chat" && !!selection && !!selectedBot) ||
+    (screen === "bot-room" && !!openGroupChat && !!openThread)
+  );
+
   // On desktop Skills & Tools and Bot Chat's settings take over the screen, like Paseo's settings.
   if ((libraryScreen || botSettingsScreen) && !layout.compact) {
     return <View ref={surfaceVisibility.ref} collapsable={false} style={{ flex: 1, backgroundColor: colors.surface0, paddingBottom: keyboardHeight }}>{libraryScreen ?? botSettingsScreen}</View>;
@@ -711,23 +825,23 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
     >
       {routed ? (
         <View ref={paneRef} collapsable={false} style={{ flex: 1 }}>
-          {screen !== "bots" ? <MobileNavigation colors={colors} screen={screen} params={params} openScreen={openScreen!} /> : null}
+          {screen !== "bots" && !conversationVisible ? <MobileNavigation colors={colors} screen={screen} params={params} openScreen={openScreen!} /> : null}
           {libraryScreen ?? settingsPanel ?? (selection || teamMap || openGroupChat ? pane : (
             sidebar
           ))}
-          {botSettingsScreen ? <SlideOver onClose={() => setPreferencesOpen(false)}>{botSettingsScreen}</SlideOver> : null}
+          {botSettingsScreen ? <SlideOver backgroundColor={colors.surface0} onClose={() => setPreferencesOpen(false)}>{botSettingsScreen}</SlideOver> : null}
         </View>
       ) : layout.compact ? (
         <View ref={paneRef} collapsable={false} style={{ flex: 1 }}>
           {sidebar}
-          {selection || teamMap || openGroupChat ? <SlideOver onClose={() => (openGroupChat ? (setOpenGroupChatId(null), setOpenThreadId(null)) : teamMap ? setTeamMap(false) : setSelection(null))}>{pane}</SlideOver> : null}
+          {selection || teamMap || openGroupChat ? <SlideOver backgroundColor={colors.surface0} onClose={() => (openGroupChat ? (setOpenGroupChatId(null), setOpenThreadId(null)) : teamMap ? setTeamMap(false) : setSelection(null))}>{pane}</SlideOver> : null}
           {settingsPanel ? (
-            <SlideOver onClose={() => setPanel({ open: false, section: null })} onBack={() => (panel.section ? goBack() : false)}>
+            <SlideOver backgroundColor={colors.surface0} onClose={() => setPanel({ open: false, section: null })} onBack={() => (panel.section ? goBack() : false)}>
               {settingsPanel}
             </SlideOver>
           ) : null}
-          {libraryScreen ? <SlideOver onClose={() => setLibraryView(null)}>{libraryScreen}</SlideOver> : null}
-          {botSettingsScreen ? <SlideOver onClose={() => setPreferencesOpen(false)}>{botSettingsScreen}</SlideOver> : null}
+          {libraryScreen ? <SlideOver backgroundColor={colors.surface0} onClose={() => setLibraryView(null)}>{libraryScreen}</SlideOver> : null}
+          {botSettingsScreen ? <SlideOver backgroundColor={colors.surface0} onClose={() => setPreferencesOpen(false)}>{botSettingsScreen}</SlideOver> : null}
         </View>
       ) : (
         <>
@@ -793,10 +907,7 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
             const saved = await commit((values) => ({ ...values, groupChats: [...(values.groupChats ?? []), chat] }));
             if (!saved) return;
             setGroupChatsOpen(false);
-            setSelection(null);
-            setTeamMap(false);
-            setOpenGroupChatId(chat.id);
-            setOpenThreadId(thread.id);
+            openRoom(chat.id, thread.id, chat.name);
           }}
         />
       ) : null}
@@ -922,7 +1033,7 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
               ...values,
               groupChats: (values.groupChats ?? []).map((chat) =>
                 chat.id === renamingTopic.chat.id
-                  ? { ...chat, threads: chat.threads.map((thread) => (thread.id === renamingTopic.thread.id ? { ...thread, title, updatedAt: new Date().toISOString() } : thread)), updatedAt: new Date().toISOString() }
+                  ? { ...chat, threads: chat.threads.some((thread) => thread.id === renamingTopic.thread.id) ? chat.threads.map((thread) => (thread.id === renamingTopic.thread.id ? { ...thread, title, updatedAt: new Date().toISOString() } : thread)) : [...chat.threads, { ...renamingTopic.thread, title, updatedAt: new Date().toISOString() }], updatedAt: new Date().toISOString() }
                   : chat,
               ),
             }));
@@ -949,12 +1060,12 @@ function MobileNavigation({ colors, screen, params, openScreen }: {
   const link = (label: string, target: PluginOpenScreenInput) => (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`Back to ${label.toLowerCase()}`}
+      accessibilityLabel={label === "Bots" ? t("Back to bots") : label === "Bot settings" ? t("Back to bot settings") : t("Back to Skills & Tools")}
       onPress={() => openScreen(target)}
       style={({ pressed }) => ({ minHeight: 44, paddingHorizontal: 12, flexDirection: "row", alignItems: "center", gap: 6, borderRadius: 8, backgroundColor: pressed ? colors.surface1 : "transparent" })}
     >
       <Icon name="ChevronLeft" size={16} color={colors.foregroundMuted} />
-      <Text style={{ color: colors.foregroundMuted, fontSize: ui(14) }}>{label}</Text>
+      <Text style={{ color: colors.foregroundMuted, fontSize: ui(14) }}>{t(label)}</Text>
     </Pressable>
   );
   return (
@@ -975,20 +1086,19 @@ interface SelectedChatProps {
   team: { id: string; name: string } | null;
   localHost: LocalHost;
   panelOpen: boolean;
-  hostHeader?: boolean;
   layout: PluginScreenProps["layout"];
-  keyboardOpen: boolean;
+  bottomInset: number;
   typeVersion: number;
   processExpanded?: boolean;
   onBack?(): void;
-  onBotMenu(anchor: LayoutRectangle | null): void;
+  onBotMenu(anchor: LayoutRectangle | null, extra?: { title?: string; entries: MenuEntry[] }): void;
   onTogglePanel(): void;
   onStarted(chatId: string): void;
   onOpenChat(chatId: string): void;
   onOpenBotChat?(botId: string, chatId: string): void;
 }
 
-function SelectedChat({ colors, bot, library, selection, selectionIdentity, team, localHost, panelOpen, hostHeader, layout, keyboardOpen, typeVersion, processExpanded = false, onBack, onBotMenu, onTogglePanel, onStarted, onOpenChat, onOpenBotChat }: SelectedChatProps) {
+function SelectedChat({ colors, bot, library, selection, selectionIdentity, team, localHost, panelOpen, layout, bottomInset, typeVersion, processExpanded = false, onBack, onBotMenu, onTogglePanel, onStarted, onOpenChat, onOpenBotChat }: SelectedChatProps) {
   const host = useBotHost(bot.hostId, localHost);
   const chat = useChat(host.api, selection.chatId, host.isLocal);
   const ensureHome = useRpc(ensureBotHomeRpc);
@@ -1107,9 +1217,8 @@ function SelectedChat({ colors, bot, library, selection, selectionIdentity, team
       chat={chat}
       chatId={selection.chatId}
       panelOpen={panelOpen}
-      hostHeader={hostHeader}
       layout={layout}
-      keyboardOpen={keyboardOpen}
+      bottomInset={bottomInset}
       typeVersion={typeVersion}
       teamBadge={bot.isAdmin ? (team ? t("Team: {{name}}", { name: team.name }) : t("No team")) : null}
       processExpanded={processExpanded}
