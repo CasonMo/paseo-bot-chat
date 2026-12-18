@@ -1,7 +1,7 @@
 {
   "id": "paseo-bot-chat",
   "name": "Bot Chat",
-  "description": "Bots and group rooms on Paseo, with external WeCom/Feishu chat, cards, a default global admin, private chats, local memory, routines, room tasks and tools.",
+  "description": "Bots and group rooms on Paseo, with external WeCom/Feishu/Telegram chat, cards, a default global admin, private chats, local memory, routines, room tasks and tools.",
   "icon": "assets/icon.png",
   "media": [
     "assets/screenshots/identity.png",
@@ -11,7 +11,7 @@
   "translations": {
     "zh-CN": {
       "name": "Bot Chat",
-      "description": "Paseo 上的 bot 与群聊：企微/飞书外部聊天、卡片、全局管理员、私聊、本地记忆、定时任务、群任务和工具。"
+      "description": "Paseo 上的 bot 与群聊：企微/飞书/Telegram 外部聊天、卡片、全局管理员、私聊、本地记忆、定时任务、群任务和工具。"
     }
   },
   "build": [

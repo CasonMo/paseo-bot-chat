@@ -11,6 +11,7 @@ import {
   type ChannelStatus,
   type ChannelTargetKind,
 } from "../../shared/channels";
+import { redactSecrets } from "../../shared/activity";
 import { confirmDialog, errorText } from "../native";
 import { t } from "../i18n";
 
@@ -24,7 +25,7 @@ function statusText(status: ChannelPlatformStatus): string {
   return t("Not configured");
 }
 
-/** A bot's or room's WeCom and Feishu connections, shown inside its own settings. */
+/** A bot's or room's WeCom, Feishu, and Telegram connections, shown inside its own settings. */
 export function ChannelsSection({ colors, targetKind, targetId, room = false }: { colors: Colors; targetKind: ChannelTargetKind; targetId: string; room?: boolean }) {
   const status = useRpc(channelStatusRpc);
   const save = useRpc(channelSaveRpc);
@@ -36,6 +37,7 @@ export function ChannelsSection({ colors, targetKind, targetId, room = false }: 
   const [wecomSecret, setWecomSecret] = useState("");
   const [feishuAppId, setFeishuAppId] = useState("");
   const [feishuSecret, setFeishuSecret] = useState("");
+  const [telegramToken, setTelegramToken] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const mounted = useRef(true);
@@ -43,13 +45,14 @@ export function ChannelsSection({ colors, targetKind, targetId, room = false }: 
   const current = statuses.find((entry) => entry.targetKind === targetKind && entry.targetId === targetId);
   const wecom = current?.wecom;
   const feishu = current?.feishu;
+  const telegram = current?.telegram;
 
   const refresh = async () => {
     try {
       const result = await status({});
       if (mounted.current) setStatuses(result.bindings);
     } catch (err) {
-      if (mounted.current) setError(errorText(err));
+      if (mounted.current) setError(redactSecrets(errorText(err)));
     }
   };
 
@@ -68,8 +71,9 @@ export function ChannelsSection({ colors, targetKind, targetId, room = false }: 
     setWecomSecret("");
     setFeishuAppId(feishu?.account ?? "");
     setFeishuSecret("");
+    setTelegramToken("");
     setError(null);
-  }, [targetKind, targetId, wecom?.account, feishu?.account]);
+  }, [targetKind, targetId, wecom?.account, feishu?.account, telegram?.account]);
 
   const run = async (label: string, action: () => Promise<void>) => {
     setBusy(label);
@@ -78,7 +82,7 @@ export function ChannelsSection({ colors, targetKind, targetId, room = false }: 
       await action();
       await refresh();
     } catch (err) {
-      setError(errorText(err));
+      setError(redactSecrets(errorText(err)));
     } finally {
       if (mounted.current) setBusy(null);
     }
@@ -96,6 +100,13 @@ export function ChannelsSection({ colors, targetKind, targetId, room = false }: 
       await save({ targetKind, targetId, feishu: { appId: feishuAppId, appSecret: feishuSecret.trim() || undefined } });
       setFeishuSecret("");
       toast.show(t("Feishu connection saved."), { variant: "success" });
+    });
+
+  const saveTelegram = () =>
+    run("telegram-save", async () => {
+      await save({ targetKind, targetId, telegram: { token: telegramToken.trim() || undefined } });
+      setTelegramToken("");
+      toast.show(t("Telegram connection saved."), { variant: "success" });
     });
 
   return (
@@ -156,7 +167,28 @@ export function ChannelsSection({ colors, targetKind, targetId, room = false }: 
         </SettingsCard>
       </SettingsSection>
 
-      <SettingsSection title={t("Topics")} info={targetKind === "global" ? t("In WeCom or Feishu, send /chats to pick a room or /bots to pick a bot, then /topics to list its topics; reply 1, 2, 3 or send /topic 2 to switch.") : room ? t("In WeCom or Feishu, send /topics to list this room's topics, then reply 1, 2, 3 or send /topic 2 to switch.") : t("In WeCom or Feishu, send /topics to list this bot's private chats, then reply 1, 2, 3 or send /topic 2 to switch.")}>
+      <SettingsSection title={t("Telegram")} info={t("Create a bot with @BotFather in Telegram, then paste its bot token here.")}>
+        <SettingsCard>
+          <SettingsInput
+            key={`telegram-token:${targetKind}:${targetId}:${telegram?.configured ? "1" : "0"}:${telegram?.account ?? ""}`}
+            label={t("Bot token")}
+            initialValue={telegramToken}
+            placeholder={telegram?.configured ? t("Saved; leave blank to keep") : "123456:ABC-DEF..."}
+            secureTextEntry
+            onChangeText={setTelegramToken}
+          />
+          <SettingsRow label={t("Status")} hint={telegram ? statusText(telegram) : t("Not configured")} error={telegram?.error ?? null} />
+          <SettingsAction label={t("Telegram connection")} hint={t("Uses long polling; no webhook needed.")} actionLabel={busy === "telegram-save" ? t("Saving…") : t("Save")} disabled={!!busy || (!telegram?.configured && !telegramToken.trim())} onPress={() => void saveTelegram()} />
+          {telegram?.configured ? (
+            <>
+              <SettingsAction label={t("Test connection")} actionLabel={busy === "telegram-test" ? t("Testing…") : t("Test")} disabled={!!busy} onPress={() => void run("telegram-test", async () => { await test({ targetKind, targetId }); })} />
+              <SettingsAction label={t("Remove Telegram")} hint={t("Stops this connection and deletes its secret.")} actionLabel={t("Remove")} disabled={!!busy} onPress={() => void confirmDialog({ title: t("Remove Telegram?"), message: t("Stops this connection and deletes its saved secret."), confirmLabel: t("Remove"), destructive: true }).then((confirmed) => { if (confirmed) void run("telegram-remove", async () => { await remove({ targetKind, targetId, platform: "telegram" }); setTelegramToken(""); }); })} />
+            </>
+          ) : null}
+        </SettingsCard>
+      </SettingsSection>
+
+      <SettingsSection title={t("Topics")} info={targetKind === "global" ? t("In WeCom, Feishu, or Telegram, send /chats to pick a room or /bots to pick a bot, then /topics to list its topics; reply 1, 2, 3 or send /topic 2 to switch.") : room ? t("In WeCom, Feishu, or Telegram, send /topics to list this room's topics, then reply 1, 2, 3 or send /topic 2 to switch.") : t("In WeCom, Feishu, or Telegram, send /topics to list this bot's private chats, then reply 1, 2, 3 or send /topic 2 to switch.")}>
         <SettingsCard>
           <SettingsRow label="/chats" hint={t("List group chats (rooms).")} />
           <SettingsRow label="/bots" hint={t("List bots.")} />
