@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { getLocale, setLocale, t } from "../server/i18n";
+import { getLocale, PT, setLocale, t, ZH } from "../server/i18n";
 
 afterEach(() => setLocale("en"));
 
@@ -30,5 +30,30 @@ describe("server external-chat locale", () => {
 
   it("returns a key with no translation unchanged", () => {
     expect(t("A key with no translation")).toBe("A key with no translation");
+  });
+
+  it("uses Brazilian Portuguese when the host reports a Portuguese locale", () => {
+    setLocale("pt-BR");
+    expect(getLocale()).toBe("pt");
+    expect(t("Available commands:")).toBe("Comandos disponíveis:");
+    setLocale("pt");
+    expect(getLocale()).toBe("pt");
+    expect(t("Available commands:")).toBe("Comandos disponíveis:");
+    setLocale("pt_PT");
+    expect(getLocale()).toBe("pt");
+  });
+
+  it("interpolates values in Portuguese", () => {
+    setLocale("pt-BR");
+    expect(t("Page {{page}} of {{total}}", { page: 2, total: 5 })).toBe("Página 2 de 5");
+  });
+
+  it("keeps the Portuguese dictionary in key and placeholder parity with Chinese", () => {
+    const placeholders = (value: string) => [...value.matchAll(/\{\{(\w+)\}\}/g)].map((match) => match[1]).sort();
+    for (const [key, chinese] of Object.entries(ZH)) {
+      const portuguese = PT[key];
+      expect(portuguese, `missing Portuguese translation for ${key}`).toBeDefined();
+      expect(placeholders(portuguese!)).toEqual(placeholders(chinese));
+    }
   });
 });

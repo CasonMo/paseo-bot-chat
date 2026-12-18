@@ -3,12 +3,12 @@
  * The client reports Paseo's locale; until then (or for any other locale)
  * messages are in English. No persistence: a daemon restart starts fresh.
  */
-export type ExternalLocale = "en" | "zh";
+export type ExternalLocale = "en" | "zh" | "pt";
 
 let locale: ExternalLocale = "en";
 
 /** English source text is the key; the value is the Chinese literal it replaced. */
-const ZH: Readonly<Record<string, string>> = {
+export const ZH: Readonly<Record<string, string>> = {
   "Available commands:": "可用命令：",
   "Page {{page}} of {{total}}": "第 {{page}}/{{total}} 页",
   "The room bound to this external bot no longer exists.": "这个外部机器人绑定的群聊已不存在。",
@@ -103,8 +103,103 @@ const ZH: Readonly<Record<string, string>> = {
   "Please handle the permission request in Paseo first; I'll continue after that.": "需要先在 Paseo 里处理权限确认，然后我会继续。",
 };
 
+export const PT: Readonly<Record<string, string>> = {
+  "Available commands:": "Comandos disponíveis:",
+  "Page {{page}} of {{total}}": "Página {{page}} de {{total}}",
+  "The room bound to this external bot no longer exists.": "A sala vinculada a este bot externo não existe mais.",
+  "This room has no bot to reply.": "Esta sala não tem bot para responder.",
+  "The bot bound to this external bot no longer exists or is archived.": "O bot vinculado a este bot externo não existe mais ou está arquivado.",
+  "Quoted message:": "Mensagem citada:",
+  "(no text content)": "(sem conteúdo de texto)",
+  "/chats — list rooms": "/chats — listar salas",
+  "/bots — list bots": "/bots — listar bots",
+  "/chats 2 or /bots 2 — choose a scope": "/chats 2 ou /bots 2 — escolher um escopo",
+  "/topics — list all topics in the chosen scope": "/topics — listar todos os tópicos do escopo escolhido",
+  "/topic 2 — choose topic 2": "/topic 2 — escolher o tópico 2",
+  "/current — show the current scope and topic": "/current — mostrar o escopo e o tópico atuais",
+  "/new — start a new private chat with the selected bot": "/new — iniciar um novo chat privado com o bot selecionado",
+  "Once you've picked a topic, just send a message. To change scope, send /chats or /bots again, then /topic.": "Depois de escolher um tópico, é só enviar uma mensagem. Para trocar de escopo, envie /chats ou /bots novamente e depois /topic.",
+  "Room": "Sala",
+  "Private chat": "Chat privado",
+  "Available topics:": "Tópicos disponíveis:",
+  "Current topic:": "Tópico atual:",
+  "Current: no topic selected": "Atual: nenhum tópico selecionado",
+  "Reply with a number such as 1, 2 or 3 to choose, or send /topic 1.": "Responda com um número como 1, 2 ou 3 para escolher, ou envie /topic 1.",
+  "This scope has no topics yet; create a chat or room topic in Paseo first.": "Este escopo ainda não tem tópicos; crie um chat ou tópico de sala no Paseo primeiro.",
+  "Rooms:": "Salas:",
+  "Bots:": "Bots:",
+  "Reply with a number or /{{command}} <number> to choose.": "Responda com um número ou /{{command}} <número> para escolher.",
+  "No options available.": "Nenhuma opção disponível.",
+  "Untitled chat": "Chat sem título",
+  "Untitled room": "Sala sem título",
+  "Untitled topic": "Tópico sem título",
+  "Untitled bot": "Bot sem título",
+  "Needs your attention": "Precisa da sua atenção",
+  "Send failed — {{reason}}": "Falha ao enviar — {{reason}}",
+  "Already received; no need to click again.": "Já recebido; não é preciso clicar de novo.",
+  "Received, working on it…": "Recebido, processando…",
+  "Processing failed — {{reason}}": "Falha no processamento — {{reason}}",
+  "Selection failed — {{reason}}": "Falha na seleção — {{reason}}",
+  "The chat this button came from no longer exists.": "O chat deste botão não existe mais.",
+  "[External card action]": "[Ação de card externo]",
+  "The user clicked the button \"{{action}}\" in {{platform}}.": "O usuário clicou no botão \"{{action}}\" no {{platform}}.",
+  "Handle this action and send the result back to the original external conversation.": "Trate esta ação e envie o resultado de volta à conversa externa original.",
+  "Action received; it may take a while. You can check Paseo when it's done.": "Ação recebida; pode demorar. Você pode conferir no Paseo quando terminar.",
+  "Done.": "Concluído.",
+  "Finished.": "Finalizado.",
+  "Processed.": "Processado.",
+  "(received an image, but the download failed)": "(recebeu uma imagem, mas o download falhou)",
+  "(image)": "(imagem)",
+  "(image download failed)": "(falha no download da imagem)",
+  "(some images failed to download)": "(algumas imagens falharam no download)",
+  "This may take a while; I'll keep you posted when it's done.": "Isso pode demorar; aviso quando terminar.",
+  "The plugin is restarting; I'll continue shortly.": "O plugin está reiniciando; continuo em breve.",
+  "Tap a number to choose; use Previous/Next to page.": "Toque em um número para escolher; use Anterior/Próxima para navegar.",
+  "Previous": "Anterior",
+  "Next": "Próxima",
+  "Action failed": "Ação falhou",
+  "Page changed": "Página alterada",
+  "Switched": "Alternado",
+  "This button has expired; send a new message to get fresh buttons.": "Este botão expirou; envie uma nova mensagem para obter botões atualizados.",
+  "No scope selected": "Nenhum escopo selecionado",
+  "bot": "bot",
+  "room": "sala",
+  "Current scope:": "Escopo atual:",
+  "No topic selected. Send /topic to see the list.": "Nenhum tópico selecionado. Envie /topic para ver a lista.",
+  "There is no topic {{index}}.": "Não existe o tópico {{index}}.",
+  "Choose a bot with /bots first, then send /new to start a private chat.": "Escolha um bot com /bots primeiro e envie /new para iniciar um chat privado.",
+  "New chat": "Novo chat",
+  "OK, your next message will start a new private chat. Send /topic to cancel and switch.": "Certo, sua próxima mensagem iniciará um novo chat privado. Envie /topic para cancelar e trocar.",
+  "No topic selected; choose one first.": "Nenhum tópico selecionado; escolha um primeiro.",
+  "Choose a room": "Escolher uma sala",
+  "Choose a bot": "Escolher um bot",
+  "Selected {{kind}}: {{label}}": "Selecionado {{kind}}: {{label}}",
+  "Choose a topic": "Escolha um tópico",
+  "Choose a room with /chats or a bot with /bots, then send /topic.": "Escolha uma sala com /chats ou um bot com /bots e envie /topic.",
+  "The topic list is stale; send /topic again.": "A lista de tópicos está desatualizada; envie /topic novamente.",
+  "Couldn't change page; send /topics again.": "Não foi possível mudar de página; envie /topics novamente.",
+  "This button is stale; send /topics again.": "Este botão está desatualizado; envie /topics novamente.",
+  "This topic is no longer in the list; send /topics again.": "Este tópico não está mais na lista; envie /topics novamente.",
+  "This topic doesn't belong to the current external conversation; send /topic again.": "Este tópico não pertence à conversa externa atual; envie /topic novamente.",
+  "The menu is stale; send /chats or /bots again.": "O menu está desatualizado; envie /chats ou /bots novamente.",
+  "This option is stale; send /chats or /bots again.": "Esta opção está desatualizada; envie /chats ou /bots novamente.",
+  "Selected {{kind}}: {{label}}\nSend /topics to list topics.": "Selecionado {{kind}}: {{label}}\nEnvie /topics para listar os tópicos.",
+  "Selected {{kind}}: {{label}}\nThis scope has no topics yet.": "Selecionado {{kind}}: {{label}}\nEste escopo ainda não tem tópicos.",
+  "Switched to: {{kind}} · {{label}}": "Alternado para: {{kind}} · {{label}}",
+  "Recent context:": "Contexto recente:",
+  "Just send a message now; send /chats or /bots to change scope.": "Agora é só enviar uma mensagem; envie /chats ou /bots para trocar de escopo.",
+  "You: {{text}}": "Você: {{text}}",
+  "Reply: {{text}}": "Resposta: {{text}}",
+  "This topic no longer exists; choose again.": "Este tópico não existe mais; escolha outro.",
+  "The bot chat in this topic is archived or missing; choose again.": "O chat do bot neste tópico está arquivado ou ausente; escolha outro.",
+  "This chat no longer exists; choose again.": "Este chat não existe mais; escolha outro.",
+  "This chat is archived or doesn't belong to this bot; choose again.": "Este chat está arquivado ou não pertence a este bot; escolha outro.",
+  "Still working; you can check Paseo's Bot Chat when it's done.": "Ainda processando; você pode conferir no Bot Chat do Paseo quando terminar.",
+  "Please handle the permission request in Paseo first; I'll continue after that.": "Trate a solicitação de permissão no Paseo primeiro; continuo depois disso.",
+};
+
 export function setLocale(value: string): void {
-  locale = /^zh(?:[-_]|$)/i.test(value) ? "zh" : "en";
+  locale = /^zh(?:[-_]|$)/i.test(value) ? "zh" : /^pt(?:[-_]|$)/i.test(value) ? "pt" : "en";
 }
 
 export function getLocale(): ExternalLocale {
@@ -113,6 +208,7 @@ export function getLocale(): ExternalLocale {
 
 /** Resolve a message at send time, so a locale change takes effect immediately. */
 export function t(text: string, values?: Record<string, string | number>): string {
-  const template = locale === "zh" ? ZH[text] ?? text : text;
+  const table = locale === "zh" ? ZH : locale === "pt" ? PT : null;
+  const template = table?.[text] ?? text;
   return values ? template.replace(/\{\{(\w+)\}\}/g, (_, name: string) => String(values[name] ?? "")) : template;
 }
