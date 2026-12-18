@@ -1,6 +1,7 @@
-import { defineTranslations, useTranslation, type PluginText } from "@getpaseo/plugin/client";
-import { Fragment, type ReactNode } from "react";
+import { defineTranslations, useRpc, useTranslation, type PluginText } from "@getpaseo/plugin/client";
+import { Fragment, useEffect, type ReactNode } from "react";
 import type { RoutineSchedule } from "../shared/bot";
+import { reportLocaleRpc } from "../shared/rpc";
 import { describeCron } from "../shared/routines";
 
 // English source text is the key: a string without a translation stays English,
@@ -1297,14 +1298,22 @@ const zh: Record<string, string> = {
   "Connection failed": "连接失败",
   "WeCom connection saved.": "企业微信连接已保存。",
   "Feishu connection saved.": "飞书连接已保存。",
+  "Telegram": "Telegram",
+  "Create a bot with @BotFather in Telegram, then paste its bot token here.": "在 Telegram 里通过 @BotFather 创建机器人，再把 Bot Token 填到这里。",
+  "Bot token": "Bot Token",
+  "Telegram connection": "Telegram 连接",
+  "Uses long polling; no webhook needed.": "使用长轮询接收消息，无需配置 Webhook。",
+  "Remove Telegram": "移除 Telegram",
+  "Remove Telegram?": "移除 Telegram？",
+  "Telegram connection saved.": "Telegram 连接已保存。",
   "Create an intelligent robot in WeCom, then paste its Bot ID and Secret here.": "在企业微信创建智能机器人，把 Bot ID 和 Secret 填到这里。",
   "Topics": "话题",
   "Switch to the second topic in the list.": "切换到列表里的第二个话题。",
-  "One WeCom robot and one Feishu app for all bots and rooms.": "全安装只绑一个企业微信机器人和一个飞书应用，所有 bot 和群聊共用。",
+  "One WeCom robot, one Feishu app, and one Telegram bot for all bots and rooms.": "全安装只绑一个企业微信机器人、一个飞书应用和一个 Telegram 机器人，所有 bot 和群聊共用。",
   "Bind once; /chats or /bots chooses which room or bot replies.": "只配置一次；外部发 /chats 或 /bots 选择由哪个群聊或 bot 回复。",
-  "In WeCom or Feishu, send /chats to pick a room or /bots to pick a bot, then /topics to list its topics; reply 1, 2, 3 or send /topic 2 to switch.": "在企微或飞书里先发 /chats 选群聊，或 /bots 选 bot，再发 /topics 查看话题；回复 1、2、3 或发 /topic 2 切换。",
-  "In WeCom or Feishu, send /topics to list this room's topics, then reply 1, 2, 3 or send /topic 2 to switch.": "在企微或飞书里发送 /topics 查看本群话题，然后回复 1、2、3 或发 /topic 2 切换。",
-  "In WeCom or Feishu, send /topics to list this bot's private chats, then reply 1, 2, 3 or send /topic 2 to switch.": "在企微或飞书里发送 /topics 查看这个 bot 的私聊，然后回复 1、2、3 或发 /topic 2 切换。",
+  "In WeCom, Feishu, or Telegram, send /chats to pick a room or /bots to pick a bot, then /topics to list its topics; reply 1, 2, 3 or send /topic 2 to switch.": "在企微、飞书或 Telegram 里先发 /chats 选群聊，或 /bots 选 bot，再发 /topics 查看话题；回复 1、2、3 或发 /topic 2 切换。",
+  "In WeCom, Feishu, or Telegram, send /topics to list this room's topics, then reply 1, 2, 3 or send /topic 2 to switch.": "在企微、飞书或 Telegram 里发送 /topics 查看本群话题，然后回复 1、2、3 或发 /topic 2 切换。",
+  "In WeCom, Feishu, or Telegram, send /topics to list this bot's private chats, then reply 1, 2, 3 or send /topic 2 to switch.": "在企微、飞书或 Telegram 里发送 /topics 查看这个 bot 的私聊，然后回复 1、2、3 或发 /topic 2 切换。",
   "List group chats (rooms).": "列出群聊。",
   "List bots.": "列出 bot。",
   "Select a room or bot, then use /topics.": "选择群聊或 bot，然后发送 /topics。",
@@ -1403,6 +1412,10 @@ export function describeScheduleText(schedule: RoutineSchedule): string {
 /** Follows Paseo's language; remounts the surface so plain t() calls update too. */
 export function AppI18n({ children }: { children: ReactNode }) {
   const { locale: hostLocale } = useTranslation(screenMessages);
+  const reportLocale = useRpc(reportLocaleRpc);
+  useEffect(() => {
+    void reportLocale({ locale: hostLocale });
+  }, [hostLocale, reportLocale]);
   locale = hostLocale;
   return <Fragment key={hostLocale}>{children}</Fragment>;
 }

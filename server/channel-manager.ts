@@ -23,6 +23,7 @@ import {
   type ExternalButton,
 } from "../shared/channels";
 import { groupDisplayText, groupPrompt, groupSystemPrompt, mentionedBotIds, mentionsEveryone } from "../shared/group-chat";
+import { t } from "./i18n";
 import { listRoomThreadAgents, startChat } from "./chats";
 import type { ChannelCardAction, ChannelInbound, ChannelMenu } from "./channel-inbound";
 import {
@@ -43,6 +44,7 @@ import { FeishuChannel, feishuButtonCard } from "./feishu-channel";
 import { listGroupTasks } from "./group-tasks";
 import type { BotsHost } from "./host";
 import type { Relay } from "./relay";
+import { fetchTelegramBotAccount, TelegramChannel } from "./telegram-channel";
 import { WecomChannel, wecomButtonCard } from "./wecom-channel";
 import { decodeBotCardAction, encodeBotCardAction, type BotCardAction } from "./bot-cards";
 
@@ -86,20 +88,22 @@ function ownedByConversation(labels: Record<string, string> | undefined, convers
 }
 
 function platformLabel(platform: ChannelPlatform): string {
-  return platform === "wecom" ? "WeCom" : "Feishu";
+  if (platform === "wecom") return "WeCom";
+  if (platform === "feishu") return "Feishu";
+  return "Telegram";
 }
 
 function resolveTarget(values: BotSettingsValues, binding: ChannelBinding): { bot: Bot | null; room: GroupChat | null } {
   if (binding.targetKind === "global") return { bot: null, room: null };
   if (binding.targetKind === "room") {
     const room = (values.groupChats ?? []).find((entry) => entry.id === binding.targetId) ?? null;
-    if (!room) throw new Error("这个外部机器人绑定的群聊已不存在。");
+    if (!room) throw new Error(t("The room bound to this external bot no longer exists."));
     const bot = pickRoomBot(values, room);
-    if (!bot) throw new Error("这个群聊没有可回复的 bot。");
+    if (!bot) throw new Error(t("This room has no bot to reply."));
     return { bot, room };
   }
   const bot = values.bots.find((entry) => entry.id === binding.targetId && !entry.archived);
-  if (!bot) throw new Error("这个外部机器人绑定的 bot 已不存在或已归档。");
+  if (!bot) throw new Error(t("The bot bound to this external bot no longer exists or is archived."));
   return { bot, room: null };
 }
 
@@ -118,33 +122,33 @@ function channelSystemSuffix(platform: ChannelPlatform): string {
 }
 
 function outgoingText(message: Pick<ChannelInbound, "text" | "quote">): string {
-  const quote = message.quote ? `> 引用消息：\n> ${message.quote.trim().replace(/\n/g, "\n> ")}\n\n` : "";
-  return `${quote}${message.text}`.trim() || "（无文字内容）";
+  const quote = message.quote ? `> ${t("Quoted message:")}\n> ${message.quote.trim().replace(/\n/g, "\n> ")}\n\n` : "";
+  return `${quote}${message.text}`.trim() || t("(no text content)");
 }
 
 function topicsHelp(): string {
   return [
-    "可用命令：",
-    "/chats — 列出群聊",
-    "/bots — 列出 bot",
-    "/chats 2 或 /bots 2 — 选择范围",
-    "/topics — 列出所选范围内的全部话题",
-    "/topic 2 — 选择第 2 个话题",
-    "/current — 查看当前范围和话题",
-    "/new — 在选中的 bot 下开新私聊",
+    t("Available commands:"),
+    t("/chats — list rooms"),
+    t("/bots — list bots"),
+    t("/chats 2 or /bots 2 — choose a scope"),
+    t("/topics — list all topics in the chosen scope"),
+    t("/topic 2 — choose topic 2"),
+    t("/current — show the current scope and topic"),
+    t("/new — start a new private chat with the selected bot"),
     "",
-    "选好话题后直接发消息；换范围重新 /chats 或 /bots，再 /topic。",
+    t("Once you've picked a topic, just send a message. To change scope, send /chats or /bots again, then /topic."),
   ].join("\n");
 }
 
 function topicMenu(topics: readonly ChannelTopic[], current: ChannelTopic | null, intro?: string): string {
-  const lines = topics.map((topic, index) => `${index + 1}. ${topic.kind === "room" ? "群聊" : "私聊"} · ${topic.label}`);
+  const lines = topics.map((topic, index) => `${index + 1}. ${topic.kind === "room" ? t("Room") : t("Private chat")} · ${topic.label}`);
   return [
     intro,
-    lines.length ? "可选话题：" : undefined,
+    lines.length ? t("Available topics:") : undefined,
     ...lines,
-    current ? `当前话题：${current.kind === "room" ? "群聊" : "私聊"} · ${current.label}` : "当前：还没有选择话题",
-    lines.length ? "直接回复数字 1、2、3 选择；也可以发 /topic 1。" : "这个范围还没有话题；先在 Paseo 里创建聊天或群聊话题。",
+    current ? `${t("Current topic:")} ${current.kind === "room" ? t("Room") : t("Private chat")} · ${current.label}` : t("Current: no topic selected"),
+    lines.length ? t("Reply with a number such as 1, 2 or 3 to choose, or send /topic 1.") : t("This scope has no topics yet; create a chat or room topic in Paseo first."),
   ]
     .filter((line): line is string => !!line)
     .join("\n");
@@ -153,9 +157,9 @@ function topicMenu(topics: readonly ChannelTopic[], current: ChannelTopic | null
 function scopeMenu(kind: "chat" | "bot", options: readonly { label: string }[], intro?: string): string {
   return [
     intro,
-    kind === "chat" ? "群聊：" : "Bots：",
+    kind === "chat" ? t("Rooms:") : t("Bots:"),
     ...options.map((option, index) => `${index + 1}. ${option.label}`),
-    options.length ? `回复数字或 /${kind === "chat" ? "chats" : "bots"} 数字 选择。` : "没有可选项。",
+    options.length ? t("Reply with a number or /{{command}} <number> to choose.", { command: kind === "chat" ? "chats" : "bots" }) : t("No options available."),
   ].filter((line): line is string => !!line).join("\n");
 }
 
@@ -182,7 +186,7 @@ export async function listBotTopics(host: BotsHost, values: BotSettingsValues, b
         topics.push({
           topic: {
             id: `chat:${agent.id}`,
-            label: agent.title?.trim() || "未命名聊天",
+            label: agent.title?.trim() || t("Untitled chat"),
             kind: "chat",
           botId,
             agentId: agent.id,
@@ -207,7 +211,7 @@ export async function listBotTopics(host: BotsHost, values: BotSettingsValues, b
       topics.push({
         topic: {
           id: `room:${room.id}:${thread.id}`,
-          label: `${room.name || "未命名群聊"} · ${thread.title || "未命名话题"}`,
+          label: `${room.name || t("Untitled room")} · ${thread.title || t("Untitled topic")}`,
           kind: "room",
           botId: pickRoomBot(values, room)?.id ?? null,
           agentId: member.agentId ?? discovered.get(thread.id) ?? null,
@@ -241,7 +245,7 @@ export async function listPrivateTopics(host: BotsHost, values: BotSettingsValue
       if (conversation && !ownedByConversation(labels, conversation)) return [];
       return [{
         id: `chat:${agent.id}`,
-        label: agent.title?.trim() || "未命名聊天",
+        label: agent.title?.trim() || t("Untitled chat"),
         kind: "chat" as const,
         botId,
         agentId: agent.id,
@@ -272,7 +276,7 @@ export async function listRoomTopics(host: BotsHost, values: BotSettingsValues, 
     }
     return {
       id: `room:${room.id}:${thread.id}`,
-      label: `${room.name || "未命名群聊"} · ${thread.title || "未命名话题"}`,
+      label: `${room.name || t("Untitled room")} · ${thread.title || t("Untitled topic")}`,
       kind: "room" as const,
       botId: member.botId,
       agentId: member.agentId ?? (await agents).get(thread.id) ?? null,
@@ -283,10 +287,11 @@ export async function listRoomTopics(host: BotsHost, values: BotSettingsValues, 
   return topics.filter((topic): topic is ChannelTopic => topic !== null);
 }
 
-/** Runs every configured WeCom and Feishu account, and routes each conversation to its selected topic. */
+/** Runs every configured WeCom, Feishu, and Telegram account, and routes each conversation to its selected topic. */
 export class ChannelManager {
   private readonly wecom = new Map<string, AccountEntry<WecomChannel>>();
   private readonly feishu = new Map<string, AccountEntry<FeishuChannel>>();
+  private readonly telegram = new Map<string, AccountEntry<TelegramChannel>>();
   private readonly chains = new Map<string, Promise<void>>();
   private readonly cardNotified = new Map<string, { text: string; at: number }>();
   private readonly botActionRuns = new Map<string, number>();
@@ -311,12 +316,35 @@ export class ChannelManager {
     this.started = false;
     for (const entry of this.wecom.values()) await entry.channel.shutdown();
     for (const entry of this.feishu.values()) entry.channel.stop();
+    for (const entry of this.telegram.values()) await entry.channel.shutdown();
     this.wecom.clear();
     this.feishu.clear();
+    this.telegram.clear();
+  }
+
+  private channelEntry(platform: ChannelPlatform, account: string): AccountEntry<WecomChannel | FeishuChannel | TelegramChannel> | undefined {
+    if (platform === "wecom") return this.wecom.get(account);
+    if (platform === "feishu") return this.feishu.get(account);
+    const direct = this.telegram.get(account);
+    if (direct) return direct;
+    for (const entry of this.telegram.values()) {
+      if (entry.channel.account === account) return entry;
+    }
+    return undefined;
   }
 
   async statuses(): Promise<ChannelStatus[]> {
-    return redactedChannelStatuses((platform, account) => {
+    return redactedChannelStatuses((platform, account, key) => {
+      if (platform === "telegram") {
+        const entry = this.telegram.get(key) ?? this.channelEntry("telegram", account);
+        const error = entry?.channel.error;
+        const resolvedAccount = (entry?.channel as TelegramChannel | undefined)?.account ?? undefined;
+        return {
+          state: entry?.channel.state ?? "connecting",
+          error: error ? redactSecrets(error) : null,
+          ...(resolvedAccount ? { account: resolvedAccount } : {}),
+        };
+      }
       const entry = platform === "wecom" ? this.wecom.get(account) : this.feishu.get(account);
       const error = entry?.channel.error;
       return { state: entry?.channel.state ?? "connecting", error: error ? redactSecrets(error) : null };
@@ -329,7 +357,28 @@ export class ChannelManager {
   }
 
   async save(input: SaveChannelInput): Promise<ChannelStatus> {
-    await saveChannelBinding(input);
+    let resolvedInput = input;
+    if (input.telegram && input.telegram !== null && input.telegram.token !== undefined) {
+      const trimmed = input.telegram.token.trim();
+      if (!trimmed) throw new Error("Enter the Telegram bot token.");
+      const account = input.telegram.account ?? (await fetchTelegramBotAccount(trimmed)) ?? undefined;
+      if (account) {
+        const selfKey = targetKey(input.targetKind, input.targetId);
+        for (const [entryKey, entry] of this.telegram) {
+          if (entryKey === selfKey) continue;
+          if (input.targetKind === "global" && !entryKey.startsWith("global:")) continue;
+          if (entry.channel.account?.toLocaleLowerCase() === account.toLocaleLowerCase()) {
+            const [otherKind, ...rest] = entryKey.split(":");
+            throw new Error(`This Telegram bot is already bound to ${otherKind} ${rest.join(":")}. One Telegram bot can only run one connection.`);
+          }
+        }
+      }
+      resolvedInput = {
+        ...input,
+        telegram: { token: trimmed, ...(account ? { account } : {}) },
+      };
+    }
+    await saveChannelBinding(resolvedInput);
     await this.sync();
     await settle();
     return this.status(input.targetKind, input.targetId);
@@ -359,21 +408,28 @@ export class ChannelManager {
     for (const target of targets) {
       if (seen.has(target.key)) continue;
       seen.add(target.key);
-      const entry = target.platform === "wecom" ? this.wecom.get(target.account) : this.feishu.get(target.account);
+      const entry = this.channelEntry(target.platform, target.account);
       if (!entry) {
         skipped += 1;
+        errors.push(redactSecrets(`${platformLabel(target.platform)} connection "${target.account}" is not connected.`));
         continue;
       }
       try {
-        await entry.channel.sendText(target.externalChatId, text);
-        if (keys.length) {
-          if (target.platform === "wecom") await (entry.channel as WecomChannel).sendCard(target.externalChatId, wecomButtonCard("需要你处理", text, keys));
-          else await (entry.channel as FeishuChannel).sendCard(target.externalChatId, feishuButtonCard("需要你处理", text, keys));
+        if (target.platform === "telegram") {
+          const telegram = entry.channel as TelegramChannel;
+          if (keys.length) await telegram.sendButtonCard(target.externalChatId, text, keys);
+          else await telegram.sendText(target.externalChatId, text);
+        } else {
+          await entry.channel.sendText(target.externalChatId, text);
+          if (keys.length) {
+            if (target.platform === "wecom") await (entry.channel as WecomChannel).sendCard(target.externalChatId, wecomButtonCard(t("Needs your attention"), text, keys));
+            else await (entry.channel as FeishuChannel).sendCard(target.externalChatId, feishuButtonCard(t("Needs your attention"), text, keys));
+          }
         }
         sent += 1;
       } catch (error) {
         skipped += 1;
-        errors.push(error instanceof Error ? error.message : String(error));
+        errors.push(redactSecrets(error instanceof Error ? error.message : String(error)));
       }
     }
     return { sent, skipped, errors };
@@ -489,6 +545,11 @@ export class ChannelManager {
       entry.channel.stop();
       this.feishu.delete(appId);
     }
+    for (const [entryKey, entry] of this.telegram) {
+      if (entry.targetKey !== key) continue;
+      await entry.channel.shutdown();
+      this.telegram.delete(entryKey);
+    }
     await this.sync();
   }
 
@@ -504,39 +565,55 @@ export class ChannelManager {
     if (!this.started) return;
     const wantedWecom = new Map<string, AccountEntry<WecomChannel>>();
     const wantedFeishu = new Map<string, AccountEntry<FeishuChannel>>();
+    const wantedTelegram = new Map<string, AccountEntry<TelegramChannel>>();
     for (const binding of bindings) {
       const key = targetKey(binding.targetKind, binding.targetId);
       if (binding.wecom) {
         const existing = this.wecom.get(binding.wecom.botId);
         if (existing && existing.secret === binding.wecom.secret && existing.targetKey === key) {
           wantedWecom.set(binding.wecom.botId, existing);
-          continue;
+        } else {
+          await existing?.channel.shutdown();
+          const channel = new WecomChannel(
+            binding.wecom.botId,
+            binding.wecom.secret,
+            (message) => { this.route("wecom", binding.wecom!.botId, binding, message); },
+            (action) => { void this.routeCard("wecom", binding.wecom!.botId, binding, action); },
+          );
+          channel.start();
+          wantedWecom.set(binding.wecom.botId, { channel, secret: binding.wecom.secret, targetKey: key });
         }
-        await existing?.channel.shutdown();
-        const channel = new WecomChannel(
-          binding.wecom.botId,
-          binding.wecom.secret,
-          (message) => { this.route("wecom", binding.wecom!.botId, binding, message); },
-          (action) => { void this.routeCard("wecom", binding.wecom!.botId, binding, action); },
-        );
-        channel.start();
-        wantedWecom.set(binding.wecom.botId, { channel, secret: binding.wecom.secret, targetKey: key });
       }
       if (binding.feishu) {
         const existing = this.feishu.get(binding.feishu.appId);
         if (existing && existing.secret === binding.feishu.appSecret && existing.targetKey === key) {
           wantedFeishu.set(binding.feishu.appId, existing);
-          continue;
+        } else {
+          existing?.channel.stop();
+          const channel = new FeishuChannel(
+            binding.feishu.appId,
+            binding.feishu.appSecret,
+            (message) => { this.route("feishu", binding.feishu!.appId, binding, message); },
+            (action) => this.routeCard("feishu", binding.feishu!.appId, binding, action),
+          );
+          channel.start();
+          wantedFeishu.set(binding.feishu.appId, { channel, secret: binding.feishu.appSecret, targetKey: key });
         }
-        existing?.channel.stop();
-        const channel = new FeishuChannel(
-          binding.feishu.appId,
-          binding.feishu.appSecret,
-          (message) => { this.route("feishu", binding.feishu!.appId, binding, message); },
-          (action) => this.routeCard("feishu", binding.feishu!.appId, binding, action),
-        );
-        channel.start();
-        wantedFeishu.set(binding.feishu.appId, { channel, secret: binding.feishu.appSecret, targetKey: key });
+      }
+      if (binding.telegram) {
+        const existing = this.telegram.get(key);
+        if (existing && existing.secret === binding.telegram.token && existing.targetKey === key) {
+          wantedTelegram.set(key, existing);
+        } else {
+          await existing?.channel.shutdown();
+          const channel: TelegramChannel = new TelegramChannel(
+            binding.telegram.token,
+            (message) => { this.route("telegram", channel.account ?? binding.telegram!.account ?? key, binding, message); },
+            (action) => this.routeCard("telegram", channel.account ?? binding.telegram!.account ?? key, binding, action),
+          );
+          channel.start();
+          wantedTelegram.set(key, { channel, secret: binding.telegram.token, targetKey: key });
+        }
       }
     }
     for (const [botId, entry] of this.wecom) {
@@ -547,10 +624,16 @@ export class ChannelManager {
       if (wantedFeishu.get(appId) === entry) continue;
       entry.channel.stop();
     }
+    for (const [entryKey, entry] of this.telegram) {
+      if (wantedTelegram.get(entryKey) === entry) continue;
+      await entry.channel.shutdown();
+    }
     this.wecom.clear();
     for (const [id, entry] of wantedWecom) this.wecom.set(id, entry);
     this.feishu.clear();
     for (const [id, entry] of wantedFeishu) this.feishu.set(id, entry);
+    this.telegram.clear();
+    for (const [id, entry] of wantedTelegram) this.telegram.set(id, entry);
   }
 
   private route(platform: ChannelPlatform, account: string, binding: ChannelBinding, message: ChannelInbound): void {
@@ -560,9 +643,9 @@ export class ChannelManager {
       try {
         await this.handle(platform, account, binding, message, key);
       } catch (error) {
-        const reason = error instanceof Error ? error.message : String(error);
-        console.error("[paseo-bot-chat] external message failed", error);
-        await message.reply(`发送失败 — ${reason}`).catch((replyError: unknown) => console.error("[paseo-bot-chat] couldn't report a channel error", replyError));
+        const reason = redactSecrets(error instanceof Error ? error.message : String(error));
+        console.error("[paseo-bot-chat] external message failed", reason);
+        await message.reply(t("Send failed — {{reason}}", { reason })).catch((replyError: unknown) => console.error("[paseo-bot-chat] couldn't report a channel error", replyError));
       }
     });
   }
@@ -573,7 +656,7 @@ export class ChannelManager {
       const dedupKey = `${platform}\0${account}\0${botAction.agentId}\0${botAction.action}\0${action.conversationId}`;
       const last = this.botActionRuns.get(dedupKey);
       if (last && Date.now() - last < 30_000) {
-        return action.ack("这个操作已经收到，无需重复点击。").catch((error: unknown) => console.warn("[paseo-bot-chat] couldn't acknowledge a duplicate card action", error));
+        return action.ack(t("Already received; no need to click again.")).catch((error: unknown) => console.warn("[paseo-bot-chat] couldn't acknowledge a duplicate card action", error));
       }
       this.botActionRuns.set(dedupKey, Date.now());
       if (this.botActionRuns.size > 500) {
@@ -582,11 +665,11 @@ export class ChannelManager {
       }
       return (async () => {
         action.ok = true;
-        await action.ack("已收到，正在处理…").catch((error: unknown) => console.warn("[paseo-bot-chat] couldn't acknowledge a card action", error));
+        await action.ack(t("Received, working on it…")).catch((error: unknown) => console.warn("[paseo-bot-chat] couldn't acknowledge a card action", error));
         void this.handleBotCardAction(platform, account, action, botAction).catch(async (error: unknown) => {
           action.ok = false;
-          const reason = error instanceof Error ? error.message : String(error);
-          await action.ack(`处理失败 — ${reason}`).catch((ackError: unknown) => console.error("[paseo-bot-chat] couldn't report a card action error", ackError));
+          const reason = redactSecrets(error instanceof Error ? error.message : String(error));
+          await action.ack(t("Processing failed — {{reason}}", { reason })).catch((ackError: unknown) => console.error("[paseo-bot-chat] couldn't report a card action error", ackError));
         });
       })();
     }
@@ -602,7 +685,7 @@ export class ChannelManager {
       } catch (error) {
         action.ok = false;
         const reason = error instanceof Error ? error.message : String(error);
-        await action.ack(`切换失败 — ${reason}`).catch((ackError: unknown) => console.error("[paseo-bot-chat] couldn't report a card error", ackError));
+        await action.ack(t("Selection failed — {{reason}}", { reason })).catch((ackError: unknown) => console.error("[paseo-bot-chat] couldn't report a card error", ackError));
       }
     })();
   }
@@ -612,25 +695,25 @@ export class ChannelManager {
     const paseo = this.host.requirePaseo();
     const snapshot = await paseo.agents.ref(botAction.agentId).refresh().catch(() => null);
     const agent = snapshot?.agent;
-    if (!agent || agent.archivedAt) throw new Error("这个按钮来自的 chat 已不存在。");
+    if (!agent || agent.archivedAt) throw new Error(t("The chat this button came from no longer exists."));
     const prompt = [
-      "【外部卡片操作】",
-      `用户在 ${platformLabel(platform)} 点击了按钮「${botAction.text}」。`,
+      t("[External card action]"),
+      t("The user clicked the button \"{{action}}\" in {{platform}}.", { action: botAction.text, platform: platformLabel(platform) }),
       `action: ${botAction.action}`,
-      "请处理这个操作，并把结果作为回复发回原外部会话。",
+      t("Handle this action and send the result back to the original external conversation."),
     ].join("\n");
     await paseo.agents.ref(botAction.agentId).send(prompt);
     const result = await paseo.agents.ref(botAction.agentId).waitForFinish(2 * 60 * 1000).catch(() => null);
     if (!result || result.status === "timeout" || result.status === "permission") {
-      await this.sendTextToChat(platform, account, action.conversationId, "已收到操作，但处理时间较长；完成后可在 Paseo 查看。");
+      await this.sendTextToChat(platform, account, action.conversationId, t("Action received; it may take a while. You can check Paseo when it's done."));
       return;
     }
     if (result.status === "error") throw new Error(result.error || "The bot stopped with an error.");
-    await this.sendTextToChat(platform, account, action.conversationId, result.lastMessage?.trim() || "已处理。");
+    await this.sendTextToChat(platform, account, action.conversationId, result.lastMessage?.trim() || t("Done."));
   }
 
   private async sendTextToChat(platform: ChannelPlatform, account: string, chatId: string, text: string): Promise<void> {
-    const entry = platform === "wecom" ? this.wecom.get(account) : this.feishu.get(account);
+    const entry = this.channelEntry(platform, account);
     if (!entry) throw new Error("External chat is not connected.");
     await entry.channel.sendText(chatId, text);
   }
@@ -708,15 +791,15 @@ export class ChannelManager {
       return;
     }
     if (command.kind === "current") {
-      const scope = conversation.scope ? `${conversation.scope.kind === "chat" ? "群聊" : "bot"} · ${conversation.scope.label}` : "未选择范围";
-      await message.reply(conversation.selected ? `当前范围：${scope}\n当前话题：${conversation.selected.kind === "room" ? "群聊" : "私聊"} · ${conversation.selected.label}` : `当前范围：${scope}\n还没有选择话题。发送 /topic 查看列表。`);
+      const scope = conversation.scope ? `${conversation.scope.kind === "chat" ? t("Room") : t("bot")} · ${conversation.scope.label}` : t("No scope selected");
+      await message.reply(conversation.selected ? `${t("Current scope:")} ${scope}\n${t("Current topic:")} ${conversation.selected.kind === "room" ? t("Room") : t("Private chat")} · ${conversation.selected.label}` : `${t("Current scope:")} ${scope}\n${t("No topic selected. Send /topic to see the list.")}`);
       return;
     }
     if (command.kind === "select") {
       const topics = conversation.topics;
       const topic = topics[command.index - 1];
       if (!topic) {
-        await this.showCurrentTopics(bot, values, message, conversation, `没有第 ${command.index} 个话题。`, room?.id);
+        await this.showCurrentTopics(bot, values, message, conversation, t("There is no topic {{index}}.", { index: command.index }), room?.id);
         return;
       }
       await writeChannelConversation({ ...conversation, topics, selected: topic, menuAt: null });
@@ -726,12 +809,12 @@ export class ChannelManager {
     }
     if (command.kind === "new") {
       if (conversation.scope?.kind !== "bot") {
-        await message.reply("先用 /bots 选择一个 bot，再发 /new 开新私聊。");
+        await message.reply(t("Choose a bot with /bots first, then send /new to start a private chat."));
         return;
       }
-      const topic: ChannelTopic = { id: `new:${Date.now()}`, label: "新会话", kind: "new", botId: conversation.scope.id, agentId: null, roomId: null, threadId: null };
+      const topic: ChannelTopic = { id: `new:${Date.now()}`, label: t("New chat"), kind: "new", botId: conversation.scope.id, agentId: null, roomId: null, threadId: null };
       await writeChannelConversation({ ...conversation, selected: topic, menuAt: null });
-      await message.reply("好的，下一条消息会开一个新的私聊。发送 /topic 可以取消并切换。");
+      await message.reply(t("OK, your next message will start a new private chat. Send /topic to cancel and switch."));
       return;
     }
 
@@ -748,10 +831,10 @@ export class ChannelManager {
           await this.sendToTopic(bot, values, message, next, topic);
           return;
         }
-        await this.showTopics(message, conversation, topics, "还没有选择话题；请先选一个。");
+        await this.showTopics(message, conversation, topics, t("No topic selected; choose one first."));
         return;
       }
-      await this.showCurrentTopics(bot, values, message, conversation, "还没有选择话题；请先选一个。", room?.id);
+      await this.showCurrentTopics(bot, values, message, conversation, t("No topic selected; choose one first."), room?.id);
       return;
     }
     const selected = conversation.selected;
@@ -765,15 +848,15 @@ export class ChannelManager {
 
   private scopeOptions(kind: "chat" | "bot", values: BotSettingsValues) {
     return kind === "chat"
-      ? (values.groupChats ?? []).map((room) => ({ kind: "chat" as const, id: room.id, label: room.name || "未命名群聊" }))
-      : values.bots.filter((bot) => !bot.archived).map((bot) => ({ kind: "bot" as const, id: bot.id, label: bot.name || "未命名 bot" }));
+      ? (values.groupChats ?? []).map((room) => ({ kind: "chat" as const, id: room.id, label: room.name || t("Untitled room") }))
+      : values.bots.filter((bot) => !bot.archived).map((bot) => ({ kind: "bot" as const, id: bot.id, label: bot.name || t("Untitled bot") }));
   }
 
   private async showScopes(values: BotSettingsValues, message: ChannelInbound, conversation: ChannelConversation, kind: "chat" | "bot"): Promise<void> {
     const options = this.scopeOptions(kind, values);
     const next = { ...conversation, scopeOptions: options, menuKind: kind === "chat" ? "chats" as const : "bots" as const, menuPage: 0, menuAt: new Date().toISOString() };
     await writeChannelConversation(next);
-    const menu = buildMenu(kind === "chat" ? "chats" : "bots", kind === "chat" ? "选择群聊" : "选择 Bot", options.map((option) => option.label), 0);
+    const menu = buildMenu(kind === "chat" ? "chats" : "bots", kind === "chat" ? t("Choose a room") : t("Choose a bot"), options.map((option) => option.label), 0);
     await this.sendMenu(message, menu, scopeMenu(kind, options));
   }
 
@@ -788,7 +871,7 @@ export class ChannelManager {
     const scope = { kind, id: option.id, label: option.label };
     const next = { ...conversation, scope, scopeOptions: options, menuKind: null, menuPage: 0, menuAt: null, selected: null, topics: [] };
     await writeChannelConversation(next);
-    await this.showCurrentTopics(bot, values, message, next, `已选择${kind === "chat" ? "群聊" : " bot"}：${option.label}`, undefined, `${option.label} · 选择话题`);
+    await this.showCurrentTopics(bot, values, message, next, t("Selected {{kind}}: {{label}}", { kind: kind === "chat" ? t("room") : t("bot"), label: option.label }), undefined, `${option.label} · ${t("Choose a topic")}`);
   }
 
   private async showCurrentTopics(bot: Bot | null, values: BotSettingsValues, message: ChannelInbound, conversation: ChannelConversation, intro?: string, roomId?: string, title?: string): Promise<void> {
@@ -802,16 +885,16 @@ export class ChannelManager {
     } else if (bot) {
       topics = await listBotTopics(this.host, values, bot.id, undefined, conversation);
     } else {
-      await message.reply("先用 /chats 选择群聊，或用 /bots 选择 bot，再发 /topic。");
+      await message.reply(t("Choose a room with /chats or a bot with /bots, then send /topic."));
       return;
     }
     await this.showTopics(message, conversation, topics, intro, title);
   }
 
-  private async showTopics(message: ChannelInbound, conversation: ChannelConversation, topics: ChannelTopic[], intro?: string, title = "选择话题"): Promise<void> {
+  private async showTopics(message: ChannelInbound, conversation: ChannelConversation, topics: ChannelTopic[], intro?: string, title = t("Choose a topic")): Promise<void> {
     const next = { ...conversation, topics, menuKind: "topics" as const, menuPage: 0, menuAt: new Date().toISOString() };
     await writeChannelConversation(next);
-    const menu = buildMenu("topics", title, topics.map((topic) => `${topic.kind === "room" ? "群聊" : "私聊"} · ${topic.label}`), 0);
+    const menu = buildMenu("topics", title, topics.map((topic) => `${topic.kind === "room" ? t("Room") : t("Private chat")} · ${topic.label}`), 0);
     await this.sendMenu(message, menu, topicMenu(topics, conversation.selected, intro));
   }
 
@@ -837,22 +920,22 @@ export class ChannelManager {
       topics: conversation?.topics.length ?? 0,
       selected: conversation?.selected?.label ?? null,
     });
-    if (!conversation || conversation.botId !== (bot?.id ?? "global")) throw new Error("话题列表已失效，请重新发送 /topic。");
+    if (!conversation || conversation.botId !== (bot?.id ?? "global")) throw new Error(t("The topic list is stale; send /topic again."));
     const pageMatch = /^page:(\d+)$/.exec(action.actionKey);
     if (pageMatch) {
       const menu = this.menuForConversation(values, conversation, Number(pageMatch[1]));
       await writeChannelConversation({ ...conversation, menuPage: menu.page, menuAt: new Date().toISOString() });
-      if (!action.sendMenu || !(await action.sendMenu(menu))) throw new Error("无法翻页，请重新发送 /topics。");
+      if (!action.sendMenu || !(await action.sendMenu(menu))) throw new Error(t("Couldn't change page; send /topics again."));
       return "";
     }
     const itemMatch = /^(?:item|topic):(\d+)$/.exec(action.actionKey);
     const index = itemMatch ? Number(itemMatch[1]) : NaN;
-    if (!Number.isInteger(index) || index < 0) throw new Error("这个按钮已失效，请重新发送 /topics。");
+    if (!Number.isInteger(index) || index < 0) throw new Error(t("This button is stale; send /topics again."));
     if (conversation.menuKind === "chats" || conversation.menuKind === "bots") {
       return this.applyScope(values, conversation, conversation.menuKind === "chats" ? "chat" : "bot", index, action);
     }
     const topic = conversation.topics[index];
-    if (!topic) throw new Error("这个话题已不在列表里，请重新发送 /topics。");
+    if (!topic) throw new Error(t("This topic is no longer in the list; send /topics again."));
     if (topic.agentId && this.host.paseo) {
       let agent: { archivedAt?: unknown; labels?: Record<string, string> } | null = null;
       try {
@@ -860,7 +943,7 @@ export class ChannelManager {
       } catch {
         agent = null;
       }
-      if (!agent || agent.archivedAt || !ownedByConversation(agent.labels, conversation)) throw new Error("这个话题不属于当前外部会话，请重新发送 /topic。");
+      if (!agent || agent.archivedAt || !ownedByConversation(agent.labels, conversation)) throw new Error(t("This topic doesn't belong to the current external conversation; send /topic again."));
     }
     await writeChannelConversation({ ...conversation, selected: topic, menuAt: null });
     if (topic.agentId) await this.subscribe(conversation, topic, topic.agentId);
@@ -869,20 +952,20 @@ export class ChannelManager {
 
   private menuForConversation(values: BotSettingsValues, conversation: ChannelConversation, page: number): ChannelMenu {
     if (conversation.menuKind === "topics") {
-      return buildMenu("topics", "选择话题", conversation.topics.map((topic) => `${topic.kind === "room" ? "群聊" : "私聊"} · ${topic.label}`), page);
+      return buildMenu("topics", t("Choose a topic"), conversation.topics.map((topic) => `${topic.kind === "room" ? t("Room") : t("Private chat")} · ${topic.label}`), page);
     }
     if (conversation.menuKind === "chats" || conversation.menuKind === "bots") {
       const kind = conversation.menuKind === "chats" ? "chat" : "bot";
       const options = conversation.scopeOptions.filter((option) => option.kind === kind);
-      return buildMenu(conversation.menuKind, kind === "chat" ? "选择群聊" : "选择 Bot", options.map((option) => option.label), page);
+      return buildMenu(conversation.menuKind, kind === "chat" ? t("Choose a room") : t("Choose a bot"), options.map((option) => option.label), page);
     }
-    throw new Error("菜单已失效，请重新发送 /chats 或 /bots。");
+    throw new Error(t("The menu is stale; send /chats or /bots again."));
   }
 
   private async applyScope(values: BotSettingsValues, conversation: ChannelConversation, kind: "chat" | "bot", index: number, action?: ChannelCardAction): Promise<string> {
     const options = conversation.scopeOptions.filter((option) => option.kind === kind);
     const option = options[index];
-    if (!option) throw new Error("这个选项已失效，请重新发送 /chats 或 /bots。");
+    if (!option) throw new Error(t("This option is stale; send /chats or /bots again."));
     const scope = { kind, id: option.id, label: option.label };
     const topics = kind === "chat"
       ? await listRoomTopics(this.host, values, option.id, conversation)
@@ -890,19 +973,19 @@ export class ChannelManager {
     const next = { ...conversation, scope, menuKind: "topics" as const, menuPage: 0, menuAt: new Date().toISOString(), selected: null, topics };
     await writeChannelConversation(next);
     if (topics.length && action?.sendMenu) {
-      const menu = buildMenu("topics", `${option.label} · 选择话题`, topics.map((topic) => `${topic.kind === "room" ? "群聊" : "私聊"} · ${topic.label}`), 0);
+      const menu = buildMenu("topics", `${option.label} · ${t("Choose a topic")}`, topics.map((topic) => `${topic.kind === "room" ? t("Room") : t("Private chat")} · ${topic.label}`), 0);
       if (await action.sendMenu(menu)) return "";
     }
-    if (topics.length) return `已选择${kind === "chat" ? "群聊" : " bot"}：${option.label}\n发送 /topics 查看话题。`;
-    return `已选择${kind === "chat" ? "群聊" : " bot"}：${option.label}\n这个范围还没有话题。`;
+    if (topics.length) return t("Selected {{kind}}: {{label}}\nSend /topics to list topics.", { kind: kind === "chat" ? t("room") : t("bot"), label: option.label });
+    return t("Selected {{kind}}: {{label}}\nThis scope has no topics yet.", { kind: kind === "chat" ? t("room") : t("bot"), label: option.label });
   }
 
   private async selectionMessage(topic: ChannelTopic, conversation: ChannelConversation): Promise<string> {
     const context = await this.topicSummary(topic, conversation);
     return [
-      `已切换到：${topic.kind === "room" ? "群聊" : "私聊"} · ${topic.label}`,
-      context ? `最近上下文：\n${context}` : "",
-      "现在直接发消息即可；发送 /chats 或 /bots 可以换范围。",
+      t("Switched to: {{kind}} · {{label}}", { kind: topic.kind === "room" ? t("Room") : t("Private chat"), label: topic.label }),
+      context ? `${t("Recent context:")}\n${context}` : "",
+      t("Just send a message now; send /chats or /bots to change scope."),
     ].filter(Boolean).join("\n\n");
   }
 
@@ -928,7 +1011,7 @@ export class ChannelManager {
     const exchange = lastExchange(page.entries.map((entry) => entry.item as { type: string; text?: unknown }));
     const user = foldText(groupDisplayText(exchange.user), 220);
     const reply = foldText(exchange.reply, 420);
-    return [user ? `你：${user}` : "", reply ? `回复：${reply}` : ""].filter(Boolean).join("\n");
+    return [user ? t("You: {{text}}", { text: user }) : "", reply ? t("Reply: {{text}}", { text: reply }) : ""].filter(Boolean).join("\n");
   }
 
   private async sendToTopic(bot: Bot | null, values: BotSettingsValues, message: ChannelInbound, conversation: ChannelConversation, topic: ChannelTopic): Promise<void> {
@@ -940,13 +1023,14 @@ export class ChannelManager {
     let roomDelivery: RoomDelivery | null = null;
 
     if (topic.kind === "new") {
-      if (!bot) throw new Error("这个话题没有可回复的 bot。");
-      agentId = await startChat(this.host, this.relay, bot, {
+      const chatBot = topic.botId ? values.bots.find((entry) => entry.id === topic.botId && !entry.archived) ?? null : bot;
+      if (!chatBot) throw new Error(t("This room has no bot to reply."));
+      agentId = await startChat(this.host, this.relay, chatBot, {
         prompt: text,
         title: `${platformLabel(conversation.platform)} · ${foldText(text, 40)}`,
         labels: {
           [CHANNEL_LABEL]: conversation.platform,
-          [CHANNEL_TARGET_LABEL]: targetKey(conversation.targetKind, conversation.targetId || bot.id),
+          [CHANNEL_TARGET_LABEL]: targetKey(conversation.targetKind, conversation.targetId || chatBot.id),
           [CHANNEL_CONVERSATION_LABEL]: conversation.externalChatId,
         },
         systemPromptSuffix: channelSystemSuffix(conversation.platform),
@@ -962,13 +1046,13 @@ export class ChannelManager {
       const thread = room?.threads.find((entry) => entry.id === topic.threadId);
       if (!room || !thread) {
         await writeChannelConversation({ ...conversation, selected: null });
-        await this.showCurrentTopics(bot, values, message, { ...conversation, selected: null }, "这个话题已经不存在了，请重新选择。", topic.roomId ?? undefined);
+        await this.showCurrentTopics(bot, values, message, { ...conversation, selected: null }, t("This topic no longer exists; choose again."), topic.roomId ?? undefined);
         return;
       }
       const task = thread.taskId ? (await listGroupTasks(room.id)).find((entry) => entry.id === thread.taskId && (!entry.threadId || entry.threadId === thread.id)) ?? null : null;
       const taskMember = thread.taskId ? thread.members.find((member) => values.bots.some((entry) => entry.id === member.botId && !entry.archived)) : null;
       const roomLead = thread.taskId ? (taskMember ? values.bots.find((entry) => entry.id === taskMember.botId) ?? null : null) : pickRoomBot(values, room);
-      if (!roomLead) throw new Error("这个群聊没有可回复的 bot。");
+      if (!roomLead) throw new Error(t("This room has no bot to reply."));
       roomDelivery = this.trackRoomDelivery(conversation, room, thread, values, message);
 
       const memberBots = room.members.flatMap((member) => {
@@ -1010,7 +1094,7 @@ export class ChannelManager {
           if (!agent || agent.archivedAt || agent.labels?.[BOT_LABEL] !== recipient.id || agent.labels?.[GROUP_CHAT_LABEL] !== room.id || !rightThread) {
             if (recipient.id === primary.id) {
               await writeChannelConversation({ ...conversation, selected: null });
-              await this.showCurrentTopics(bot, values, message, { ...conversation, selected: null }, "这个话题里的 bot 会话已归档或不存在，请重新选择。", topic.roomId ?? undefined);
+              await this.showCurrentTopics(bot, values, message, { ...conversation, selected: null }, t("The bot chat in this topic is archived or missing; choose again."), topic.roomId ?? undefined);
               return;
             }
             recipientAgentId = null;
@@ -1019,7 +1103,7 @@ export class ChannelManager {
         if (!recipientAgentId) {
           recipientAgentId = await startChat(this.host, this.relay, recipient, {
             prompt,
-            title: `${room.name} · ${thread.title || "未命名话题"}`,
+            title: `${room.name} · ${thread.title || t("Untitled topic")}`,
             labels: {
               [GROUP_CHAT_LABEL]: room.id,
               [GROUP_THREAD_LABEL]: thread.id,
@@ -1040,7 +1124,7 @@ export class ChannelManager {
       }
       if (!primaryAgentId) {
         await writeChannelConversation({ ...conversation, selected: null });
-        await this.showCurrentTopics(bot, values, message, { ...conversation, selected: null }, "这个话题里的 bot 会话已归档或不存在，请重新选择。", topic.roomId ?? undefined);
+        await this.showCurrentTopics(bot, values, message, { ...conversation, selected: null }, t("The bot chat in this topic is archived or missing; choose again."), topic.roomId ?? undefined);
         return;
       }
       agentId = primaryAgentId;
@@ -1048,17 +1132,17 @@ export class ChannelManager {
       if (topic.agentId !== primaryAgentId) await writeChannelConversation({ ...conversation, selected: { ...topic, agentId: primaryAgentId } });
     } else {
       const chatBot = topic.botId ? values.bots.find((entry) => entry.id === topic.botId && !entry.archived) ?? null : bot;
-      if (!chatBot) throw new Error("这个话题没有可回复的 bot。");
+      if (!chatBot) throw new Error(t("This room has no bot to reply."));
       if (!agentId) {
         await writeChannelConversation({ ...conversation, selected: null });
-        await this.showCurrentTopics(bot, values, message, { ...conversation, selected: null }, "这个聊天已经不存在了，请重新选择。");
+        await this.showCurrentTopics(bot, values, message, { ...conversation, selected: null }, t("This chat no longer exists; choose again."));
         return;
       }
       const snapshot = await paseo.agents.ref(agentId).refresh().catch(() => null);
       const agent = snapshot?.agent;
       if (!agent || agent.archivedAt || agent.labels?.[BOT_LABEL] !== chatBot.id || !ownedByConversation(agent.labels, conversation)) {
         await writeChannelConversation({ ...conversation, selected: null });
-        await this.showCurrentTopics(bot, values, message, { ...conversation, selected: null }, "这个聊天已归档或不属于这个 bot，请重新选择。");
+        await this.showCurrentTopics(bot, values, message, { ...conversation, selected: null }, t("This chat is archived or doesn't belong to this bot; choose again."));
         return;
       }
       await paseo.agents.ref(agentId).send(text, { messageId, activeTurnBehavior: "steer", ...(images.length ? { images } : {}) });
@@ -1069,19 +1153,19 @@ export class ChannelManager {
     if (!result) {
       if (roomDelivery) roomDelivery.waiting = false;
       if (!roomDelivery) await this.queuePending(agentId!, conversation);
-      await message.reply("还在处理中，完成后可在 Paseo 的 Bot Chat 里查看。");
+      await message.reply(t("Still working; you can check Paseo's Bot Chat when it's done."));
       return;
     }
     if (result.status === "timeout") {
       if (roomDelivery) roomDelivery.waiting = false;
       if (!roomDelivery) await this.queuePending(agentId!, conversation);
-      await message.reply("还在处理中，完成后可在 Paseo 的 Bot Chat 里查看。");
+      await message.reply(t("Still working; you can check Paseo's Bot Chat when it's done."));
       return;
     }
     if (result.status === "permission") {
       if (roomDelivery) roomDelivery.waiting = false;
       if (!roomDelivery) await this.queuePending(agentId!, conversation);
-      await message.reply("需要先在 Paseo 里处理权限确认，然后我会继续。");
+      await message.reply(t("Please handle the permission request in Paseo first; I'll continue after that."));
       return;
     }
     if (result.status === "error") {
@@ -1098,7 +1182,7 @@ export class ChannelManager {
       roomDelivery.waiting = false;
       return;
     }
-    await message.reply(result.lastMessage?.trim() || "已完成。");
+    await message.reply(result.lastMessage?.trim() || t("Finished."));
   }
 
   private async subscribe(conversation: ChannelConversation, topic: ChannelTopic, agentId: string): Promise<void> {
@@ -1153,6 +1237,7 @@ function emptyStatus(kind: ChannelTargetKind, id: string): ChannelStatus {
     targetId: id,
     wecom: { configured: false, state: "off", account: null, error: null },
     feishu: { configured: false, state: "off", account: null, error: null },
+    telegram: { configured: false, state: "off", account: null, error: null },
   };
 }
 

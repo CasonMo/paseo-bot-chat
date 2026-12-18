@@ -82,7 +82,7 @@ export function SettingsView({
             <SettingsSwitch label={t("Fold bots")} hint={t("Start the Bots section closed.")} value={ui.botsCollapsed} onValueChange={(value) => onChange({ botsCollapsed: value })} />
           </SettingsCard>
         </SettingsSection>
-        <SettingsSection title={t("External chat")} info={t("One WeCom robot and one Feishu app for all bots and rooms.")}>
+        <SettingsSection title={t("External chat")} info={t("One WeCom robot, one Feishu app, and one Telegram bot for all bots and rooms.")}>
           <SettingsCard>
             <SettingsAction label={t("Connections")} hint={t("Bind once; /chats or /bots chooses which room or bot replies.")} actionLabel={t("Manage")} onPress={() => setConnectionsOpen(true)} />
           </SettingsCard>

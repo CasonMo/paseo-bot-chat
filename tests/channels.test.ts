@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ChannelManager, listBotTopics, listRoomTopics, pickRoomBot } from "../server/channel-manager";
+import { setLocale } from "../server/i18n";
 import { decodeBotCardAction, encodeBotCardAction } from "../server/bot-cards";
 import { feishuButtonCard, feishuMenuCard } from "../server/feishu-channel";
 import { wecomButtonCard, wecomCardActionKey, wecomMenuCard } from "../server/wecom-channel";
@@ -30,6 +31,9 @@ const previousHome = process.env.PASEO_HOME;
 beforeEach(async () => {
   home = await mkdtemp(join(tmpdir(), "paseo-bot-chat-channels-"));
   process.env.PASEO_HOME = home;
+  // Existing assertions in this file describe the Chinese wording; keep that
+  // locale fixed here. New English cases set it explicitly.
+  setLocale("zh");
 });
 
 afterEach(async () => {
@@ -259,6 +263,19 @@ describe("external channel routing helpers", () => {
     ]);
   });
 
+  it("builds menu cards in the locale Paseo reports", () => {
+    const menu = { kind: "topics" as const, title: "Choose a topic", items: ["a", "b", "c", "d", "e"], page: 0, pageSize: 4 };
+    setLocale("en");
+    expect(wecomMenuCard(menu).button_list?.map((button) => button.text)).toEqual(["1", "2", "3", "4", "Next"]);
+    const feishu = feishuMenuCard(menu) as { elements: { text?: { content?: string } }[] };
+    expect(feishu.elements[0]?.text?.content).toContain("Page 1 of 2");
+
+    setLocale("zh");
+    expect(wecomMenuCard(menu).button_list?.map((button) => button.text)).toEqual(["1", "2", "3", "4", "下一页"]);
+    const chinese = feishuMenuCard(menu) as { elements: { text?: { content?: string } }[] };
+    expect(chinese.elements[0]?.text?.content).toContain("第 1/2 页");
+  });
+
   it("round-trips generic card buttons and builds both card formats", () => {
     const button = { text: "同意", action: "approval:approve:12:34" };
     const key = encodeBotCardAction("agent-1", button);
@@ -360,7 +377,7 @@ describe("external channel routing helpers", () => {
       ack: async () => {},
       reply: async (value: string) => { replies.push(value); },
     });
-    const binding = { targetKind: "bot" as const, targetId: "bot-1", wecom: null, feishu: null };
+    const binding = { targetKind: "bot" as const, targetId: "bot-1", wecom: null, feishu: null, telegram: null };
     const handle = (text: string) => (manager as unknown as { handle: (...args: unknown[]) => Promise<void> }).handle("wecom", "account-1", binding, message(text), "wecom:account-1:bot:bot-1:external-chat-1");
 
     await handle("/话题");
@@ -402,7 +419,7 @@ describe("external channel routing helpers", () => {
       ack: async () => {},
       reply: async (value: string) => { replies.push(value); },
     });
-    const binding = { targetKind: "room" as const, targetId: "room-1", wecom: null, feishu: null };
+    const binding = { targetKind: "room" as const, targetId: "room-1", wecom: null, feishu: null, telegram: null };
     const handle = (text: string) => (manager as unknown as { handle: (...args: unknown[]) => Promise<void> }).handle("wecom", "account-2", binding, message(text), "wecom:account-2:room:room-1:external-group-1");
 
     await handle("/话题");
@@ -441,7 +458,7 @@ describe("external channel routing helpers", () => {
       ack: async () => {},
       reply: async (value: string) => { replies.push(value); },
     });
-    const binding = { targetKind: "room" as const, targetId: "room-1", wecom: null, feishu: null };
+    const binding = { targetKind: "room" as const, targetId: "room-1", wecom: null, feishu: null, telegram: null };
     const handle = (text: string) => (manager as unknown as { handle: (...args: unknown[]) => Promise<void> }).handle("wecom", "account-2", binding, message(text), "wecom:account-2:room:room-1:external-group-1");
 
     await handle("/话题");
@@ -494,7 +511,7 @@ describe("external channel routing helpers", () => {
       ack: async () => {},
       reply: async (value: string) => { replies.push(value); },
     });
-    const binding = { targetKind: "room" as const, targetId: "room-1", wecom: null, feishu: null };
+    const binding = { targetKind: "room" as const, targetId: "room-1", wecom: null, feishu: null, telegram: null };
     const handle = (text: string) => (manager as unknown as { handle: (...args: unknown[]) => Promise<void> }).handle("wecom", "account-2", binding, message(text), "wecom:account-2:room:room-1:external-group-1");
 
     await handle("/话题");
@@ -558,7 +575,7 @@ describe("external channel routing helpers", () => {
     await (manager as unknown as { handle: (...args: unknown[]) => Promise<void> }).handle(
       "wecom",
       "account-1",
-      { targetKind: "global" as const, targetId: "global", wecom: null, feishu: null },
+      { targetKind: "global" as const, targetId: "global", wecom: null, feishu: null, telegram: null },
       message("你好"),
       key,
     );
@@ -611,7 +628,7 @@ describe("external channel routing helpers", () => {
     await (manager as unknown as { handle: (...args: unknown[]) => Promise<void> }).handle(
       "wecom",
       "account-1",
-      { targetKind: "global" as const, targetId: "global", wecom: null, feishu: null },
+      { targetKind: "global" as const, targetId: "global", wecom: null, feishu: null, telegram: null },
       message,
       key,
     );
@@ -673,7 +690,7 @@ describe("external channel routing helpers", () => {
     });
     const key = encodeBotCardAction("agent-1", { text: "同意", action: "approval:approve:1:2" });
     const action = () => ({ id: "card-1", conversationId: "chat-1", actionKey: key, ack: async () => {} });
-    const binding = { targetKind: "global" as const, targetId: "global", wecom: null, feishu: null };
+    const binding = { targetKind: "global" as const, targetId: "global", wecom: null, feishu: null, telegram: null };
     await (manager as unknown as { routeCard: (...args: unknown[]) => Promise<void> }).routeCard("wecom", "account-1", binding, action());
     await (manager as unknown as { routeCard: (...args: unknown[]) => Promise<void> }).routeCard("wecom", "account-1", binding, action());
     await new Promise((resolve) => setTimeout(resolve, 20));
@@ -778,7 +795,7 @@ describe("external channel routing helpers", () => {
       updatedAt: "2026-12-15T00:00:00.000Z",
     });
     const action = { id: "card-1", conversationId: "chat-1", actionKey: "topic:0", ack: async () => {} };
-    const result = await (manager as unknown as { handleCardAction: (...args: unknown[]) => Promise<string> }).handleCardAction("wecom", "account-1", { targetKind: "bot", targetId: "bot-1", wecom: null, feishu: null }, action, key);
+    const result = await (manager as unknown as { handleCardAction: (...args: unknown[]) => Promise<string> }).handleCardAction("wecom", "account-1", { targetKind: "bot", targetId: "bot-1", wecom: null, feishu: null, telegram: null }, action, key);
     expect(result).toContain("已切换到：私聊 · 审批监听");
     expect((await readChannelConversation(key))?.selected?.label).toBe("审批监听");
     expect(await channelSubscriptionsForAgent("agent-1")).toEqual([expect.objectContaining({ label: "审批监听", externalChatId: "chat-1" })]);
@@ -815,7 +832,7 @@ describe("external channel routing helpers", () => {
       ack: async () => {},
       sendMenu: async (menu: { page: number; items: readonly string[] }) => { sent.push(menu); return true; },
     };
-    const result = await (manager as unknown as { handleCardAction: (...args: unknown[]) => Promise<string> }).handleCardAction("wecom", "account-1", { targetKind: "global", targetId: "global", wecom: null, feishu: null }, action, key);
+    const result = await (manager as unknown as { handleCardAction: (...args: unknown[]) => Promise<string> }).handleCardAction("wecom", "account-1", { targetKind: "global", targetId: "global", wecom: null, feishu: null, telegram: null }, action, key);
     expect(result).toBe("");
     expect(sent[0]).toMatchObject({ page: 1 });
     expect(sent[0]?.items).toHaveLength(5);
@@ -854,7 +871,7 @@ describe("external channel routing helpers", () => {
       ack: async () => {},
       reply: async (value: string) => { replies.push(value); },
     });
-    const binding = { targetKind: "global" as const, targetId: "global", wecom: null, feishu: null };
+    const binding = { targetKind: "global" as const, targetId: "global", wecom: null, feishu: null, telegram: null };
     const handle = (text: string) => (manager as unknown as { handle: (...args: unknown[]) => Promise<void> }).handle("wecom", "account-global", binding, message(text), "wecom:account-global:global:global:global-chat");
     await handle("/bots");
     expect(replies[0]).toContain("1. Inbox");
@@ -868,5 +885,49 @@ describe("external channel routing helpers", () => {
     await handle("帮我检查");
     expect(sends).toEqual(["chat-1:帮我检查"]);
     expect(replies[4]).toBe("已处理。");
+  });
+
+  it("renders help and scope status in English when Paseo's locale is English", async () => {
+    setLocale("en");
+    const settings = { read: async () => ({ status: "ready" as const, values, revision: "1" }) };
+    const host = new BotsHost(settings as never);
+    const manager = new ChannelManager(host, {} as never);
+    const replies: string[] = [];
+    const message = (text: string) => ({
+      id: `en-${text}`,
+      conversationId: "en-chat",
+      text,
+      ack: async () => {},
+      reply: async (value: string) => { replies.push(value); },
+    });
+    const binding = { targetKind: "global" as const, targetId: "global", wecom: null, feishu: null, telegram: null };
+    const handle = (text: string) => (manager as unknown as { handle: (...args: unknown[]) => Promise<void> }).handle("wecom", "account-en", binding, message(text), "wecom:account-en:global:global:en-chat");
+
+    await handle("/help");
+    expect(replies[0]).toContain("Available commands:");
+    expect(replies[0]).toContain("/chats — list rooms");
+    await handle("/current");
+    expect(replies[1]).toContain("Current scope: No scope selected");
+  });
+
+  it("renders help in Brazilian Portuguese when Paseo's locale is pt-BR", async () => {
+    setLocale("pt-BR");
+    const settings = { read: async () => ({ status: "ready" as const, values, revision: "1" }) };
+    const host = new BotsHost(settings as never);
+    const manager = new ChannelManager(host, {} as never);
+    const replies: string[] = [];
+    const message = (text: string) => ({
+      id: `pt-${text}`,
+      conversationId: "pt-chat",
+      text,
+      ack: async () => {},
+      reply: async (value: string) => { replies.push(value); },
+    });
+    const binding = { targetKind: "global" as const, targetId: "global", wecom: null, feishu: null, telegram: null };
+    const handle = (text: string) => (manager as unknown as { handle: (...args: unknown[]) => Promise<void> }).handle("wecom", "account-pt", binding, message(text), "wecom:account-pt:global:global:pt-chat");
+
+    await handle("/help");
+    expect(replies[0]).toContain("Comandos disponíveis:");
+    expect(replies[0]).toContain("/chats — listar salas");
   });
 });

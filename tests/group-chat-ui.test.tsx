@@ -72,7 +72,7 @@ vi.mock("../client/web", () => ({
   webListRowOffset: () => uiState.rowOffset,
   scrollWebListBy: (_list: unknown, delta: number) => { uiState.scrollBy.push(delta); return true; },
 }));
-vi.mock("../shared/rpc", () => ({ ensureBotHomeRpc: {}, mountRpc: {}, systemPromptRpc: {}, setAgentModeRpc: {}, uploadRpc: {}, groupTasksRpc: {}, chatQueuePutRpc: {}, chatQueueWatchRpc: {} }));
+vi.mock("../shared/rpc", () => ({ ensureBotHomeRpc: {}, mountRpc: {}, systemPromptRpc: {}, setAgentModeRpc: {}, uploadRpc: {}, groupTasksRpc: {}, chatQueuePutRpc: {}, chatQueueWatchRpc: {}, reportLocaleRpc: {} }));
 vi.mock("../shared/chat", () => ({ startBotChat: vi.fn() }));
 vi.mock("../shared/uuid", () => ({ newUuid: () => "agent-1" }));
 

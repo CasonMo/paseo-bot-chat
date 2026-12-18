@@ -1,7 +1,7 @@
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
 
-/** Credentials and bindings for talking to Bot Chat from WeCom or Feishu. */
+/** Credentials and bindings for talking to Bot Chat from WeCom, Feishu, or Telegram. */
 
 export const CHANNEL_LABEL = "paseo-bot-chat.channel";
 export const CHANNEL_TARGET_LABEL = "paseo-bot-chat.channel-target";
@@ -10,7 +10,7 @@ export const CHANNEL_CONVERSATION_LABEL = "paseo-bot-chat.channel-conversation";
 export const ChannelTargetKindSchema = z.enum(["bot", "room", "global"]);
 export type ChannelTargetKind = z.infer<typeof ChannelTargetKindSchema>;
 
-export const ChannelPlatformSchema = z.enum(["wecom", "feishu"]);
+export const ChannelPlatformSchema = z.enum(["wecom", "feishu", "telegram"]);
 export type ChannelPlatform = z.infer<typeof ChannelPlatformSchema>;
 
 /** One optional button on an external notification card. */
@@ -32,12 +32,19 @@ export const FeishuChannelConfigSchema = z.object({
 });
 export type FeishuChannelConfig = z.infer<typeof FeishuChannelConfigSchema>;
 
+export const TelegramChannelConfigSchema = z.object({
+  token: z.string().min(1).max(4096),
+  account: z.string().min(1).max(200).optional(),
+});
+export type TelegramChannelConfig = z.infer<typeof TelegramChannelConfigSchema>;
+
 /** One external account bound to one bot or one room. */
 export const ChannelBindingSchema = z.object({
   targetKind: ChannelTargetKindSchema,
   targetId: z.string().min(1).max(200),
   wecom: WecomChannelConfigSchema.nullable().default(null),
   feishu: FeishuChannelConfigSchema.nullable().default(null),
+  telegram: TelegramChannelConfigSchema.nullable().default(null),
 });
 export type ChannelBinding = z.infer<typeof ChannelBindingSchema>;
 
@@ -58,6 +65,7 @@ export const ChannelStatusSchema = z.object({
   targetId: z.string(),
   wecom: ChannelPlatformStatusSchema,
   feishu: ChannelPlatformStatusSchema,
+  telegram: ChannelPlatformStatusSchema,
 });
 export type ChannelStatus = z.infer<typeof ChannelStatusSchema>;
 
@@ -140,12 +148,18 @@ const FeishuInputSchema = z.object({
   appSecret: z.string().max(4096).optional(),
 });
 
+const TelegramInputSchema = z.object({
+  /** Blank keeps the saved token; required the first time. */
+  token: z.string().max(4096).optional(),
+});
+
 /** `undefined` leaves a platform unchanged; `null` removes it. */
 export const channelSaveRpc = defineRpc({
   name: "bots.channels.save",
   input: TargetInput.extend({
     wecom: WecomInputSchema.nullable().optional(),
     feishu: FeishuInputSchema.nullable().optional(),
+    telegram: TelegramInputSchema.nullable().optional(),
   }),
   output: ChannelStatusSchema,
 });

@@ -93,7 +93,7 @@ export async function listChannelBindings(): Promise<ChannelBinding[]> {
 
 /**
  * The installation used to bind a different external robot per bot or room.
- * Collapse those bindings into one global WeCom and one global Feishu account;
+ * Collapse those bindings into one global WeCom, Feishu, and Telegram account;
  * existing conversations keep their selected topic and move to the global key.
  */
 export async function migrateLegacyChannels(): Promise<void> {
@@ -103,6 +103,7 @@ export async function migrateLegacyChannels(): Promise<void> {
   if (!legacy.length) return;
   const wecom = global?.wecom ?? legacy.find((binding) => binding.wecom)?.wecom ?? null;
   const feishu = global?.feishu ?? legacy.find((binding) => binding.feishu)?.feishu ?? null;
+  const telegram = global?.telegram ?? legacy.find((binding) => binding.telegram)?.telegram ?? null;
   const conversationBot = new Map(current.conversations.map((entry) => [entry.key, entry.botId]));
   const conversations = current.conversations.map((entry) => {
     if (entry.targetKind === "global") return entry;
@@ -139,7 +140,7 @@ export async function migrateLegacyChannels(): Promise<void> {
   await update((store) => ({
     store: {
       ...store,
-      bindings: [{ targetKind: "global", targetId: "global", wecom, feishu }],
+      bindings: [{ targetKind: "global", targetId: "global", wecom, feishu, telegram }],
       conversations,
       subscriptions,
     },
@@ -153,6 +154,7 @@ export interface SaveChannelInput {
   /** Undefined keeps the saved platform; null removes it. */
   wecom?: { botId: string; secret?: string } | null;
   feishu?: { appId: string; appSecret?: string } | null;
+  telegram?: { token?: string; account?: string } | null;
 }
 
 function bindingKey(kind: ChannelTargetKind, id: string): string {
@@ -169,6 +171,17 @@ function ensureUnique(bindings: ChannelBinding[], binding: ChannelBinding, self:
     if (binding.feishu && other.feishu?.appId === binding.feishu.appId) {
       throw new Error(`This Feishu app is already bound to ${other.targetKind} ${other.targetId}. One Feishu app can only run one connection.`);
     }
+    if (binding.telegram && other.telegram) {
+      const sameToken = other.telegram.token === binding.telegram.token;
+      const sameAccount = Boolean(
+        binding.telegram.account
+        && other.telegram.account
+        && other.telegram.account.toLocaleLowerCase() === binding.telegram.account.toLocaleLowerCase(),
+      );
+      if (sameToken || sameAccount) {
+        throw new Error(`This Telegram bot is already bound to ${other.targetKind} ${other.targetId}. One Telegram bot can only run one connection.`);
+      }
+    }
   }
 }
 
@@ -178,6 +191,7 @@ export async function saveChannelBinding(input: SaveChannelInput): Promise<void>
     const current = store.bindings.find((entry) => bindingKey(entry.targetKind, entry.targetId) === key);
     let wecom = current?.wecom ?? null;
     let feishu = current?.feishu ?? null;
+    let telegram = current?.telegram ?? null;
 
     if (input.wecom !== undefined) {
       if (input.wecom === null) {
@@ -203,17 +217,48 @@ export async function saveChannelBinding(input: SaveChannelInput): Promise<void>
       }
     }
 
-    const next: ChannelBinding = { targetKind: input.targetKind, targetId: input.targetId, wecom, feishu };
+    if (input.telegram !== undefined) {
+      if (input.telegram === null) {
+        telegram = null;
+      } else if (input.telegram.token !== undefined) {
+        const token = input.telegram.token.trim();
+        if (!token) throw new Error("Enter the Telegram bot token.");
+        telegram = {
+          token,
+          ...(input.telegram.account ? { account: input.telegram.account } : {}),
+        };
+      } else {
+        if (!current?.telegram?.token) throw new Error("Enter the Telegram bot token.");
+        telegram = input.telegram.account
+          ? { token: current.telegram.token, account: input.telegram.account }
+          : current.telegram;
+      }
+    }
+
+    const next: ChannelBinding = { targetKind: input.targetKind, targetId: input.targetId, wecom, feishu, telegram };
     ensureUnique(store.bindings, next, key);
     const bindings = store.bindings.filter((entry) =>
       bindingKey(entry.targetKind, entry.targetId) !== key
       && (input.targetKind !== "global" || entry.targetKind === "global"),
     );
-    if (wecom || feishu) bindings.push(next);
+    if (wecom || feishu || telegram) bindings.push(next);
+    const telegramBotChanged = Boolean(
+      current?.telegram
+      && (
+        !telegram
+        || (current.telegram.account && telegram.account
+          ? current.telegram.account.toLocaleLowerCase() !== telegram.account.toLocaleLowerCase()
+          : telegram.token !== current.telegram.token)
+      ),
+    );
     const subscriptions = store.subscriptions.filter((entry) => {
       if (entry.targetKind !== input.targetKind || entry.targetId !== input.targetId) return true;
       if (entry.platform === "wecom" && current?.wecom && wecom?.botId !== current.wecom.botId) return false;
       if (entry.platform === "feishu" && current?.feishu && feishu?.appId !== current.feishu.appId) return false;
+      if (entry.platform === "telegram" && telegramBotChanged) {
+        if (!current?.telegram?.account) return false;
+        return entry.account.toLocaleLowerCase() !== current.telegram.account.toLocaleLowerCase();
+      }
       return true;
     });
     return { store: { ...store, bindings, subscriptions }, result: undefined };
@@ -226,14 +271,15 @@ export function removeChannelBinding(kind: ChannelTargetKind, targetId: string, 
     const current = store.bindings.find((entry) => bindingKey(entry.targetKind, entry.targetId) === key);
     if (!current) return { store, result: undefined };
     const next: ChannelBinding = { ...current, [platform]: null };
+    const hasAny = Boolean(next.wecom || next.feishu || next.telegram);
     const bindings = store.bindings.filter((entry) => bindingKey(entry.targetKind, entry.targetId) !== key);
     const subscriptions = store.subscriptions.filter((entry) => {
       if (entry.targetKind !== kind || entry.targetId !== targetId) return true;
-      if (!next.wecom && !next.feishu) return false;
+      if (!hasAny) return false;
       return entry.platform !== platform;
     });
-    if (next.wecom || next.feishu) bindings.push(next);
-    const conversations = !next.wecom && !next.feishu
+    if (hasAny) bindings.push(next);
+    const conversations = !hasAny
       ? store.conversations.filter((entry) => entry.targetKind !== kind || entry.targetId !== targetId)
       : store.conversations;
     return { store: { ...store, bindings, subscriptions, conversations }, result: undefined };
@@ -270,16 +316,26 @@ export async function channelSubscriptionsForAgent(agentId: string): Promise<Cha
 
 /** Status entries for every configured binding; secrets stay on this side. */
 export async function redactedChannelStatuses(
-  runtime: (platform: ChannelPlatform, account: string) => { state: ChannelStatus["wecom"]["state"]; error: string | null },
+  runtime: (platform: ChannelPlatform, account: string, targetKey: string) => { state: ChannelStatus["wecom"]["state"]; error: string | null; account?: string | null },
 ): Promise<ChannelStatus[]> {
   const bindings = await listChannelBindings();
   return bindings.map((binding) => {
+    const key = bindingKey(binding.targetKind, binding.targetId);
     const wecom = binding.wecom
-      ? { configured: true, account: binding.wecom.botId, ...runtime("wecom", binding.wecom.botId) }
+      ? { configured: true, account: binding.wecom.botId, ...runtime("wecom", binding.wecom.botId, key) }
       : { configured: false, state: "off" as const, account: null, error: null };
     const feishu = binding.feishu
-      ? { configured: true, account: binding.feishu.appId, ...runtime("feishu", binding.feishu.appId) }
+      ? { configured: true, account: binding.feishu.appId, ...runtime("feishu", binding.feishu.appId, key) }
       : { configured: false, state: "off" as const, account: null, error: null };
-    return { targetKind: binding.targetKind, targetId: binding.targetId, wecom, feishu };
+    const telegramRuntime = binding.telegram ? runtime("telegram", binding.telegram.account ?? "", key) : null;
+    const telegram = binding.telegram
+      ? {
+          configured: true,
+          state: telegramRuntime!.state,
+          error: telegramRuntime!.error,
+          account: telegramRuntime!.account !== undefined ? telegramRuntime!.account : (binding.telegram.account ?? null),
+        }
+      : { configured: false, state: "off" as const, account: null, error: null };
+    return { targetKind: binding.targetKind, targetId: binding.targetId, wecom, feishu, telegram };
   });
 }

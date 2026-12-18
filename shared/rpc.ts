@@ -27,6 +27,13 @@ export const setAgentModeRpc = defineRpc({
   output: z.object({ ok: z.boolean(), error: z.string().nullable() }),
 });
 
+/** Locale of the presenting Paseo app, for messages sent to external chats. */
+export const reportLocaleRpc = defineRpc({
+  name: "bots.i18n.report-locale",
+  input: z.object({ locale: z.string().max(35) }),
+  output: z.object({ ok: z.boolean() }),
+});
+
 /** One-time copy of the sibling paseo-bots installation into Bot Chat. */
 export const legacyImportRpc = defineRpc({
   name: "paseo-bot-chat.legacy.import",
