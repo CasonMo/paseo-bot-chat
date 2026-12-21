@@ -17,8 +17,8 @@ import type { RoutineScheduler } from "./scheduler";
 import type { PaseoApi } from "./paseo";
 import { resolveAgentRoom } from "./room-agent";
 import { appendGroupHandoffRequest, clearGroupHandoffIntent, handoffDeliveryHash, hasGroupHandoffPending, reconcileFailedGroupHandoff, saveGroupHandoffIntent } from "./group-handoff";
-import { countAskBotCalls, publishRelayStop, relayScope, releaseTurnDelivery, rememberRoomMemberAgent, reserveTurnDelivery, resolveRoomMemberAgent, turnRelayChains, withRelayLock } from "./relay-chain";
-import { findTurnEntries, readLatestEntries, type TurnEntry } from "./turn-reader";
+import { countAskBotCalls, publishRelayStop, relayScope, releaseTurnDelivery, rememberRoomMemberAgent, reserveTurnDelivery, resolveRoomMemberAgent, trackRoomReply, turnRelayChains, withRelayLock } from "./relay-chain";
+import { findTurnEntries, readLatestEntries, turnMessageIds, type TurnEntry } from "./turn-reader";
 
 // What happens around each turn of a bot's chat: the journal notes memory
 // changes, and the daily log gets a line saying what the bot did.
@@ -166,9 +166,13 @@ async function relayMentions(input: {
         });
         if (lookup.failed) throw new Error("member chat discovery failed");
         let existing = lookup.agentId;
+        const recipientId = existing ?? randomUUID();
+        if (thread.id === targetThread.id) {
+          await trackRoomReply(host, agentId, entries, recipientId, messageId, target.name);
+        }
         if (!existing) {
           existing = await startChat(host, relay!, target, {
-            prompt,
+            agentId: recipientId, prompt,
             title: `${room.name} · ${targetThread.title || "Untitled topic"}`,
             labels: { [GROUP_CHAT_LABEL]: room.id, [GROUP_THREAD_LABEL]: targetThread.id },
             ...(handoff ? { metadata: { [GROUP_HANDOFF_METADATA]: groupHandoffMetadataJson([handoff]) } } : {}),
@@ -249,13 +253,14 @@ export async function turnEnded(host: BotsHost, journal: MemoryJournal, schedule
   const unknownReply = turnId != null && !exact;
   const { reply, tools } = lastTurn(items);
   if (chat.routineId) {
+    const messageIds = turnMessageIds(entries ?? []);
     if (unknownReply && outcome.kind === "completed") {
       await scheduler.finished(chat.routineId, agent.id, {
         kind: "failed",
         error: { message: "Couldn't read the reply for this finished turn. Check the chat before retrying the run." },
-      }, "");
+      }, "", messageIds);
     } else {
-      await scheduler.finished(chat.routineId, agent.id, outcome, reply);
+      await scheduler.finished(chat.routineId, agent.id, outcome, reply, messageIds);
     }
   }
   const values = await host.values().catch(() => null);

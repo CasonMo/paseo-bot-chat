@@ -66,7 +66,7 @@ describe("proposal decisions", () => {
     expect(f.values().bots.map((bot) => bot.name)).toEqual(["Inbox", "Helper"]);
     expect(f.send).toHaveBeenCalledTimes(1);
     expect(f.ref.mock.calls.every(([id]) => id === "original-chat")).toBe(true);
-    expect(f.send).toHaveBeenCalledWith(`Proposal ${p.id} applied by the user (1 change).`, { messageId: `bots-proposal-${p.id}`, activeTurnBehavior: "steer" });
+    expect(f.send).toHaveBeenCalledWith(`Proposal ${p.id} applied by the user (1 change).`, { messageId: `bots-proposal-${p.id}`, activeTurnBehavior: "queue" });
     expect((await getProposal(p.id))?.notification).toMatchObject({ status: "sent", error: null });
   });
 

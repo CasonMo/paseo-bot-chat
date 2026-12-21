@@ -109,11 +109,14 @@ export function startGroupTask(input: { id: string } & StartRequest): Promise<Gr
   });
 }
 
-export function updateGroupTask(input: { id: string; status?: GroupTaskStatus; threadId?: string | null; assigneeBotId?: string | null; note?: string; hideThreadId?: string; by: string }): Promise<GroupTask> {
+export function updateGroupTask(input: { id: string; status?: GroupTaskStatus; threadId?: string | null; assigneeBotId?: string | null; note?: string; hideThreadId?: string; expectedAssigneeBotId?: string; by: string }): Promise<GroupTask> {
   return update((tasks) => {
     const index = tasks.findIndex((task) => task.id === input.id);
     if (index < 0) throw new Error("That task no longer exists.");
     const current = tasks[index]!;
+    if (input.expectedAssigneeBotId && input.expectedAssigneeBotId !== current.assigneeBotId) {
+      return { tasks, result: current };
+    }
     const now = new Date().toISOString();
     const note = input.note?.trim();
     const notes = note ? [...current.notes, { at: now, by: input.by, text: note.slice(0, 1000) }].slice(-NOTE_MAX) : current.notes;

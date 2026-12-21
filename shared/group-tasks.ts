@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { GroupChat, GroupChatThread } from "./bot";
+import type { GroupChat } from "./bot";
 
 /** A task's lifecycle in a room's ledger. */
 export const GroupTaskStatusSchema = z.enum(["todo", "doing", "review", "done", "blocked"]);
@@ -27,6 +27,8 @@ export const GroupTaskRunSchema = z.object({
   state: z.enum(["queued", "starting", "running", "permission", "finished", "failed", "canceled"]),
   result: z.string().max(4000).nullable().default(null),
   resultTurnId: z.string().max(200).nullable().default(null),
+  /** An idle observation may precede the final hook for the same turn. */
+  inferredFinish: z.boolean().optional(),
   error: z.string().max(1000).nullable().default(null),
   /** The last failure to report a notice to the source topic; cleared after success. */
   deliveryError: z.string().max(1000).nullable().default(null),

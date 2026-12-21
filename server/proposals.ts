@@ -1,3 +1,4 @@
+import { queuedDelivery } from "../shared/message-delivery";
 import { randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -120,9 +121,8 @@ function completeProposal(id: string, status: ProposalDecision, host: BotsHost, 
       }
       if (snapshot.agent.archivedAt) throw new Error("The proposing chat is archived. Restore it before retrying the notification.");
       waiting = snapshot.agent.status === "running" || snapshot.agent.status === "initializing" || !!snapshot.agent.activeTurn || !!snapshot.agent.pendingPermissions?.length;
-      // On providers without steering, Paseo can replace an active turn. Wait instead;
-      // the public SDK has no atomic "send only if idle" operation.
-      if (!waiting) await agent.send(proposal.notification.text, { messageId: `bots-proposal-${proposal.id}`, activeTurnBehavior: "steer" });
+      // Queue explicitly in case another turn starts after this idle check.
+      if (!waiting) await agent.send(proposal.notification.text, queuedDelivery(`bots-proposal-${proposal.id}`));
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : String(cause);
       const code = (cause as { code?: string } | null)?.code;

@@ -166,6 +166,9 @@ describe("the routine scheduler", () => {
     try {
       const first = await scheduler.runNow("bot-r", "rt-reuse");
       expect(first.run.agentId).toBe("rt-reuse-chat-1");
+      const beforeHook = await scheduler.runNow("bot-r", "rt-reuse");
+      expect(beforeHook.run.status).toBe("skipped-busy");
+      expect(sent).toHaveLength(0);
       await scheduler.finished("rt-reuse", "rt-reuse-chat-1", { kind: "completed" }, "First done.");
       const second = await scheduler.runNow("bot-r", "rt-reuse");
       expect(second.run.agentId).toBe("rt-reuse-chat-1");
@@ -449,5 +452,73 @@ describe("the routine scheduler", () => {
       await expect(f.scheduler.runNow("bot-r", "rt-corruption")).rejects.toThrow("Could not read");
       expect(await readFile(path, "utf8")).toBe('{"unfinished":');
     } finally { await writeFile(path, before); await f.close(); }
+  });
+
+  it.each(["ok", "unknown", "unavailable", "early"] as const)("reuse routine session %s", async (mode) => {
+    const { Relay } = await import("../server/relay");
+    const { RoutineScheduler } = await import("../server/scheduler");
+    const routine = {
+      id: "rt-sample-" + mode,
+      name: "Demo",
+      prompt: "Demo",
+      enabled: true,
+      schedule: { kind: "cron" as const, expression: "0 9 * * 1-5" },
+      runChatMode: "reuse" as const,
+      resultsChatId: null,
+      createdAt: local(1, 0).toISOString(),
+    };
+    const host = fakeHost([makeBot({ routines: [routine] })]);
+    const seen: string[] = [];
+    host.attach({
+      agents: {
+        ref: (id: string) => ({
+          refresh: async () => ({
+            agent: {
+              id,
+              status: "idle",
+              archivedAt: ["unavailable", "early"].includes(mode) ? local(1, 0).toISOString() : null,
+              labels: { [BOT_LABEL]: "bot-1", [ROUTINE_LABEL]: routine.id },
+            },
+          }),
+          send: async () => {
+            seen.push("accepted-original");
+            if (mode === "unknown")
+              throw Object.assign(new Error("agent_request_outcome_unknown"), { code: "agent_request_outcome_unknown" });
+          },
+        }),
+      },
+    } as never);
+    const relay = new Relay(host, []);
+    const scheduler = new RoutineScheduler(host, relay, { autoStart: false });
+    const launch = scheduler as unknown as {
+      newChat: (bot: unknown, routine: unknown, prompt: string, agentId: string) => Promise<string>;
+    };
+    launch.newChat = async (_b, _r, _p, agentId) => {
+      seen.push("new-chat");
+      if (mode === "early" && seen.length === 2) await scheduler.finished(routine.id, agentId, { kind: "completed" }, "Early result");
+      return agentId;
+    };
+    try {
+      const first = await scheduler.runNow("bot-1", routine.id, "req-A");
+      await scheduler.finished(routine.id, first.run.agentId!, { kind: "completed" }, "First done");
+      const second = await scheduler.runNow("bot-1", routine.id, "req-B");
+      if (mode === "unknown" || mode === "ok") {
+        expect(second.run.status).toBe("running");
+        const agentId = second.run.agentId!;
+        await scheduler.finished(routine.id, agentId, { kind: "completed" }, "unrelated", ["other-message"]);
+        await scheduler.finished(routine.id, agentId, { kind: "completed" }, "missing-id", []);
+        expect((await scheduler.status()).routines[routine.id]?.runs.at(-1)?.status).toBe("running");
+        await expect(scheduler.cancelRun("bot-1", routine.id, second.run.id)).rejects.toThrow("not the active turn");
+        await scheduler.finished(routine.id, agentId, { kind: "completed" }, "original", ["bots-routine-" + second.run.id]);
+        const replay = await scheduler.runNow("bot-1", routine.id, "req-B");
+        expect(replay.run).toMatchObject({ id: second.run.id, status: "succeeded", output: "original", error: null });
+      }
+      if (mode === "early") expect(second.run.status).toEqual("succeeded");
+      else if (mode === "unknown" || mode === "ok") expect(seen).toEqual(["new-chat", "accepted-original"]);
+      else expect(seen).toEqual(["new-chat", "new-chat"]);
+    } finally {
+      await scheduler.stop();
+      relay.stop();
+    }
   });
 });

@@ -11,7 +11,7 @@ export interface RoomCleanupTask {
 export interface RoomCleanupDeps {
   clearRoomTasks(input: { roomId: string }): Promise<unknown>;
   listTasks(input: { roomId: string }): Promise<{ tasks: readonly RoomCleanupTask[] }>;
-  updateTask(input: { id: string; assigneeBotId: null; threadId: null }): Promise<unknown>;
+  updateTask(input: { id: string; assigneeBotId: null; threadId: null; expectedAssigneeBotId: string }): Promise<unknown>;
   archiveAgent(agentId: string): Promise<unknown>;
 }
 
@@ -75,7 +75,7 @@ export async function runRoomCleanup(job: RoomCleanupJob, deps: RoomCleanupDeps)
     for (const task of tasks) {
       if (!task.assigneeBotId || !removed.has(task.assigneeBotId)) continue;
       try {
-        await deps.updateTask({ id: task.id, assigneeBotId: null, threadId: null });
+        await deps.updateTask({ id: task.id, assigneeBotId: null, threadId: null, expectedAssigneeBotId: task.assigneeBotId });
       } catch {
         failed = true;
       }
@@ -130,14 +130,8 @@ let tail: Promise<unknown> = Promise.resolve();
  */
 export function flushRoomCleanups(storage: RoomCleanupStorage, deps: RoomCleanupDeps, added: readonly RoomCleanupJob[] = []): Promise<number> {
   const run = tail.then(async () => {
-    let jobs: RoomCleanupJob[];
-    try {
-      jobs = mergeJobs(await readRoomCleanupJobs(storage), added);
-      if (added.length) await writeRoomCleanupJobs(storage, jobs);
-    } catch {
-      if (!added.length) throw new Error("Couldn't read the room cleanup queue.");
-      jobs = [...added];
-    }
+    let jobs = mergeJobs(await readRoomCleanupJobs(storage), added);
+    if (added.length) await writeRoomCleanupJobs(storage, jobs);
     let failed = 0;
     for (const job of [...jobs]) {
       const remaining = await runRoomCleanup(job, deps);
@@ -146,7 +140,7 @@ export function flushRoomCleanups(storage: RoomCleanupStorage, deps: RoomCleanup
         jobs.push(remaining);
         failed++;
       }
-      await writeRoomCleanupJobs(storage, jobs).catch(() => {});
+      await writeRoomCleanupJobs(storage, jobs);
     }
     return failed;
   });

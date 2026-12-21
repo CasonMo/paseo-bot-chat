@@ -52,6 +52,18 @@ the user's last message and the bot's final reply. Tool calls, thinking and
 plugin rows are left out, so the user can pick the work back up without reading
 the whole transcript.
 
+## Delivery and recovery
+
+Normal messages and card answers wait behind work already in progress. The host
+matches each response to its original prompt, including after a topic switch.
+When a room member forwards that request to another member, a single identified
+parent prompt determines where the named reply goes.
+
+The host saves delivery metadata in `channel-replies.json` and reads the reply text
+from the matching turn. It retries pending deliveries for up to 24 hours across
+restarts. If a host lacks a matching message ID, check the chat in Paseo.
+Unbinding an account removes its pending routes.
+
 ## Proactive notifications
 
 Selecting a topic also registers that external conversation as a subscriber of

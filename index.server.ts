@@ -28,7 +28,7 @@ import { acceptProposal, dismissProposal, getProposal, prepareProposal, register
 import { clearRoomTasks, createGroupTask, deleteGroupTask, listGroupTasks, startGroupTask, unassignBotTasks, updateGroupTask } from "./server/group-tasks";
 import { TaskDispatcher } from "./server/task-dispatch";
 import { listAgentContexts, saveAgentContexts } from "./server/agent-contexts";
-import { readChatQueue, subscribeChatQueue, writeChatQueue } from "./server/chat-queue";
+import { putChatQueue, watchChatQueue } from "./server/chat-queue";
 import { BOT_TOOLS } from "./server/tools";
 import { saveUpload } from "./server/uploads";
 import { botSettings, EMPTY_LIBRARY, type Bot, type GroupChat } from "./shared/bot";
@@ -289,7 +289,15 @@ export default function contribute(server: PluginServerContext) {
     taskDispatcher.kick();
     return { task: started };
   });
-  server.handle(groupTaskUpdateRpc, async ({ id, status, threadId, assigneeBotId, note, hideThreadId }) => {
+  server.handle(groupTaskUpdateRpc, async ({ id, status, threadId, assigneeBotId, note, hideThreadId, expectedAssigneeBotId }) => {
+    if (expectedAssigneeBotId) {
+      const values = await host.values();
+      if (!values) throw new Error("Room settings are unavailable.");
+      const task = (await listGroupTasks()).find((entry) => entry.id === id);
+      const room = values.groupChats?.find((entry) => entry.id === task?.roomId);
+      // A cleanup retry can arrive after the member was added back.
+      if (task && (!room || room.members.some((member) => member.botId === expectedAssigneeBotId))) return { task };
+    }
     if (assigneeBotId) {
       const values = await host.values();
       const task = (await listGroupTasks()).find((entry) => entry.id === id);
@@ -299,24 +307,14 @@ export default function contribute(server: PluginServerContext) {
     if (hideThreadId && status === undefined && threadId === undefined && assigneeBotId === undefined && !note) {
       return { task: await taskDispatcher.hideThread(id, hideThreadId) };
     }
-    return { task: await updateGroupTask({ id, status, threadId, assigneeBotId, note, hideThreadId, by: "user" }) };
+    return { task: await updateGroupTask({ id, status, threadId, assigneeBotId, note, hideThreadId, expectedAssigneeBotId, by: "user" }) };
   });
   server.handle(groupTaskDeleteRpc, async ({ id }) => ({ ok: await deleteGroupTask(id) }));
   server.handle(groupTaskClearRoomRpc, async ({ roomId }) => ({ ok: await clearRoomTasks(roomId) }));
-  server.handle(chatQueuePutRpc, async ({ key, items, mutationId }) => {
-    await writeChatQueue(key, items, mutationId);
-    return { ok: true };
-  });
+  server.handle(chatQueuePutRpc, ({ key, items, mutationId, expectedRevision }) =>
+    putChatQueue(key, items, mutationId, expectedRevision));
   server.handle(chatQueueWatchRpc, ({ key }, context) => {
-    const stop = subscribeChatQueue(key, (items, mutationId) => { void context.push({ items, ...(mutationId ? { mutationId } : {}) }); });
-    if (context.signal.aborted) stop();
-    else context.signal.addEventListener("abort", stop, { once: true });
-    void readChatQueue(key)
-      .then((items) => context.push({ items }))
-      .catch((error: unknown) => {
-        console.error("paseo-bot-chat: couldn't read the queued messages", error);
-        void context.push({ items: [] });
-      });
+    watchChatQueue(key, context.signal, async (event) => context.push(event));
   });
   server.handle(exportBotRpc, async (input) => exportBot(input, await library()));
   server.handle(importBotRpc, importBot);
@@ -325,7 +323,6 @@ export default function contribute(server: PluginServerContext) {
   server.handle(uploadRpc, saveUpload);
   server.addHook("agent.turn.before", async (event, context) => {
     host.attach(context.paseo);
-    channels.turnStarted(event.agent.id);
     await turnStarted(host, journal, event).catch((error: unknown) => console.error("paseo-bot-chat: couldn't check memory before a turn", error));
   });
   // A bot's saved commands (exact command, exact folder) are approved here instead of asking.
@@ -344,7 +341,7 @@ export default function contribute(server: PluginServerContext) {
     host.attach(context.paseo);
     await taskDispatcher.finished(event).catch((error: unknown) => console.error("paseo-bot-chat: could not record a task result", error));
     await turnEnded(host, journal, scheduler, event, relay).catch((error: unknown) => console.error("paseo-bot-chat: couldn't record a turn", error));
-    await channels.turnEnded(event.agent.id).catch((error: unknown) => console.error("paseo-bot-chat: couldn't deliver a finished external turn", error));
+    await channels.turnEnded(event.agent.id, event.turnId, event.outcome.kind).catch((error: unknown) => console.error("paseo-bot-chat: couldn't deliver a finished external turn", error));
   });
 
   return async () => {

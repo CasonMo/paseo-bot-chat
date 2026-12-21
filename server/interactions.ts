@@ -1,3 +1,4 @@
+import { queuedDelivery } from "../shared/message-delivery";
 import { createHash, randomBytes } from "node:crypto";
 import { mkdir, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -200,7 +201,7 @@ export class InteractionStore {
       await this.write(card);
       await this.publishQuietly(card, paseo);
       try {
-        await agent.send(interactionReplyText(card, response), { messageId: `bots-card-${card.id}`, activeTurnBehavior: "steer" });
+        await agent.send(interactionReplyText(card, response), queuedDelivery(`bots-card-${card.id}`));
       } catch (error) {
         const code = (error as { code?: unknown } | null)?.code;
         const message = error instanceof Error ? error.message : String(error);
@@ -235,7 +236,7 @@ export function registerInteractions(server: PluginServerContext, host: BotsHost
     const before = await interactions.get(id, agentId);
     const interaction = await interactions.respond(id, agentId, response, host);
     if (interaction.status === "answered" && before?.status !== "answered" && before?.status !== "dismissed" && host.hasChannels) {
-      void host.requireChannels().notifyCardResult(agentId).catch((error: unknown) => console.error("paseo-bot-chat: couldn't route a card result to its external chat", error));
+      void host.requireChannels().notifyCardResult(agentId, `bots-card-${id}`).catch((error: unknown) => console.error("paseo-bot-chat: couldn't route a card result to its external chat", error));
     }
     return { interaction };
   });

@@ -1,7 +1,8 @@
 import { mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ChannelReplies } from "../server/channel-replies";
 import { ChannelManager, listBotTopics, listRoomTopics, pickRoomBot } from "../server/channel-manager";
 import { decodeBotCardAction, encodeBotCardAction } from "../server/bot-cards";
 import { feishuButtonCard, feishuMenuCard } from "../server/feishu-channel";
@@ -22,7 +23,7 @@ import {
 } from "../server/channel-store";
 import { BOT_LABEL, GROUP_CHAT_LABEL, GROUP_THREAD_LABEL, type BotSettingsValues, type GroupChat } from "../shared/bot";
 import { CHANNEL_CONVERSATION_LABEL, CHANNEL_LABEL, CHANNEL_TARGET_LABEL, parseChannelCommand } from "../shared/channels";
-import { fakeHost, makeBot } from "./helpers";
+import { fakeHost, makeBot, NOW } from "./helpers";
 
 let home: string;
 const previousHome = process.env.PASEO_HOME;
@@ -162,6 +163,14 @@ describe("external channel store", () => {
     expect((await readChannelConversation("wecom:legacy-wecom:global:global:legacy-chat"))?.selected?.botId).toBe("bot-1");
   });
 });
+
+/** The SDK distinguishes a provider id from the original client message. */
+function replyPage(clientMessageId: string, text: string) {
+  return { entries: [
+    { turnId: "demo-turn", item: { type: "user_message", messageId: "provider-id", clientMessageId } },
+    { turnId: "demo-turn", item: { type: "assistant_message", text } },
+  ], hasOlder: false, error: null };
+}
 
 describe("external channel routing helpers", () => {
   const now = "2026-12-15T00:00:00.000Z";
@@ -339,7 +348,7 @@ describe("external channel routing helpers", () => {
           send: async (text: string, options: { messageId?: string }) => { sends.push({ text, messageId: options?.messageId }); },
           waitForFinish: async () => ({ status: "idle", final: null, error: null, lastMessage: "已经处理好了。" }),
           timeline: {
-            refetch: async () => ({
+            refetch: async () => sends.length ? replyPage(sends[0]!.messageId!, "已经处理好了。") : ({
               error: null,
               entries: [
                 { item: { type: "user_message", text: "上次的发布检查" } },
@@ -384,11 +393,17 @@ describe("external channel routing helpers", () => {
     const settings = { read: async () => ({ status: "ready" as const, values: roomValues, revision: "1" }) };
     const host = new BotsHost(settings as never);
     const sends: string[] = [];
+    let originalId = "";
     host.attach({
       agents: {
         ref: () => ({
           refresh: async () => ({ agent: { id: "room-agent", archivedAt: null, labels: { [BOT_LABEL]: "bot-2", [GROUP_CHAT_LABEL]: "room-1", [GROUP_THREAD_LABEL]: "thread-1" } } }),
-          send: async (text: string) => { sends.push(text); },
+          timeline: { refetch: async () => replyPage(originalId, "群里收到。") },
+          send: async (text: string, options: { messageId: string; activeTurnBehavior: string }) => {
+            expect(options.activeTurnBehavior).toBe("queue");
+            originalId = options.messageId;
+            sends.push(text);
+          },
           waitForFinish: async () => ({ status: "idle", final: null, error: null, lastMessage: "群里收到。" }),
         }),
       },
@@ -422,12 +437,18 @@ describe("external channel routing helpers", () => {
     const settings = { read: async () => ({ status: "ready" as const, values: roomValues, revision: "1" }) };
     const host = new BotsHost(settings as never);
     const sends: string[] = [];
+    let originalId = "";
     host.attach({
       agents: {
         list: async () => ({ entries: [{ agent: { id: "room-agent", updatedAt: now, archivedAt: null, labels: { [BOT_LABEL]: "bot-2", [GROUP_CHAT_LABEL]: "room-1" } } }] }),
         ref: () => ({
           refresh: async () => ({ agent: { id: "room-agent", archivedAt: null, labels: { [BOT_LABEL]: "bot-2", [GROUP_CHAT_LABEL]: "room-1" } } }),
-          send: async (text: string) => { sends.push(text); },
+          timeline: { refetch: async () => replyPage(originalId, "群里收到。") },
+          send: async (text: string, options: { messageId: string; activeTurnBehavior: string }) => {
+            expect(options.activeTurnBehavior).toBe("queue");
+            originalId = options.messageId;
+            sends.push(text);
+          },
           waitForFinish: async () => ({ status: "idle", final: null, error: null, lastMessage: "群里收到。" }),
         }),
       },
@@ -463,6 +484,7 @@ describe("external channel routing helpers", () => {
     const roomValues = { ...values, groupChats: [{ ...room, threads: [thread] }] };
     const settings = { read: async () => ({ status: "ready" as const, values: roomValues, revision: "1" }) };
     const host = new BotsHost(settings as never);
+    const ids = new Map<string, string>();
     const prompts: { id: string; text: string }[] = [];
     host.attach({
       agents: {
@@ -477,10 +499,14 @@ describe("external channel routing helpers", () => {
                 : { [BOT_LABEL]: "bot-1", [GROUP_CHAT_LABEL]: "room-1", [GROUP_THREAD_LABEL]: "thread-1" },
             },
           }),
-          send: async (text: string) => { prompts.push({ id, text }); },
+          send: async (text: string, options: { messageId: string; activeTurnBehavior: string }) => {
+            expect(options.activeTurnBehavior).toBe("queue");
+            ids.set(id, options.messageId);
+            prompts.push({ id, text });
+          },
           waitForFinish: async () => ({ status: "idle", final: null, error: null, lastMessage: id === "room-agent" ? "收到。" : "审过了。" }),
           timeline: {
-            refetch: async () => ({ error: null, entries: id === "peer-agent" ? [{ item: { type: "assistant_message", text: "审过了。" } }] : [] }),
+            refetch: async () => replyPage(ids.get(id) ?? "", id === "room-agent" ? "收到。" : "审过了。"),
           },
         }),
       },
@@ -504,8 +530,10 @@ describe("external channel routing helpers", () => {
     expect(prompts.every((entry) => entry.text.includes("@everyone 给我发问声好"))).toBe(true);
     expect(replies.at(-1)).toBe("🤖 Lead\n收到。");
 
-    await manager.turnStarted("peer-agent");
-    await manager.turnEnded("peer-agent");
+    (manager as unknown as { wecom: Map<string, unknown> }).wecom.set("account-2", {
+      channel: { sendText: async (_id: string, text: string) => { replies.push(text); } },
+    });
+    await manager.turnEnded("peer-agent", "demo-turn", "completed");
     expect(replies).toContain("🤖 First\n审过了。");
 
     prompts.length = 0;
@@ -518,12 +546,18 @@ describe("external channel routing helpers", () => {
     const settings = { read: async () => ({ status: "ready" as const, values, revision: "1" }) };
     const host = new BotsHost(settings as never);
     const sends: string[] = [];
+    let originalId = "";
     host.attach({
       agents: {
         list: async () => ({ entries: [{ agent: { id: "agent-1", title: "审批监听", updatedAt: now, archivedAt: null, labels: { [BOT_LABEL]: "bot-1" } } }] }),
         ref: () => ({
           refresh: async () => ({ agent: { id: "agent-1", archivedAt: null, labels: { [BOT_LABEL]: "bot-1" } } }),
-          send: async (text: string) => { sends.push(text); },
+          timeline: { refetch: async () => replyPage(originalId, "收到。") },
+          send: async (text: string, options: { messageId: string; activeTurnBehavior: string }) => {
+            expect(options.activeTurnBehavior).toBe("queue");
+            originalId = options.messageId;
+            sends.push(text);
+          },
           waitForFinish: async () => ({ status: "idle", final: null, error: null, lastMessage: "收到。" }),
         }),
       },
@@ -637,9 +671,15 @@ describe("external channel routing helpers", () => {
   it("routes a card button back to the bot that sent it", async () => {
     const host = fakeHost([makeBot({ id: "bot-1" })]);
     const prompts: string[] = [];
+    let originalId = "";
     host.attach({ agents: { ref: () => ({
       refresh: async () => ({ agent: { id: "agent-1", archivedAt: null, labels: {} } }),
-      send: async (text: string) => { prompts.push(text); },
+      timeline: { refetch: async () => replyPage(originalId, "已同意。") },
+      send: async (text: string, options: { messageId: string; activeTurnBehavior: string }) => {
+        expect(options.activeTurnBehavior).toBe("queue");
+        originalId = options.messageId;
+        prompts.push(text);
+      },
       waitForFinish: async () => ({ status: "idle", final: null, error: null, lastMessage: "已同意。" }),
     }) } } as never);
     const manager = new ChannelManager(host, {} as never);
@@ -660,9 +700,15 @@ describe("external channel routing helpers", () => {
   it("deduplicates repeated card button clicks", async () => {
     const host = fakeHost([makeBot({ id: "bot-1" })]);
     const prompts: string[] = [];
+    let originalId = "";
     host.attach({ agents: { ref: () => ({
       refresh: async () => ({ agent: { id: "agent-1", archivedAt: null, labels: {} } }),
-      send: async (text: string) => { prompts.push(text); },
+      timeline: { refetch: async () => replyPage(originalId, "已处理。") },
+      send: async (text: string, options: { messageId: string; activeTurnBehavior: string }) => {
+        expect(options.activeTurnBehavior).toBe("queue");
+        originalId = options.messageId;
+        prompts.push(text);
+      },
       waitForFinish: async () => ({ status: "idle", final: null, error: null, lastMessage: "已处理。" }),
     }) } } as never);
     const manager = new ChannelManager(host, {} as never);
@@ -687,7 +733,7 @@ describe("external channel routing helpers", () => {
       agents: {
         ref: () => ({
           waitForFinish: async () => ({ status: "idle", final: null, error: null, lastMessage: "审批已通过，已更新记录。" }),
-          timeline: { refetch: async () => ({ entries: [{ item: { type: "user_message" } }, { item: { type: "assistant_message", text: "审批已通过，已更新记录。" } }] }) },
+          timeline: { refetch: async () => replyPage("card-reply", "审批已通过，已更新记录。") },
         }),
       },
     } as never);
@@ -708,50 +754,39 @@ describe("external channel routing helpers", () => {
       externalChatId: "chat-1",
       label: "审批监听",
     });
-    await manager.notifyCardResult("agent-card");
+    await manager.notifyCardResult("agent-card", "card-reply");
     expect(sent).toEqual([{ chatId: "chat-1", text: "审批已通过，已更新记录。" }]);
   });
 
-  it("delivers a timed-out turn when the agent finishes", async () => {
-    const settings = { read: async () => ({ status: "ready" as const, values, revision: "1" }) };
-    const host = new BotsHost(settings as never);
-    host.attach({
-      agents: {
-        ref: () => ({
-          timeline: {
-            refetch: async () => ({
-              entries: [
-                { item: { type: "user_message", text: "跑一个长任务" } },
-                { item: { type: "assistant_message", text: "长任务完成了。" } },
-              ],
-            }),
-          },
-        }),
-      },
-    } as never);
-    const manager = new ChannelManager(host, {} as never);
-    const sent: { chatId: string; text: string }[] = [];
-    (manager as unknown as { wecom: Map<string, unknown> }).wecom.set("account-1", {
-      channel: { state: "connected", error: null, sendText: async (chatId: string, text: string) => { sent.push({ chatId, text }); } },
-      secret: "",
-      targetKey: "bot:bot-1",
-    });
-    const conversation = {
-      key: "wecom:account-1:bot:bot-1:chat-1",
-      botId: "bot-1",
-      platform: "wecom" as const,
-      account: "account-1",
-      targetKind: "bot" as const,
-      targetId: "bot-1",
-      externalChatId: "chat-1",
-      selected: null,
-      topics: [],
-      menuAt: null,
-      updatedAt: now,
+  it("replays only the original timed-out turn across restart and failed delivery", async () => {
+    const host = fakeHost([makeBot()]);
+    host.attach({ agents: { ref: () => ({
+      timeline: { refetch: async () => replyPage("long-request", "长任务完成了。") },
+    }) } } as never);
+    const route = {
+      platform: "wecom" as const, account: "account-1", externalChatId: "chat-1",
+      agentId: "agent-long", messageId: "long-request",
     };
-    await (manager as unknown as { queuePending: (agentId: string, conversation: unknown) => Promise<void> }).queuePending("agent-long", conversation);
-    await manager.turnEnded("agent-long");
-    expect(sent).toEqual([{ chatId: "chat-1", text: "长任务完成了。" }]);
+    const sent: string[] = [];
+    const initial = new ChannelReplies(host, async () => { throw new Error("offline"); });
+    await initial.reserve(route);
+    await initial.finished(route.agentId, "other-turn");
+    await expect(initial.finished(route.agentId, "demo-turn")).rejects.toThrow("offline");
+    await initial.stop();
+
+    const restored = new ChannelReplies(host, async (_route, text) => { sent.push(text); });
+    await restored.start();
+    try {
+      // The exact turn was persisted before the failed send. Recovery does
+      // not need a second hook, and duplicate hooks must not send it again.
+      await vi.waitFor(() => expect(sent).toEqual(["长任务完成了。"]));
+      await restored.finished(route.agentId, "other-turn");
+      await Promise.all([restored.finished(route.agentId, "demo-turn"), restored.finished(route.agentId, "demo-turn")]);
+      await restored.finished(route.agentId, "demo-turn");
+      expect(sent).toEqual(["长任务完成了。"]);
+    } finally {
+      await restored.stop();
+    }
   });
 
   it("selects a topic from a card button and subscribes it", async () => {
@@ -827,6 +862,7 @@ describe("external channel routing helpers", () => {
     const settings = { read: async () => ({ status: "ready" as const, values: globalValues, revision: "1" }) };
     const host = new BotsHost(settings as never);
     const sends: string[] = [];
+    let originalId = "";
     host.attach({
       agents: {
         list: async (args: { filter?: { labels?: Record<string, string> } }) => {
@@ -840,7 +876,11 @@ describe("external channel routing helpers", () => {
         },
         ref: (agentId: string) => ({
           refresh: async () => ({ agent: { id: agentId, archivedAt: null, labels: { [BOT_LABEL]: agentId === "chat-1" ? "bot-1" : "bot-2" } } }),
-          send: async (text: string) => { sends.push(`${agentId}:${text}`); },
+          timeline: { refetch: async () => replyPage(originalId, "已处理。") },
+          send: async (text: string, options: { messageId: string; activeTurnBehavior: string }) => {
+            expect(options.activeTurnBehavior).toBe("queue");
+            originalId = options.messageId;
+            sends.push(`${agentId}:${text}`); },
           waitForFinish: async () => ({ status: "idle", final: null, error: null, lastMessage: "已处理。" }),
         }),
       },
@@ -868,5 +908,147 @@ describe("external channel routing helpers", () => {
     await handle("帮我检查");
     expect(sends).toEqual(["chat-1:帮我检查"]);
     expect(replies[4]).toBe("已处理。");
+  });
+});
+
+it("delayed channel reply should belong to the original message", async () => {
+  const host = fakeHost([makeBot()]);
+  const agent = { id: "chat-1", title: "Demo", updatedAt: NOW, archivedAt: null, labels: { [BOT_LABEL]: "bot-1" } };
+  let pendingId = "";
+  const sent: string[] = [],
+    replies: string[] = [];
+  host.attach({
+    agents: {
+      list: async () => ({ entries: [{ agent }], pageInfo: { hasMore: false } }),
+      ref: () => ({
+        refresh: async () => ({ agent }),
+        send: async (_text: string, opts: { messageId: string; activeTurnBehavior: string }) => {
+          pendingId = opts.messageId;
+          expect(opts.activeTurnBehavior).toBe("queue");
+        },
+        waitForFinish: async () => ({ status: "timeout" }),
+        timeline: {
+          refetch: async () => ({
+            error: null,
+            entries: pendingId
+              ? [
+                  { turnId: "tA", item: { type: "user_message", clientMessageId: pendingId, text: "Question A" } },
+                  { turnId: "tA", item: { type: "assistant_message", text: "Answer A" } },
+                  { turnId: "tB", item: { type: "user_message", clientMessageId: "other", text: "Question B" } },
+                  { turnId: "tB", item: { type: "assistant_message", text: "Answer B" } },
+                ]
+              : [],
+          }),
+        },
+      }),
+    },
+  } as never);
+  const manager = new ChannelManager(host, {} as never);
+  const harness = manager as unknown as { wecom: Map<string, unknown>; handle: (...args: unknown[]) => Promise<void> };
+  harness.wecom.set("account-1", {
+    channel: {
+      state: "connected",
+      sendText: async (_chat: string, text: string) => {
+        sent.push(text);
+      },
+    },
+    targetKey: "bot:bot-1",
+  });
+  const handle = (text: string) =>
+    harness.handle(
+      "wecom",
+      "account-1",
+      { targetKind: "bot", targetId: "bot-1", wecom: null, feishu: null },
+      {
+        id: "demo-" + replies.length,
+        conversationId: "external-demo",
+        text,
+        ack: async () => {},
+        reply: async (t: string) => {
+          replies.push(t);
+        },
+      },
+      "wecom:account-1:bot:bot-1:external-demo",
+    );
+  await handle("/话题");
+  await handle("1");
+  await handle("Question A");
+  expect(pendingId).toContain("channel-wecom-");
+  await manager.turnEnded("chat-1");
+  expect(sent).toEqual(["Answer A"]);
+});
+
+describe("external reply ownership", () => {
+  const route = {
+    platform: "feishu" as const, account: "demo-account", externalChatId: "demo-inbox",
+    agentId: "lead", memberName: "Lead", messageId: "channel-feishu-request",
+  };
+
+  it("follows one room relay through an SDK agent message and skips unrelated and mixed prompts", async () => {
+    const host = fakeHost([makeBot()]);
+    const sent: string[] = [];
+    const relay = new ChannelReplies(host, async (_route, text) => { sent.push(text); });
+    const peerTurn = (messageId: string) => ({
+      entries: [
+        { turnId: "peer-turn", item: { type: "tool_call", name: "agent_message", callId: "paseo-agent-message:" + messageId } },
+        { turnId: "peer-turn", item: { type: "assistant_message", text: "Done" } },
+      ],
+    });
+    host.attach({ agents: { ref: (id: string) => ({ timeline: { refetch: async () => peerTurn(id) } }) } } as never);
+    await relay.reserve(route);
+    await relay.followRelay("lead", ["unrelated"], "other", "other", "Other");
+    await relay.followRelay("lead", [route.messageId, "unrelated"], "mixed", "mixed", "Mixed");
+    await relay.followRelay("lead", [route.messageId], "peer", "peer", "Peer");
+    await relay.finished("mixed", "peer-turn", "completed");
+    await relay.finished("other", "peer-turn", "completed");
+    await relay.finished("peer", "peer-turn", "completed");
+    await relay.finished("peer", "peer-turn", "completed");
+    expect(sent).toEqual(["🤖 Peer\nDone"]);
+    await relay.stop();
+  });
+
+  it("deduplicates replayed starts, and drops pending routes after unbinding", async () => {
+    const host = fakeHost([makeBot()]);
+    const send = vi.fn(async () => {});
+    host.attach({ agents: { ref: () => ({ timeline: { refetch: async () => replyPage(route.messageId, "done") } }) } } as never);
+    const replies = new ChannelReplies(host, send);
+    expect(await replies.reserve({ ...route, recipient: "direct" })).toBe(true);
+    expect(await replies.reserve({ ...route, recipient: "direct", agentId: "new-reservation" })).toBe(false);
+    await replies.forget(route.platform, route.account);
+    await replies.finished(route.agentId, "demo-turn", "completed");
+    expect(send).not.toHaveBeenCalled();
+    await replies.stop();
+  });
+
+  it("continues searching older pages rather than using a newer reply", async () => {
+    const host = fakeHost([makeBot()]);
+    const sent: string[] = [];
+    const replies = new ChannelReplies(host, async (_route, text) => { sent.push(text); });
+    const refetch = async ({cursor}: {cursor?: { seq: number }}) => {
+      const seq = (cursor?.seq ?? 10) - 1;
+      const page = replyPage(seq === 1 ? route.messageId : "later-" + seq, "answer " + seq);
+      return { ...page, entries: page.entries.map((row) => ({ ...row, turnId: "turn-" + seq })),
+        hasOlder: seq > 1, startCursor: { epoch: "demo", seq } };
+    };
+    host.attach({ agents: { ref: () => ({ timeline: { refetch } }) } } as never);
+    await replies.reserve(route);
+    expect(await replies.complete(route)).toBe(false);
+    expect(sent).toEqual([]);
+    expect(await replies.complete(route)).toBe(true);
+    expect(sent).toEqual(["🤖 Lead\nanswer 1"]);
+    await replies.stop();
+  });
+
+  it("keeps the original cancellation if a newer turn is already visible", async () => {
+    const host = fakeHost([makeBot()]);
+    const sent: string[] = [];
+    const replies = new ChannelReplies(host, async (_route, text) => { sent.push(text); });
+    host.attach({ agents: { ref: () => ({ timeline: { refetch: async () => replyPage(route.messageId, "partial") } }) } } as never);
+    await replies.reserve(route, true);
+    await replies.finished(route.agentId, "demo-turn", "canceled");
+    expect(sent).toEqual([]);
+    await replies.complete(route);
+    expect(sent).toEqual(["🤖 Lead\n任务已停止。"]);
+    await replies.stop();
   });
 });

@@ -177,6 +177,7 @@ export const RoutineRunSchema = z.object({
   endedAt: z.string().nullable(),
   status: z.enum(["running", "succeeded", "failed", "canceled", "skipped-busy", "skipped-missed"]),
   agentId: z.string().nullable(),
+  reusedChat: z.boolean().optional(),
   /** The start of the bot's reply once the run finished. */
   output: z.string().nullable(),
   error: z.string().nullable(),
@@ -444,6 +445,7 @@ export const groupTaskUpdateRpc = defineRpc({
     assigneeBotId: z.string().min(1).max(100).nullable().optional(),
     note: z.string().max(1000).optional(),
     hideThreadId: z.string().min(1).max(200).optional(),
+    expectedAssigneeBotId: z.string().min(1).max(100).optional(),
   }),
   output: z.object({ task: GroupTaskSchema }),
 });
@@ -498,20 +500,31 @@ export const ChatQueueItemSchema = z.object({
 });
 export type ChatQueueItem = z.infer<typeof ChatQueueItemSchema>;
 
+const QueueRevision = z.number().int().nonnegative().safe();
+const QueueItems = z.array(ChatQueueItemSchema).max(50);
 export const chatQueuePutRpc = defineRpc({
   name: "bots.chat-queue.put",
   input: z.object({
     key: QueueKey,
-    items: z.array(ChatQueueItemSchema).max(50),
+    items: QueueItems,
+    expectedRevision: QueueRevision.optional(),
     /** Optional client mutation id echoed by the host so a surface can recognize its own write. */
     mutationId: z.string().min(1).max(200).optional(),
   }),
-  output: z.object({ ok: z.boolean() }),
+  output: z.discriminatedUnion("ok", [
+    z.object({ ok: z.literal(true), revision: QueueRevision.optional() }),
+    z.object({ ok: z.literal(false), revision: QueueRevision, items: QueueItems }),
+  ]),
 });
 
 /** Sends the host's current queue, then every later change, to one open composer. */
 export const chatQueueWatchRpc = defineSubscription({
   name: "bots.chat-queue.watch",
   input: z.object({ key: QueueKey }),
-  event: z.object({ items: z.array(ChatQueueItemSchema).max(50), mutationId: z.string().min(1).max(200).optional() }),
+  event: z.object({
+    items: QueueItems,
+    revision: QueueRevision.optional(),
+    mutationId: z.string().min(1).max(200).optional(),
+    unavailable: z.literal(true).optional(),
+  }),
 });

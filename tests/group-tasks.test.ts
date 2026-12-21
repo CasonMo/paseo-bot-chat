@@ -201,3 +201,12 @@ describe("room task ledger", () => {
     expect(openTaskCount(tasks)).toBe(4);
   });
 });
+
+it("keeps a reassignment that raced a pending member cleanup", async () => {
+  const task = await createGroupTask({ roomId: "room-1", title: "Example", assigneeBotId: "old", createdBy: "user" });
+  await updateGroupTask({ id: task.id, assigneeBotId: "new", threadId: "new-topic", by: "user" });
+  const after = await updateGroupTask({
+    id: task.id, assigneeBotId: null, threadId: null, expectedAssigneeBotId: "old", by: "user",
+  });
+  expect(after).toMatchObject({ assigneeBotId: "new", threadId: "new-topic" });
+});

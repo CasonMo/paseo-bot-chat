@@ -10,10 +10,9 @@ import {
   type ChannelPlatform,
   type ChannelStatus,
   type ChannelTargetKind,
-  type ChannelTopic,
 } from "../shared/channels";
 import { pluginDataPath } from "./bot-home";
-import { atomicWrite, readRegularText } from "./files";
+import { jsonStore } from "./json-store";
 
 // External bot credentials must never enter bots.json: that document is shown
 // in settings, exported with teams and may travel in bug reports. This file is
@@ -64,27 +63,18 @@ function storePath(): string {
   return join(pluginDataPath(), "channels.json");
 }
 
-async function load(): Promise<Store> {
-  const text = await readRegularText(storePath(), FILE_LIMIT);
-  if (text === null) return { bindings: [], conversations: [], subscriptions: [] };
-  try {
-    return StoreSchema.parse(JSON.parse(text));
-  } catch (error) {
-    throw new Error("Couldn't read the external chat settings. The existing file was kept intact.", { cause: error });
-  }
-}
-
-let pending: Promise<unknown> = Promise.resolve();
+const channels = jsonStore<Store>(
+  storePath, FILE_LIMIT, StoreSchema.parse,
+  () => ({ bindings: [], conversations: [], subscriptions: [] }),
+  "the external chat settings",
+);
+const load = channels.read;
 
 function update<T>(change: (store: Store) => { store: Store; result: T }): Promise<T> {
-  const run = async () => {
-    const { store, result } = change(await load());
-    await atomicWrite(storePath(), JSON.stringify(store, null, 2));
-    return result;
-  };
-  const next = pending.then(run);
-  pending = next.catch(() => {});
-  return next;
+  return channels.update((current) => {
+    const { store, result } = change(current);
+    return { next: store, result };
+  });
 }
 
 export async function listChannelBindings(): Promise<ChannelBinding[]> {
@@ -128,7 +118,6 @@ export async function migrateLegacyChannels(): Promise<void> {
     };
   });
   const subscriptions = current.subscriptions.map((entry) => {
-    const oldBot = conversationBot.get(entry.key) ?? entry.agentId;
     return {
       ...entry,
       key: entry.targetKind === "global" ? entry.key : `${entry.platform}:${entry.account}:global:global:${entry.externalChatId}`,

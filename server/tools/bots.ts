@@ -10,7 +10,7 @@ import { publishHandoff } from "../handoffs";
 import { listGroupTasks } from "../group-tasks";
 import { resolveAgentRoom } from "../room-agent";
 import { appendGroupHandoffRequest, clearGroupHandoffIntent, handoffDeliveryHash, hasGroupHandoffPending, reconcileFailedGroupHandoff, saveGroupHandoffIntent } from "../group-handoff";
-import { countAskBotCalls, nextAskBotOrdinal, publishRelayStop, readLatestTurn, relayScope, releaseTurnDelivery, rememberRoomMemberAgent, reserveTurnDelivery, resolveRoomMemberAgent, turnRelayChains, withRelayLock } from "../relay-chain";
+import { countAskBotCalls, nextAskBotOrdinal, publishRelayStop, readLatestTurn, relayScope, releaseTurnDelivery, rememberRoomMemberAgent, reserveTurnDelivery, resolveRoomMemberAgent, trackRoomReply, turnRelayChains, withRelayLock } from "../relay-chain";
 import { defineTool, type ToolCaller } from "./mcp";
 
 // Other bots on this host: who they are, so a bot can hand work to the right one.
@@ -234,8 +234,12 @@ export const askBot = defineTool({
             requesterBotId: bot.id, requesterAgentId: caller.agentId, groupId: room.room.id, threadId: targetThread.id,
             request: foldText(message, 600), deliveryHash: handoffDeliveryHash(relayId), at: new Date().toISOString(),
           };
+          const targetId = existing ?? randomUUID();
+          if (targetThread.id === room.thread.id && latest) {
+            await trackRoomReply(host, caller.agentId, latest.entries, targetId, relayId, target.name);
+          }
           const id = existing ?? await startChat(host, relay, target, {
-            prompt: peerText,
+            agentId: targetId, prompt: peerText,
             title: `${room.room.name} · ${targetThread.title || "Untitled topic"}`,
             labels: { [GROUP_CHAT_LABEL]: room.room.id, [GROUP_THREAD_LABEL]: targetThread.id },
             metadata: { [GROUP_HANDOFF_METADATA]: groupHandoffMetadataJson([groupHandoff]) },

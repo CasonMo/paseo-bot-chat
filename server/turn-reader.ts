@@ -20,6 +20,27 @@ export interface TurnEntry {
   item: TimelineItemLike;
 }
 
+const AGENT_MESSAGE_CALL_PREFIX = "paseo-agent-message:";
+
+/** The SDK projects agent-sourced prompts as tool calls. */
+export function agentMessageIdOf(item: { callId?: unknown }): string | null {
+  if (typeof item.callId !== "string" || !item.callId.startsWith(AGENT_MESSAGE_CALL_PREFIX)) return null;
+  return item.callId.slice(AGENT_MESSAGE_CALL_PREFIX.length) || null;
+}
+
+/** A provider may assign a different messageId after accepting the client request. */
+export function turnMessageIds(entries: readonly { item?: Partial<TimelineItemLike> }[]): string[] {
+  return entries.flatMap(({ item }) => {
+    if (!item) return [];
+    if (item.type === "tool_call" && (item.name === "agent_message" || item.agentMessage)) {
+      const id = agentMessageIdOf(item);
+      return id ? [id] : [];
+    }
+    const id = item.clientMessageId ?? item.messageId;
+    return item.type === "user_message" && typeof id === "string" && id ? [id] : [];
+  });
+}
+
 export interface WholeTurn {
   turnId: string;
   entries: TurnEntry[];

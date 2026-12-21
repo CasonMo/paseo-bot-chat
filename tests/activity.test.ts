@@ -433,7 +433,7 @@ describe("memory journal, daily log and search_chats", () => {
     } as never);
     const finished = vi.fn(async () => {});
     await turnEnded(host, new MemoryJournal(), { finished }, { agent: { id: "agent-fallback", title: null }, turnId: null, outcome: { kind: "completed" } }, {} as never);
-    expect(finished).toHaveBeenCalledWith("routine-fallback", "agent-fallback", { kind: "completed" }, "Routine answer for the user.");
+    expect(finished).toHaveBeenCalledWith("routine-fallback", "agent-fallback", { kind: "completed" }, "Routine answer for the user.", []);
     const [entry] = await recentLogEntries("bot-fallback", 1);
     expect(entry?.text).toContain("Routine answer for the user.");
     expect(send).not.toHaveBeenCalled();
@@ -475,7 +475,7 @@ describe("turn end reading boundaries", () => {
       agent: { id: "agent-unknown", title: null }, turnId: null, outcome: { kind: "completed" },
     }, {} as never);
     expect(calls).toEqual([{ id: "agent-unknown", options: { direction: "tail", projection: "projected", limit: 80 } }]);
-    expect(finished).toHaveBeenCalledWith("routine-unknown", "agent-unknown", { kind: "completed" }, "Tail fallback answer.");
+    expect(finished).toHaveBeenCalledWith("routine-unknown", "agent-unknown", { kind: "completed" }, "Tail fallback answer.", []);
     const [fallback] = await recentLogEntries("bot-unknown", 1);
     expect(fallback?.text).toContain("Tail fallback answer.");
 
@@ -489,7 +489,7 @@ describe("turn end reading boundaries", () => {
     expect(finished).toHaveBeenCalledWith("routine-unknown", "agent-unknown", {
       kind: "failed",
       error: { message: expect.stringContaining("Couldn't read the reply") },
-    }, "");
+    }, "", []);
     const entries = await recentLogEntries("bot-unknown", 5);
     expect(entries.some((entry) => entry.text.includes("reply unavailable"))).toBe(true);
     expect(entries.filter((entry) => entry.text.includes("reply unavailable"))[0]?.text).not.toContain("Tail fallback answer.");

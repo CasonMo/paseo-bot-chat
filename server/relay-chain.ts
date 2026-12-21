@@ -1,3 +1,4 @@
+import { agentMessageIdOf, turnMessageIds } from "./turn-reader";
 import {
   GROUP_MESSAGE_MARKER, GROUP_PEER_MARKER, GROUP_RELAY_MAX_TARGETS, GROUP_RELAY_STOP_CARD,
   parseRelayMessageId, relayChainStepMany, relayOriginChain, type GroupRelayChain, type GroupRelayStopReason,
@@ -31,7 +32,6 @@ type ItemLike = {
 };
 type EntryLike = { turnId?: unknown; seqStart?: unknown; item?: ItemLike };
 
-const AGENT_MESSAGE_CALL_PREFIX = "paseo-agent-message:";
 const ROOM_AGENT_CACHE_TTL_MS = 30_000;
 const INSTRUCTION_LINE = "只回应用户，不要替其他成员发言，也不要输出“成员名：”前缀。";
 
@@ -54,12 +54,16 @@ export function promptSource(text: string): "peer" | "user" {
   return text.lastIndexOf(GROUP_PEER_MARKER) > text.lastIndexOf(GROUP_MESSAGE_MARKER) ? "peer" : "user";
 }
 
-/** The delivery id of a projected agent message (Paseo sends agent sources as envelopes). */
-function agentMessageIdOf(item: ItemLike): string | null {
-  if (typeof item.callId === "string" && item.callId.startsWith(AGENT_MESSAGE_CALL_PREFIX)) {
-    return item.callId.slice(AGENT_MESSAGE_CALL_PREFIX.length) || null;
-  }
-  return null;
+/** Register before starting the member so even an immediate reply can be
+ * attributed. A channel outage must not prevent the local handoff. */
+export async function trackRoomReply(
+  host: BotsHost, source: string, entries: readonly EntryLike[], agentId: string, messageId: string, memberName: string,
+) {
+  if (!host.hasChannels) return;
+  const prompts = turnMessageIds(entries);
+  if (!prompts.some((id) => id.startsWith("channel-") || parseRelayMessageId(id))) return;
+  await host.requireChannels().followRelay?.(source, prompts, agentId, messageId, memberName)
+    .catch(() => console.warn("Bot Chat could not register an external room reply."));
 }
 
 function agentMessageTextOf(item: ItemLike): string | null {

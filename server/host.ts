@@ -18,7 +18,8 @@ type Listener = (paseo: PaseoApi) => void;
 export interface ExternalChannelNotifier {
   notifyAgent(agentId: string, text: string, buttons?: readonly ExternalButton[]): Promise<{ sent: number; skipped: number; errors: string[] }>;
   /** After a Paseo card is answered, send its final reply to the external subscribers without changing their selected topic. */
-  notifyCardResult(agentId: string): Promise<void>;
+  notifyCardResult(agentId: string, messageId: string): Promise<void>;
+  followRelay?(source: string, prompts: string[], agentId: string, messageId: string, memberName: string): Promise<void>;
 }
 
 export class BotsHost {
@@ -105,20 +106,25 @@ export class BotsHost {
     return this.api;
   }
 
-  async values(): Promise<BotSettingsValues | null> {
+  private async savedSettings(): Promise<BotSettingsValues | null> {
     const state = await this.settings.read();
-    if (state.status !== "ready") return null;
+    return state.status === "ready" ? state.values : null;
+  }
+
+  async values(): Promise<BotSettingsValues | null> {
+    const values = await this.savedSettings();
+    if (!values?.groupChats?.length) return values;
     const tasks = await listGroupTasks().catch(() => null);
-    if (!tasks?.some((task) => task.runs.length)) return state.values;
-    return { ...state.values, groupChats: withTaskThreads(state.values.groupChats ?? [], tasks) };
+    if (!tasks?.some((task) => task.runs.length)) return values;
+    return { ...values, groupChats: withTaskThreads(values.groupChats, tasks) };
   }
 
   async library(): Promise<Library> {
-    return (await this.values())?.library ?? EMPTY_LIBRARY;
+    return (await this.savedSettings())?.library ?? EMPTY_LIBRARY;
   }
 
   async bots(): Promise<Bot[]> {
-    return (await this.values())?.bots ?? [];
+    return (await this.savedSettings())?.bots ?? [];
   }
 
   async bot(botId: string): Promise<Bot | null> {

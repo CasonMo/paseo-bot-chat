@@ -1,11 +1,14 @@
-import { foldText, lastExchange, lastTurn, redactSecrets } from "../shared/activity";
-import { ASKED_BY_LABEL } from "../shared/handoff";
+import { createHash } from "node:crypto";
+import { queuedDelivery } from "../shared/message-delivery";
+import { foldText, lastExchange, redactSecrets } from "../shared/activity";
+import { newUuid } from "../shared/uuid";
+import { ChannelReplies, type ReplyRoute } from "./channel-replies";
+import { buildMenu, listBotTopics, listPrivateTopics, listRoomTopics, MENU_PAGE_SIZE, ownedByConversation, pickRoomBot, scopeMenu, targetKey, topicMenu, topicsHelp } from "./channel-topics";
+export { listBotTopics, listPrivateTopics, listRoomTopics, pickRoomBot } from "./channel-topics";
 import {
   BOT_LABEL,
-  FORMER_GROUP_LABEL,
   GROUP_CHAT_LABEL,
   GROUP_THREAD_LABEL,
-  LEGACY_GROUP_LABEL,
   type Bot,
   type BotSettingsValues,
   type GroupChat,
@@ -48,41 +51,11 @@ import { decodeBotCardAction, encodeBotCardAction, type BotCardAction } from "./
 
 const WAIT_MS = 5 * 60 * 1000;
 const CONNECT_SETTLE_MS = 900;
-const MAX_TOPICS = 20;
-const MENU_PAGE_SIZE = 4;
 
 interface AccountEntry<T> {
   channel: T;
   secret: string;
   targetKey: string;
-}
-
-/** One external message routed into a room topic; members that reply get their own push. */
-interface RoomDelivery {
-  conversation: ChannelConversation;
-  roomId: string;
-  threadId: string;
-  leadAgentId: string | null;
-  waiting: boolean;
-  members: Map<string, string>;
-  started: Set<string>;
-  delivered: Set<string>;
-  send: (text: string) => Promise<void>;
-}
-
-function targetKey(kind: ChannelTargetKind, id: string): string {
-  return `${kind}:${id}`;
-}
-
-/** A channel-created chat belongs only to the external conversation that started it. */
-function ownedByConversation(labels: Record<string, string> | undefined, conversation: ChannelConversation): boolean {
-  const channel = labels?.[CHANNEL_LABEL];
-  if (!channel) return true;
-  if (channel !== conversation.platform) return false;
-  if (labels?.[CHANNEL_CONVERSATION_LABEL] !== conversation.externalChatId) return false;
-  if (conversation.targetKind === "global") return true;
-  if (conversation.targetId && labels?.[CHANNEL_TARGET_LABEL] !== targetKey(conversation.targetKind, conversation.targetId)) return false;
-  return true;
 }
 
 function platformLabel(platform: ChannelPlatform): string {
@@ -103,18 +76,13 @@ function resolveTarget(values: BotSettingsValues, binding: ChannelBinding): { bo
   return { bot, room: null };
 }
 
-/** The room's lead among its active members, used to decide who routes a room message. */
-export function pickRoomBot(values: BotSettingsValues, room: GroupChat): Bot | null {
-  const members = room.members
-    .map((member) => values.bots.find((bot) => bot.id === member.botId && !bot.archived))
-    .filter((bot): bot is Bot => !!bot);
-  if (!members.length) return null;
-  const team = room.groupId ? (values.groups ?? []).find((group) => group.id === room.groupId) : null;
-  return members.find((bot) => bot.id === team?.leadId) ?? members[0] ?? null;
-}
-
 function channelSystemSuffix(platform: ChannelPlatform): string {
   return `You are replying through ${platformLabel(platform)}. Your answer is sent back to the user there, so keep it concise and self-contained. Use plain Markdown only. Do not output \`\`\`ui or \`\`\`app blocks and do not call render_ui.`;
+}
+
+function inboundId(platform: ChannelPlatform, account: string, chatId: string, id: string) {
+  const digest = createHash("sha256").update(JSON.stringify([account, chatId, id])).digest("hex");
+  return "channel-" + platform + "-" + digest;
 }
 
 function outgoingText(message: Pick<ChannelInbound, "text" | "quote">): string {
@@ -122,193 +90,35 @@ function outgoingText(message: Pick<ChannelInbound, "text" | "quote">): string {
   return `${quote}${message.text}`.trim() || "（无文字内容）";
 }
 
-function topicsHelp(): string {
-  return [
-    "可用命令：",
-    "/chats — 列出群聊",
-    "/bots — 列出 bot",
-    "/chats 2 或 /bots 2 — 选择范围",
-    "/topics — 列出所选范围内的全部话题",
-    "/topic 2 — 选择第 2 个话题",
-    "/current — 查看当前范围和话题",
-    "/new — 在选中的 bot 下开新私聊",
-    "",
-    "选好话题后直接发消息；换范围重新 /chats 或 /bots，再 /topic。",
-  ].join("\n");
-}
-
-function topicMenu(topics: readonly ChannelTopic[], current: ChannelTopic | null, intro?: string): string {
-  const lines = topics.map((topic, index) => `${index + 1}. ${topic.kind === "room" ? "群聊" : "私聊"} · ${topic.label}`);
-  return [
-    intro,
-    lines.length ? "可选话题：" : undefined,
-    ...lines,
-    current ? `当前话题：${current.kind === "room" ? "群聊" : "私聊"} · ${current.label}` : "当前：还没有选择话题",
-    lines.length ? "直接回复数字 1、2、3 选择；也可以发 /topic 1。" : "这个范围还没有话题；先在 Paseo 里创建聊天或群聊话题。",
-  ]
-    .filter((line): line is string => !!line)
-    .join("\n");
-}
-
-function scopeMenu(kind: "chat" | "bot", options: readonly { label: string }[], intro?: string): string {
-  return [
-    intro,
-    kind === "chat" ? "群聊：" : "Bots：",
-    ...options.map((option, index) => `${index + 1}. ${option.label}`),
-    options.length ? `回复数字或 /${kind === "chat" ? "chats" : "bots"} 数字 选择。` : "没有可选项。",
-  ].filter((line): line is string => !!line).join("\n");
-}
-
-function buildMenu(kind: ChannelMenu["kind"], title: string, items: readonly string[], page: number): ChannelMenu {
-  const totalPages = Math.max(1, Math.ceil(items.length / MENU_PAGE_SIZE));
-  return { kind, title, items, page: Math.min(Math.max(0, page), totalPages - 1), pageSize: MENU_PAGE_SIZE };
-}
-
-/** Chats and room topics this bot can be reached in, newest first. With roomId, only that room's topics. */
-export async function listBotTopics(host: BotsHost, values: BotSettingsValues, botId: string, roomId?: string, conversation?: ChannelConversation): Promise<ChannelTopic[]> {
-  const paseo = host.requirePaseo();
-  const topics: { topic: ChannelTopic; at: number }[] = [];
-  if (!roomId) {
-    try {
-      const privateChats = await paseo.agents.list({
-        filter: { labels: { [BOT_LABEL]: botId }, includeBackground: true },
-        sort: [{ key: "updated_at", direction: "desc" }],
-        page: { limit: 100 },
-      });
-      for (const { agent } of privateChats.entries) {
-        const labels = agent.labels ?? {};
-        if (agent.archivedAt || labels[GROUP_CHAT_LABEL] || labels[LEGACY_GROUP_LABEL] || labels[FORMER_GROUP_LABEL] || labels[ASKED_BY_LABEL]) continue;
-        if (conversation && !ownedByConversation(labels, conversation)) continue;
-        topics.push({
-          topic: {
-            id: `chat:${agent.id}`,
-            label: agent.title?.trim() || "未命名聊天",
-            kind: "chat",
-          botId,
-            agentId: agent.id,
-            roomId: null,
-            threadId: null,
-          },
-          at: Date.parse(agent.updatedAt) || 0,
-        });
-      }
-    } catch (error) {
-      console.warn("[paseo-bot-chat] couldn't list a bot's chats for an external channel", error);
-    }
-  }
-
-  for (const room of values.groupChats ?? []) {
-    if (roomId && room.id !== roomId) continue;
-    if (!room.members.some((member) => member.botId === botId)) continue;
-    const discovered = await listRoomThreadAgents(host, room.id, botId, room.threads.map((thread) => thread.id));
-    for (const thread of room.threads) {
-      const member = thread.members.find((entry) => entry.botId === botId);
-      if (!member) continue;
-      topics.push({
-        topic: {
-          id: `room:${room.id}:${thread.id}`,
-          label: `${room.name || "未命名群聊"} · ${thread.title || "未命名话题"}`,
-          kind: "room",
-          botId: pickRoomBot(values, room)?.id ?? null,
-          agentId: member.agentId ?? discovered.get(thread.id) ?? null,
-          roomId: room.id,
-          threadId: thread.id,
-        },
-        at: Date.parse(thread.updatedAt) || Date.parse(room.updatedAt) || 0,
-      });
-    }
-  }
-
-  return topics
-    .sort((left, right) => right.at - left.at)
-    .slice(0, MAX_TOPICS)
-    .map((entry) => entry.topic);
-}
-
-/** One bot's private chats only. */
-export async function listPrivateTopics(host: BotsHost, values: BotSettingsValues, botId: string, conversation?: ChannelConversation): Promise<ChannelTopic[]> {
-  const paseo = host.paseo;
-  if (!paseo) return [];
-  try {
-    const result = await paseo.agents.list({
-      filter: { labels: { [BOT_LABEL]: botId }, includeBackground: true },
-      sort: [{ key: "updated_at", direction: "desc" }],
-      page: { limit: 100 },
-    });
-    return result.entries.flatMap(({ agent }) => {
-      const labels = agent.labels ?? {};
-      if (agent.archivedAt || labels[GROUP_CHAT_LABEL] || labels[LEGACY_GROUP_LABEL] || labels[FORMER_GROUP_LABEL] || labels[ASKED_BY_LABEL]) return [];
-      if (conversation && !ownedByConversation(labels, conversation)) return [];
-      return [{
-        id: `chat:${agent.id}`,
-        label: agent.title?.trim() || "未命名聊天",
-        kind: "chat" as const,
-        botId,
-        agentId: agent.id,
-        roomId: null,
-        threadId: null,
-      }];
-    }).slice(0, MAX_TOPICS);
-  } catch (error) {
-    console.warn("[paseo-bot-chat] couldn't list a bot's private chats", error);
-    return [];
-  }
-}
-
-/** One room's topics, answered by their assignee or the room lead. */
-export async function listRoomTopics(host: BotsHost, values: BotSettingsValues, roomId: string, conversation?: ChannelConversation): Promise<ChannelTopic[]> {
-  const room = (values.groupChats ?? []).find((entry) => entry.id === roomId);
-  if (!room) return [];
-  const lead = pickRoomBot(values, room);
-  if (!lead) return [];
-  const discovered = new Map<string, Promise<Map<string, string>>>();
-  const topics = await Promise.all(room.threads.map(async (thread): Promise<ChannelTopic | null> => {
-    const member = thread.taskId ? thread.members.find((entry) => values.bots.some((bot) => bot.id === entry.botId && !bot.archived)) : thread.members.find((entry) => entry.botId === lead.id);
-    if (!member) return null;
-    let agents = discovered.get(member.botId);
-    if (!agents) {
-      agents = listRoomThreadAgents(host, room.id, member.botId, room.threads.map((entry) => entry.id));
-      discovered.set(member.botId, agents);
-    }
-    return {
-      id: `room:${room.id}:${thread.id}`,
-      label: `${room.name || "未命名群聊"} · ${thread.title || "未命名话题"}`,
-      kind: "room" as const,
-      botId: member.botId,
-      agentId: member.agentId ?? (await agents).get(thread.id) ?? null,
-      roomId: room.id,
-      threadId: thread.id,
-    };
-  }));
-  return topics.filter((topic): topic is ChannelTopic => topic !== null);
-}
-
 /** Runs every configured WeCom and Feishu account, and routes each conversation to its selected topic. */
 export class ChannelManager {
   private readonly wecom = new Map<string, AccountEntry<WecomChannel>>();
   private readonly feishu = new Map<string, AccountEntry<FeishuChannel>>();
   private readonly chains = new Map<string, Promise<void>>();
-  private readonly cardNotified = new Map<string, { text: string; at: number }>();
   private readonly botActionRuns = new Map<string, number>();
-  private readonly pendingDeliveries = new Map<string, { agentId: string; conversation: ChannelConversation }>();
-  private readonly roomDeliveries = new Map<string, RoomDelivery>();
+  private readonly replies: ChannelReplies;
   private syncQueue: Promise<void> = Promise.resolve();
   private started = false;
 
   constructor(
     private readonly host: BotsHost,
     private readonly relay: Relay,
-  ) {}
+  ) {
+    this.replies = new ChannelReplies(host, (route, text) =>
+      this.sendTextToChat(route.platform, route.account, route.externalChatId, text));
+  }
 
   async start(): Promise<void> {
     this.started = true;
     await migrateLegacyChannels();
     await this.sync();
     await this.migrateSubscriptions();
+    if (this.started) await this.replies.start();
   }
 
   async stop(): Promise<void> {
     this.started = false;
+    await this.replies.stop();
     for (const entry of this.wecom.values()) await entry.channel.shutdown();
     for (const entry of this.feishu.values()) entry.channel.stop();
     this.wecom.clear();
@@ -329,15 +139,26 @@ export class ChannelManager {
   }
 
   async save(input: SaveChannelInput): Promise<ChannelStatus> {
+    const previous = (await listChannelBindings()).find((entry) =>
+      entry.targetKind === input.targetKind && entry.targetId === input.targetId);
     await saveChannelBinding(input);
     await this.sync();
+    if (previous?.wecom && input.wecom !== undefined && input.wecom?.botId.trim() !== previous.wecom.botId) {
+      await this.replies.forget("wecom", previous.wecom.botId);
+    }
+    if (previous?.feishu && input.feishu !== undefined && input.feishu?.appId.trim() !== previous.feishu.appId) {
+      await this.replies.forget("feishu", previous.feishu.appId);
+    }
     await settle();
     return this.status(input.targetKind, input.targetId);
   }
 
   async remove(kind: ChannelTargetKind, id: string, platform: ChannelPlatform): Promise<ChannelStatus> {
+    const binding = (await listChannelBindings()).find((entry) => entry.targetKind === kind && entry.targetId === id);
+    const account = platform === "wecom" ? binding?.wecom?.botId : binding?.feishu?.appId;
     await removeChannelBinding(kind, id, platform);
     await this.sync();
+    if (account) await this.replies.forget(platform, account);
     await settle();
     return this.status(kind, id);
   }
@@ -379,102 +200,25 @@ export class ChannelManager {
     return { sent, skipped, errors };
   }
 
-  async notifyCardResult(agentId: string): Promise<void> {
-    if (!(await channelSubscriptionsForAgent(agentId)).length) return;
-    const paseo = this.host.requirePaseo();
-    const result = await paseo.agents.ref(agentId).waitForFinish(WAIT_MS).catch(() => null);
-    if (!result || result.status === "timeout" || result.status === "permission" || result.status === "error") return;
-    const text = result.lastMessage?.trim();
-    if (!text) return;
-    const page = await paseo.agents.ref(agentId).timeline.refetch({ direction: "tail", projection: "projected", limit: 80 }).catch(() => null);
-    const usedTool = page ? lastTurn(page.entries.map((entry) => entry.item as { type: string; name?: unknown })).tools.includes("bots/send_external_message") : false;
-    if (usedTool) return;
-    const previous = this.cardNotified.get(agentId);
-    if (previous?.text === text && Date.now() - previous.at < 60_000) return;
-    this.cardNotified.set(agentId, { text, at: Date.now() });
-    if (this.cardNotified.size > 200) {
-      const oldest = this.cardNotified.keys().next().value;
-      if (oldest) this.cardNotified.delete(oldest);
-    }
-    await this.notifyAgent(agentId, text);
-  }
-
-  /** Marks room members that started a turn while an external delivery is active. */
-  turnStarted(agentId: string): void {
-    for (const delivery of this.roomDeliveries.values()) {
-      if (delivery.members.has(agentId)) delivery.started.add(agentId);
+  async notifyCardResult(agentId: string, messageId: string): Promise<void> {
+    const targets = await channelSubscriptionsForAgent(agentId);
+    if (!targets.length) return;
+    const routes = targets.map(({ platform, account, externalChatId }) => ({
+      agentId, messageId, platform, account, externalChatId, skipExplicit: true,
+    }));
+    for (const route of routes) await this.replies.reserve(route);
+    const result = await this.host.requirePaseo().agents.ref(agentId).waitForFinish(WAIT_MS).catch(() => null);
+    if (result?.status === "idle") {
+      for (const route of routes) await this.replies.complete(route);
     }
   }
 
-  /** A turn that timed out or waited for permission still needs its final reply delivered. */
-  async turnEnded(agentId: string): Promise<void> {
-    await this.deliverRoomReply(agentId);
-    const pending = [...this.pendingDeliveries.values()].filter((entry) => entry.agentId === agentId);
-    if (!pending.length) return;
-    const paseo = this.host.paseo;
-    if (!paseo) return;
-    const page = await paseo.agents.ref(agentId).timeline.refetch({ direction: "tail", projection: "projected", limit: 80 }).catch(() => null);
-    const reply = page ? lastTurn(page.entries.map((entry) => entry.item as { type: string; name?: unknown; text?: unknown })).reply.trim() : "";
-    if (!reply) return;
-    for (const entry of pending) {
-      this.pendingDeliveries.delete(this.pendingKey(entry.agentId, entry.conversation.key));
-      await this.sendToConversation(entry.conversation, reply).catch((error: unknown) => console.warn("[paseo-bot-chat] couldn't deliver a finished turn", error));
-    }
+  async followRelay(source: string, prompts: string[], agentId: string, messageId: string, memberName: string) {
+    await this.replies.followRelay(source, prompts, agentId, messageId, memberName);
   }
 
-  /** A non-lead room member that answered this external message gets its own named push. */
-  private async deliverRoomReply(agentId: string): Promise<void> {
-    const deliveries = [...this.roomDeliveries.values()].filter((delivery) =>
-      delivery.members.has(agentId)
-      && delivery.started.has(agentId)
-      && !delivery.delivered.has(agentId)
-      && !(delivery.leadAgentId === agentId && delivery.waiting));
-    if (!deliveries.length) return;
-    const paseo = this.host.paseo;
-    if (!paseo) return;
-    const page = await paseo.agents.ref(agentId).timeline.refetch({ direction: "tail", projection: "projected", limit: 80 }).catch(() => null);
-    const last = page ? lastTurn(page.entries.map((entry) => entry.item as { type: string; name?: unknown; text?: unknown })) : { reply: "", tools: [] };
-    const fallback = last.reply.trim();
-    const usedTool = last.tools.includes("bots/send_external_message");
-    for (const delivery of deliveries) {
-      delivery.delivered.add(agentId);
-      if (usedTool || !fallback) continue;
-      const name = delivery.members.get(agentId) ?? "Bot";
-      await delivery.send(`🤖 ${name}\n${fallback}`).catch((error: unknown) => console.warn("[paseo-bot-chat] couldn't push a room member's reply", error));
-    }
-  }
-
-  private trackRoomDelivery(conversation: ChannelConversation, room: GroupChat, thread: GroupChat["threads"][number], values: BotSettingsValues, message: ChannelInbound): RoomDelivery {
-    const members = new Map<string, string>();
-    for (const member of thread.members) {
-      const bot = values.bots.find((entry) => entry.id === member.botId);
-      if (member.agentId && bot) members.set(member.agentId, bot.name);
-    }
-    const delivery: RoomDelivery = {
-      conversation,
-      roomId: room.id,
-      threadId: thread.id,
-      leadAgentId: null,
-      waiting: true,
-      members,
-      started: new Set(),
-      delivered: new Set(),
-      send: async (text) => {
-        try {
-          await this.sendToConversation(conversation, text);
-        } catch (error: unknown) {
-          console.warn("[paseo-bot-chat] external chat is unavailable; replying on the inbound message", error);
-          await message.reply(text);
-        }
-      },
-    };
-    const key = `${conversation.key}:${room.id}:${thread.id}`;
-    this.roomDeliveries.set(key, delivery);
-    const timer = setTimeout(() => {
-      if (this.roomDeliveries.get(key) === delivery) this.roomDeliveries.delete(key);
-    }, 10 * 60 * 1000);
-    timer.unref?.();
-    return delivery;
+  async turnEnded(agentId: string, turnId?: string | null, outcome?: "completed" | "failed" | "canceled"): Promise<void> {
+    await this.replies.finished(agentId, turnId, outcome);
   }
 
   private async restartTarget(kind: ChannelTargetKind, id: string): Promise<void> {
@@ -619,14 +363,18 @@ export class ChannelManager {
       `action: ${botAction.action}`,
       "请处理这个操作，并把结果作为回复发回原外部会话。",
     ].join("\n");
-    await paseo.agents.ref(botAction.agentId).send(prompt);
-    const result = await paseo.agents.ref(botAction.agentId).waitForFinish(2 * 60 * 1000).catch(() => null);
-    if (!result || result.status === "timeout" || result.status === "permission") {
-      await this.sendTextToChat(platform, account, action.conversationId, "已收到操作，但处理时间较长；完成后可在 Paseo 查看。");
-      return;
+    const messageId = inboundId(platform, account, action.conversationId, "action:" + action.id);
+    const route = { platform, account, externalChatId: action.conversationId, agentId: agent.id, messageId };
+    if (!await this.replies.reserve(route, true)) return;
+    try {
+      const handle = paseo.agents.ref(botAction.agentId);
+      await handle.send(prompt, queuedDelivery(messageId));
+      const result = await handle.waitForFinish(2 * 60 * 1000).catch(() => null);
+      if (result?.status === "idle" && await this.replies.complete(route)) return;
+      await this.sendTextToChat(platform, account, action.conversationId, "已收到操作，正在等待对应的处理结果。");
+    } finally {
+      this.replies.release(route);
     }
-    if (result.status === "error") throw new Error(result.error || "The bot stopped with an error.");
-    await this.sendTextToChat(platform, account, action.conversationId, result.lastMessage?.trim() || "已处理。");
   }
 
   private async sendTextToChat(platform: ChannelPlatform, account: string, chatId: string, text: string): Promise<void> {
@@ -826,7 +574,7 @@ export class ChannelManager {
     await message.reply(fallback);
   }
 
-  private async handleCardAction(platform: ChannelPlatform, account: string, binding: ChannelBinding, action: ChannelCardAction, key: string): Promise<string> {
+  private async handleCardAction(_platform: ChannelPlatform, _account: string, binding: ChannelBinding, action: ChannelCardAction, key: string): Promise<string> {
     const values = await this.host.values();
     if (!values) throw new Error("Bot Chat settings are not ready.");
     const { bot } = resolveTarget(values, binding);
@@ -840,7 +588,7 @@ export class ChannelManager {
     if (!conversation || conversation.botId !== (bot?.id ?? "global")) throw new Error("话题列表已失效，请重新发送 /topic。");
     const pageMatch = /^page:(\d+)$/.exec(action.actionKey);
     if (pageMatch) {
-      const menu = this.menuForConversation(values, conversation, Number(pageMatch[1]));
+      const menu = this.menuForConversation(conversation, Number(pageMatch[1]));
       await writeChannelConversation({ ...conversation, menuPage: menu.page, menuAt: new Date().toISOString() });
       if (!action.sendMenu || !(await action.sendMenu(menu))) throw new Error("无法翻页，请重新发送 /topics。");
       return "";
@@ -867,7 +615,7 @@ export class ChannelManager {
     return this.selectionMessage(topic, conversation);
   }
 
-  private menuForConversation(values: BotSettingsValues, conversation: ChannelConversation, page: number): ChannelMenu {
+  private menuForConversation(conversation: ChannelConversation, page: number): ChannelMenu {
     if (conversation.menuKind === "topics") {
       return buildMenu("topics", "选择话题", conversation.topics.map((topic) => `${topic.kind === "room" ? "群聊" : "私聊"} · ${topic.label}`), page);
     }
@@ -934,171 +682,157 @@ export class ChannelManager {
   private async sendToTopic(bot: Bot | null, values: BotSettingsValues, message: ChannelInbound, conversation: ChannelConversation, topic: ChannelTopic): Promise<void> {
     const paseo = this.host.requirePaseo();
     const text = outgoingText(message);
-    const messageId = `channel-${conversation.platform}-${message.id}`;
+    const messageId = inboundId(conversation.platform, conversation.account, conversation.externalChatId, message.id);
     const images = message.images ?? [];
     let agentId = topic.agentId;
-    let roomDelivery: RoomDelivery | null = null;
+    let primaryRoute: ReplyRoute | undefined;
+    const reserve = async (id: string, primary: boolean, memberName?: string, recipient = "direct") => {
+      const { platform, account, externalChatId } = conversation;
+      const route = { platform, account, externalChatId, agentId: id, messageId, recipient, memberName, skipExplicit: !primary };
+      if (!await this.replies.reserve(route, primary)) return false;
+      if (primary) primaryRoute = route;
+      return true;
+    };
+    try {
 
-    if (topic.kind === "new") {
-      if (!bot) throw new Error("这个话题没有可回复的 bot。");
-      agentId = await startChat(this.host, this.relay, bot, {
-        prompt: text,
-        title: `${platformLabel(conversation.platform)} · ${foldText(text, 40)}`,
-        labels: {
-          [CHANNEL_LABEL]: conversation.platform,
-          [CHANNEL_TARGET_LABEL]: targetKey(conversation.targetKind, conversation.targetId || bot.id),
-          [CHANNEL_CONVERSATION_LABEL]: conversation.externalChatId,
-        },
-        systemPromptSuffix: channelSystemSuffix(conversation.platform),
-        images,
-      });
-      await writeChannelConversation({
-        ...conversation,
-        selected: { ...topic, id: `chat:${agentId}`, label: foldText(text, 40), kind: "chat", agentId },
-      });
-      await this.subscribe(conversation, topic, agentId);
-    } else if (topic.kind === "room") {
-      const room = (values.groupChats ?? []).find((entry) => entry.id === topic.roomId);
-      const thread = room?.threads.find((entry) => entry.id === topic.threadId);
-      if (!room || !thread) {
-        await writeChannelConversation({ ...conversation, selected: null });
-        await this.showCurrentTopics(bot, values, message, { ...conversation, selected: null }, "这个话题已经不存在了，请重新选择。", topic.roomId ?? undefined);
-        return;
-      }
-      const task = thread.taskId ? (await listGroupTasks(room.id)).find((entry) => entry.id === thread.taskId && (!entry.threadId || entry.threadId === thread.id)) ?? null : null;
-      const taskMember = thread.taskId ? thread.members.find((member) => values.bots.some((entry) => entry.id === member.botId && !entry.archived)) : null;
-      const roomLead = thread.taskId ? (taskMember ? values.bots.find((entry) => entry.id === taskMember.botId) ?? null : null) : pickRoomBot(values, room);
-      if (!roomLead) throw new Error("这个群聊没有可回复的 bot。");
-      roomDelivery = this.trackRoomDelivery(conversation, room, thread, values, message);
-
-      const memberBots = room.members.flatMap((member) => {
-        if (thread.taskId && !thread.members.some((entry) => entry.botId === member.botId)) return [];
-        const memberBot = values.bots.find((entry) => entry.id === member.botId && !entry.archived);
-        return memberBot ? [memberBot] : [];
-      });
-      const everyone = mentionsEveryone(message.text);
-      const mentioned = everyone
-        ? memberBots.map((entry) => entry.id)
-        : mentionedBotIds(message.text, memberBots.map((entry) => ({ botId: entry.id, name: entry.name })), { includeEveryone: false });
-      const recipients = mentioned.length ? memberBots.filter((entry) => mentioned.includes(entry.id)) : [roomLead];
-      const primary = mentioned.length ? (recipients.find((entry) => entry.id === roomLead.id) ?? recipients[0]!) : roomLead;
-      const addressed = !everyone && mentioned.length ? recipients.map((entry) => entry.name) : undefined;
-
-      let primaryAgentId: string | null = null;
-      for (const recipient of recipients) {
-        const member = thread.members.find((entry) => entry.botId === recipient.id);
-        const prompt = groupPrompt({
-          chat: room,
-          self: recipient,
-          bots: values.bots,
-          history: [],
-          text,
-          recipients: addressed,
-          router: !mentioned.length && recipient.id === roomLead.id,
-          task: task ? { title: task.title, brief: task.brief } : null,
+      if (topic.kind === "new") {
+        if (!bot) throw new Error("这个话题没有可回复的 bot。");
+        const reservedId = newUuid();
+        if (!await reserve(reservedId, true)) return;
+        agentId = await startChat(this.host, this.relay, bot, {
+          agentId: reservedId, clientMessageId: messageId,
+          prompt: text,
+          title: `${platformLabel(conversation.platform)} · ${foldText(text, 40)}`,
+          labels: {
+            [CHANNEL_LABEL]: conversation.platform,
+            [CHANNEL_TARGET_LABEL]: targetKey(conversation.targetKind, conversation.targetId || bot.id),
+            [CHANNEL_CONVERSATION_LABEL]: conversation.externalChatId,
+          },
+          systemPromptSuffix: channelSystemSuffix(conversation.platform),
+          images,
         });
-        let recipientAgentId = member?.agentId ?? null;
-        if (!recipientAgentId) {
-          recipientAgentId = (await listRoomThreadAgents(this.host, room.id, recipient.id, room.threads.map((entry) => entry.id))).get(thread.id) ?? null;
+        await writeChannelConversation({
+          ...conversation,
+          selected: { ...topic, id: `chat:${agentId}`, label: foldText(text, 40), kind: "chat", agentId },
+        });
+        await this.subscribe(conversation, topic, agentId);
+      } else if (topic.kind === "room") {
+        const room = (values.groupChats ?? []).find((entry) => entry.id === topic.roomId);
+        const thread = room?.threads.find((entry) => entry.id === topic.threadId);
+        if (!room || !thread) {
+          await writeChannelConversation({ ...conversation, selected: null });
+          await this.showCurrentTopics(bot, values, message, { ...conversation, selected: null }, "这个话题已经不存在了，请重新选择。", topic.roomId ?? undefined);
+          return;
         }
-        if (recipientAgentId) {
-          const snapshot = await paseo.agents.ref(recipientAgentId).refresh().catch(() => null);
-          const agent = snapshot?.agent;
-          const threadLabel = agent?.labels?.[GROUP_THREAD_LABEL];
-          // Older room agents predate the thread label. Trust their thread member entry.
-          const rightThread = threadLabel === thread.id || (!threadLabel && (room.threads.length === 1 || recipientAgentId === member?.agentId));
-          if (!agent || agent.archivedAt || agent.labels?.[BOT_LABEL] !== recipient.id || agent.labels?.[GROUP_CHAT_LABEL] !== room.id || !rightThread) {
-            if (recipient.id === primary.id) {
-              await writeChannelConversation({ ...conversation, selected: null });
-              await this.showCurrentTopics(bot, values, message, { ...conversation, selected: null }, "这个话题里的 bot 会话已归档或不存在，请重新选择。", topic.roomId ?? undefined);
-              return;
-            }
-            recipientAgentId = null;
-          }
-        }
-        if (!recipientAgentId) {
-          recipientAgentId = await startChat(this.host, this.relay, recipient, {
-            prompt,
-            title: `${room.name} · ${thread.title || "未命名话题"}`,
-            labels: {
-              [GROUP_CHAT_LABEL]: room.id,
-              [GROUP_THREAD_LABEL]: thread.id,
-              [CHANNEL_LABEL]: conversation.platform,
-              [CHANNEL_TARGET_LABEL]: targetKey(conversation.targetKind, conversation.targetId || recipient.id),
-              [CHANNEL_CONVERSATION_LABEL]: conversation.externalChatId,
-            },
-            systemPromptSuffix: `${groupSystemPrompt(room, recipient, values.bots)}\n\n${channelSystemSuffix(conversation.platform)}`,
-            images,
-          });
-        } else {
-          await paseo.agents.ref(recipientAgentId).send(prompt, { messageId, activeTurnBehavior: "steer", ...(images.length ? { images } : {}) });
-        }
-        if (recipient.id === primary.id) primaryAgentId = recipientAgentId;
-        roomDelivery.members.set(recipientAgentId, recipient.name);
-        roomDelivery.started.add(recipientAgentId);
-        await this.subscribe(conversation, topic, recipientAgentId);
-      }
-      if (!primaryAgentId) {
-        await writeChannelConversation({ ...conversation, selected: null });
-        await this.showCurrentTopics(bot, values, message, { ...conversation, selected: null }, "这个话题里的 bot 会话已归档或不存在，请重新选择。", topic.roomId ?? undefined);
-        return;
-      }
-      agentId = primaryAgentId;
-      roomDelivery.leadAgentId = primaryAgentId;
-      if (topic.agentId !== primaryAgentId) await writeChannelConversation({ ...conversation, selected: { ...topic, agentId: primaryAgentId } });
-    } else {
-      const chatBot = topic.botId ? values.bots.find((entry) => entry.id === topic.botId && !entry.archived) ?? null : bot;
-      if (!chatBot) throw new Error("这个话题没有可回复的 bot。");
-      if (!agentId) {
-        await writeChannelConversation({ ...conversation, selected: null });
-        await this.showCurrentTopics(bot, values, message, { ...conversation, selected: null }, "这个聊天已经不存在了，请重新选择。");
-        return;
-      }
-      const snapshot = await paseo.agents.ref(agentId).refresh().catch(() => null);
-      const agent = snapshot?.agent;
-      if (!agent || agent.archivedAt || agent.labels?.[BOT_LABEL] !== chatBot.id || !ownedByConversation(agent.labels, conversation)) {
-        await writeChannelConversation({ ...conversation, selected: null });
-        await this.showCurrentTopics(bot, values, message, { ...conversation, selected: null }, "这个聊天已归档或不属于这个 bot，请重新选择。");
-        return;
-      }
-      await paseo.agents.ref(agentId).send(text, { messageId, activeTurnBehavior: "steer", ...(images.length ? { images } : {}) });
-      await this.subscribe(conversation, topic, agentId);
-    }
+        const task = thread.taskId ? (await listGroupTasks(room.id)).find((entry) => entry.id === thread.taskId && (!entry.threadId || entry.threadId === thread.id)) ?? null : null;
+        const taskMember = thread.taskId ? thread.members.find((member) => values.bots.some((entry) => entry.id === member.botId && !entry.archived)) : null;
+        const roomLead = thread.taskId ? (taskMember ? values.bots.find((entry) => entry.id === taskMember.botId) ?? null : null) : pickRoomBot(values, room);
+        if (!roomLead) throw new Error("这个群聊没有可回复的 bot。");
 
-    const result = await paseo.agents.ref(agentId!).waitForFinish(WAIT_MS).catch(() => null);
-    if (!result) {
-      if (roomDelivery) roomDelivery.waiting = false;
-      if (!roomDelivery) await this.queuePending(agentId!, conversation);
-      await message.reply("还在处理中，完成后可在 Paseo 的 Bot Chat 里查看。");
-      return;
-    }
-    if (result.status === "timeout") {
-      if (roomDelivery) roomDelivery.waiting = false;
-      if (!roomDelivery) await this.queuePending(agentId!, conversation);
-      await message.reply("还在处理中，完成后可在 Paseo 的 Bot Chat 里查看。");
-      return;
-    }
-    if (result.status === "permission") {
-      if (roomDelivery) roomDelivery.waiting = false;
-      if (!roomDelivery) await this.queuePending(agentId!, conversation);
-      await message.reply("需要先在 Paseo 里处理权限确认，然后我会继续。");
-      return;
-    }
-    if (result.status === "error") {
-      if (roomDelivery) roomDelivery.waiting = false;
-      throw new Error(result.error || "The bot stopped with an error.");
-    }
-    if (roomDelivery) {
-      const reply = result.lastMessage?.trim();
-      if (reply && agentId && !roomDelivery.delivered.has(agentId)) {
-        roomDelivery.delivered.add(agentId);
-        const name = roomDelivery.members.get(agentId) ?? "Bot";
-        await message.reply(`🤖 ${name}\n${reply}`);
+        const memberBots = room.members.flatMap((member) => {
+          if (thread.taskId && !thread.members.some((entry) => entry.botId === member.botId)) return [];
+          const memberBot = values.bots.find((entry) => entry.id === member.botId && !entry.archived);
+          return memberBot ? [memberBot] : [];
+        });
+        const everyone = mentionsEveryone(message.text);
+        const mentioned = everyone
+          ? memberBots.map((entry) => entry.id)
+          : mentionedBotIds(message.text, memberBots.map((entry) => ({ botId: entry.id, name: entry.name })), { includeEveryone: false });
+        const recipients = mentioned.length ? memberBots.filter((entry) => mentioned.includes(entry.id)) : [roomLead];
+        const primary = mentioned.length ? (recipients.find((entry) => entry.id === roomLead.id) ?? recipients[0]!) : roomLead;
+        const addressed = !everyone && mentioned.length ? recipients.map((entry) => entry.name) : undefined;
+
+        let primaryAgentId: string | null = null;
+        for (const recipient of recipients) {
+          const member = thread.members.find((entry) => entry.botId === recipient.id);
+          const prompt = groupPrompt({
+            chat: room,
+            self: recipient,
+            bots: values.bots,
+            history: [],
+            text,
+            recipients: addressed,
+            router: !mentioned.length && recipient.id === roomLead.id,
+            task: task ? { title: task.title, brief: task.brief } : null,
+          });
+          let recipientAgentId = member?.agentId ?? null;
+          if (!recipientAgentId) {
+            recipientAgentId = (await listRoomThreadAgents(this.host, room.id, recipient.id, room.threads.map((entry) => entry.id))).get(thread.id) ?? null;
+          }
+          if (recipientAgentId) {
+            const snapshot = await paseo.agents.ref(recipientAgentId).refresh().catch(() => null);
+            const agent = snapshot?.agent;
+            const threadLabel = agent?.labels?.[GROUP_THREAD_LABEL];
+            // Older room agents predate the thread label. Trust their thread member entry.
+            const rightThread = threadLabel === thread.id || (!threadLabel && (room.threads.length === 1 || recipientAgentId === member?.agentId));
+            if (!agent || agent.archivedAt || agent.labels?.[BOT_LABEL] !== recipient.id || agent.labels?.[GROUP_CHAT_LABEL] !== room.id || !rightThread) {
+              if (recipient.id === primary.id) {
+                await writeChannelConversation({ ...conversation, selected: null });
+                await this.showCurrentTopics(bot, values, message, { ...conversation, selected: null }, "这个话题里的 bot 会话已归档或不存在，请重新选择。", topic.roomId ?? undefined);
+                return;
+              }
+              recipientAgentId = null;
+            }
+          }
+          const targetId = recipientAgentId ?? newUuid();
+          if (!await reserve(targetId, recipient.id === primary.id, recipient.name, "room:" + recipient.id)) {
+            // A platform retry can have unsent secondary members.
+            if (recipient.id === primary.id) primaryAgentId = recipientAgentId ?? topic.agentId;
+            continue;
+          }
+          if (!recipientAgentId) {
+            recipientAgentId = await startChat(this.host, this.relay, recipient, {
+              agentId: targetId, clientMessageId: messageId,
+              prompt,
+              title: `${room.name} · ${thread.title || "未命名话题"}`,
+              labels: {
+                [GROUP_CHAT_LABEL]: room.id,
+                [GROUP_THREAD_LABEL]: thread.id,
+                [CHANNEL_LABEL]: conversation.platform,
+                [CHANNEL_TARGET_LABEL]: targetKey(conversation.targetKind, conversation.targetId || recipient.id),
+                [CHANNEL_CONVERSATION_LABEL]: conversation.externalChatId,
+              },
+              systemPromptSuffix: `${groupSystemPrompt(room, recipient, values.bots)}\n\n${channelSystemSuffix(conversation.platform)}`,
+              images,
+            });
+          } else {
+            await paseo.agents.ref(recipientAgentId).send(prompt, queuedDelivery(messageId, { images }));
+          }
+          if (recipient.id === primary.id) primaryAgentId = recipientAgentId;
+          await this.subscribe(conversation, topic, recipientAgentId);
+        }
+        if (!primaryAgentId) return;
+        agentId = primaryAgentId;
+        if (topic.agentId !== primaryAgentId) await writeChannelConversation({ ...conversation, selected: { ...topic, agentId: primaryAgentId } });
+      } else {
+        const chatBot = topic.botId ? values.bots.find((entry) => entry.id === topic.botId && !entry.archived) ?? null : bot;
+        if (!chatBot) throw new Error("这个话题没有可回复的 bot。");
+        if (!agentId) {
+          await writeChannelConversation({ ...conversation, selected: null });
+          await this.showCurrentTopics(bot, values, message, { ...conversation, selected: null }, "这个聊天已经不存在了，请重新选择。");
+          return;
+        }
+        const snapshot = await paseo.agents.ref(agentId).refresh().catch(() => null);
+        const agent = snapshot?.agent;
+        if (!agent || agent.archivedAt || agent.labels?.[BOT_LABEL] !== chatBot.id || !ownedByConversation(agent.labels, conversation)) {
+          await writeChannelConversation({ ...conversation, selected: null });
+          await this.showCurrentTopics(bot, values, message, { ...conversation, selected: null }, "这个聊天已归档或不属于这个 bot，请重新选择。");
+          return;
+        }
+        if (!await reserve(agentId, true)) return;
+        await paseo.agents.ref(agentId).send(text, queuedDelivery(messageId, { images }));
+        await this.subscribe(conversation, topic, agentId);
       }
-      roomDelivery.waiting = false;
-      return;
+
+      if (!primaryRoute) return;
+      const result = await paseo.agents.ref(primaryRoute.agentId).waitForFinish(WAIT_MS).catch(() => null);
+      if (result?.status === "idle" && await this.replies.complete(primaryRoute, (body) => message.reply(body))) return;
+      await message.reply(result?.status === "permission"
+        ? "需要先在 Paseo 里处理权限确认，然后我会继续。"
+        : "还在处理中，完成后可在 Paseo 的 Bot Chat 里查看。");
+    } finally {
+      if (primaryRoute) this.replies.release(primaryRoute);
     }
-    await message.reply(result.lastMessage?.trim() || "已完成。");
   }
 
   private async subscribe(conversation: ChannelConversation, topic: ChannelTopic, agentId: string): Promise<void> {
@@ -1114,19 +848,6 @@ export class ChannelManager {
     });
   }
 
-  private async queuePending(agentId: string, conversation: ChannelConversation): Promise<void> {
-    this.pendingDeliveries.set(this.pendingKey(agentId, conversation.key), { agentId, conversation });
-  }
-
-  private pendingKey(agentId: string, conversationKey: string): string {
-    return `${agentId}\0${conversationKey}`;
-  }
-
-  private async sendToConversation(conversation: ChannelConversation, text: string): Promise<void> {
-    await this.sendTextToChat(conversation.platform, conversation.account, conversation.externalChatId, text);
-  }
-
-  /** Existing conversations had a selection before subscriptions existed; keep those notifications alive. */
   private async migrateSubscriptions(): Promise<void> {
     for (const conversation of await listChannelConversations()) {
       const topic = conversation.selected;

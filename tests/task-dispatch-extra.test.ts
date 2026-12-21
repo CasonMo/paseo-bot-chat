@@ -264,3 +264,42 @@ describe("task dispatcher resilience", () => {
     await slowService.stop();
   });
 });
+
+const afterIdle = async () => {
+  const f = await fixture({ sourceAgentId: null });
+  const service = new TaskDispatcher(f.host, null as never, { start: f.start, autoStart: false });
+  await service.sync();
+  const run = (await listGroupTasks())[0]!.runs[0]!;
+  f.agents.get(run.agentId)!.status = "idle";
+  f.turns.set(run.agentId, [{ turnId: "task-turn", replies: ["Partial"] }]);
+  await service.sync();
+  const polled = (await listGroupTasks())[0]!.runs[0]!;
+  expect(polled.resultTurnId).toBe("task-turn");
+  expect(polled.state).toBe("finished");
+  return { service, f, run };
+};
+it.each(["canceled", "failed"] as const)("late %s for the exact task turn should win over idle inference", async (kind) => {
+  const { service, run } = await afterIdle();
+  const outcome = kind === "failed" ? { kind, error: { message: "demo failure" } } : { kind, reason: "user" };
+  await service.finished({ agent: { id: run.agentId }, turnId: "task-turn", outcome });
+  await service.stop();
+  const current = (await listGroupTasks())[0]!.runs[0]!;
+  expect(current.state).toBe(kind);
+});
+it("a later unrelated event must not modify that task", async () => {
+  const { service, run } = await afterIdle();
+  await service.finished({ agent: { id: run.agentId }, turnId: "unrelated-turn", outcome: { kind: "canceled", reason: "user" } });
+  await service.stop();
+  expect((await listGroupTasks())[0]!.runs[0]!.state).toEqual("finished");
+});
+it("callback before polling should record cancel", async () => {
+  const f = await fixture({ sourceAgentId: null });
+  const service = new TaskDispatcher(f.host, null as never, { start: f.start, autoStart: false });
+  await service.sync();
+  const run = (await listGroupTasks())[0]!.runs[0]!;
+  await service.finished({ agent: { id: run.agentId }, turnId: "task-turn", outcome: { kind: "canceled", reason: "user" } });
+  f.agents.get(run.agentId)!.status = "idle";
+  await service.sync();
+  await service.stop();
+  expect((await listGroupTasks())[0]!.runs[0]!.state).toBe("canceled");
+});

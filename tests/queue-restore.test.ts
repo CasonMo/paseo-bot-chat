@@ -1,8 +1,9 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { readChatQueue, subscribeChatQueue, writeChatQueue } from "../server/chat-queue";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { pluginDataPath } from "../server/bot-home";
+import { putChatQueue, readChatQueue, readQueueSnapshot, subscribeChatQueue, watchChatQueue, writeChatQueue } from "../server/chat-queue";
 import { chatQueuePutRpc, chatQueueWatchRpc, type ChatQueueItem } from "../shared/rpc";
 
 let home: string;
@@ -70,4 +71,58 @@ describe("room queue restore through the real RPC schemas and host store", () =>
     ]);
     expect(chatQueueWatchRpc.event.parse({ items: [] })).toEqual({ items: [] });
   });
+});
+
+it("rejects stale versioned and unversioned writes even after a queue was deleted", async () => {
+  const key = "shared";
+  await writeChatQueue(key, [base("legacy")]);
+  const initial = await readQueueSnapshot(key);
+  const writes = await Promise.all(["a", "b"].map((id) =>
+    putChatQueue(key, [...initial.items, base(id)], id, initial.revision),
+  ));
+  const revision = initial.revision + 1;
+  expect(writes).toEqual([
+    { ok: true, revision },
+    { ok: false, items: [base("legacy"), base("a")], revision },
+  ]);
+  expect(await putChatQueue(key, [], "clear", revision)).toEqual({ ok: true, revision: revision + 1 });
+  expect(await putChatQueue(key, [base("late")], "late", revision)).toEqual({ ok: false, items: [], revision: revision + 1 });
+  await expect(writeChatQueue(key, [base("legacy")])).rejects.toThrow("Reopen");
+  expect(await readQueueSnapshot(key)).toEqual({ items: [], revision: revision + 1 });
+});
+
+it("retries a failed initial subscription push without advancing the revision", async () => {
+  const controller = new AbortController();
+  const push = vi.fn(async (_event: unknown) => {}).mockRejectedValueOnce(new Error("offline"));
+  await writeChatQueue("retry", [base("a")]);
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    watchChatQueue("retry", controller.signal, push);
+    await vi.waitFor(() => expect(push).toHaveBeenCalledTimes(1));
+    await vi.advanceTimersByTimeAsync(3000);
+    await vi.waitFor(() => expect(push).toHaveBeenCalledTimes(2));
+    expect(push).toHaveBeenLastCalledWith({ items: [base("a")], revision: 1 });
+  } finally {
+    controller.abort();
+    vi.useRealTimers();
+  }
+});
+
+it("keeps a failed read distinct from an empty queue and retries the first snapshot", async () => {
+  const controller = new AbortController();
+  const push = vi.fn(async (_event: unknown) => {});
+  await mkdir(pluginDataPath(), {recursive: true});
+  const path = join(pluginDataPath(), "chat-queues.json");
+  await writeFile(path, "{");
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    watchChatQueue("retry", controller.signal, push);
+    await vi.waitFor(() => expect(push).toHaveBeenCalledWith({ items: [], unavailable: true }));
+    await writeFile(path, JSON.stringify({queues: {retry: [base("kept")]}}));
+    await vi.advanceTimersByTimeAsync(3000);
+    await vi.waitFor(() => expect(push).toHaveBeenLastCalledWith({ items: [base("kept")], revision: 0 }));
+  } finally {
+    controller.abort();
+    vi.useRealTimers();
+  }
 });

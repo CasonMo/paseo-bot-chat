@@ -1,6 +1,6 @@
 import type { PluginHookEvents } from "@getpaseo/plugin/server";
 import { redactSecrets } from "../shared/activity";
-import { BOT_LABEL, GROUP_CHAT_LABEL, GROUP_THREAD_LABEL, type BotSettingsValues, type GroupChat, type GroupChatThread } from "../shared/bot";
+import { BOT_LABEL, GROUP_CHAT_LABEL, GROUP_THREAD_LABEL, type GroupChat, type GroupChatThread } from "../shared/bot";
 import { groupPrompt, groupSystemPrompt } from "../shared/group-chat";
 import { TASK_RUN_CARD, type GroupTask, type GroupTaskRun } from "../shared/group-tasks";
 import { findRoomThreadAgents, startChat } from "./chats";
@@ -105,7 +105,10 @@ export class TaskDispatcher {
         await this.refresh(task, run, adopt);
       } else if (run.state === "finished" && !run.result && run.resultTurnId) {
         const result = await this.answerForTurn(run.agentId, run.resultTurnId);
-        if (result) adopt(await this.transition(task.id, run.id, ["finished"], { result, deliveryError: null }));
+        if (result) adopt(await changeGroupTaskRun(task.id, run.id, (current) => {
+          if (current.hidden || current.state !== "finished" || current.result || current.resultTurnId !== run.resultTurnId) return null;
+          return { result, deliveryError: null };
+        }));
       }
       const latestRun = latestTask.runs.find((entry) => entry.id === run.id);
       if (latestRun && !latestRun.hidden && latestRun.noticeVersion > latestRun.deliveredVersion) {
@@ -194,14 +197,14 @@ export class TaskDispatcher {
       adopt(await this.transition(task.id, run.id, ["running", "permission"], { state: "failed", error: "The task chat was archived." }));
     } else if (agent.pendingPermissions?.length) {
       if (run.state !== "permission") adopt(await this.transition(task.id, run.id, ["running"], { state: "permission" }));
-    } else if (agent.status === "running" || agent.status === "initializing") {
+    } else if (agent.status === "running" || agent.status === "initializing" || !!agent.activeTurn) {
       if (run.state !== "running") adopt(await this.transition(task.id, run.id, ["permission"], { state: "running" }));
     } else if (agent.status === "error") {
       adopt(await this.transition(task.id, run.id, ["running", "permission"], { state: "failed", error: redactSecrets(agent.lastError || "The task stopped with an error.").slice(0, 1000) }));
     } else if (agent.status === "idle") {
       const latest = await this.latestAnswer(run.agentId);
       adopt(await this.transition(task.id, run.id, ["running", "permission"], {
-        state: "finished", result: latest.result, resultTurnId: latest.turnId, error: null,
+        state: "finished", inferredFinish: true, result: latest.result, resultTurnId: latest.turnId, error: null,
       }));
     }
   }
@@ -211,8 +214,10 @@ export class TaskDispatcher {
       .refetch({ direction: "tail", projection: "projected", limit: 1, wholeTurns: true });
     if (page.error) throw new Error(page.error);
     const entries = (page.entries ?? []) as unknown as TimelineEntryLike[];
-    const reply = [...entries].reverse().find((entry) => entry.item?.type === "assistant_message" && typeof entry.item.text === "string" && entry.item.text.trim());
-    const turnId = [...entries].reverse().find((entry) => typeof entry.turnId === "string" && entry.turnId)?.turnId ?? null;
+    const newest = [...entries].reverse();
+    const turnId = newest.find((entry) => entry.turnId)?.turnId ?? null;
+    const reply = newest.find((entry) => (entry.turnId ?? null) === turnId &&
+      entry.item?.type === "assistant_message" && typeof entry.item.text === "string" && entry.item.text.trim());
     return { result: reply ? String(reply.item?.text ?? "").trim().slice(0, 4000) : null, turnId: turnId ?? null };
   }
 
@@ -245,26 +250,35 @@ export class TaskDispatcher {
     const task = (await listGroupTasks()).find((entry) => entry.runs.some((run) => run.agentId === event.agent.id));
     const run = task?.runs.find((entry) => entry.agentId === event.agent.id);
     if (!task || !run) return;
-    if (ACTIVE.includes(run.state)) {
-      const result = event.outcome.kind === "completed" && event.turnId ? await this.answerForTurn(run.agentId, event.turnId).catch(() => null) : null;
-      const state = event.outcome.kind === "completed" ? "finished" : event.outcome.kind === "failed" ? "failed" : "canceled";
-      const error = event.outcome.kind === "failed" ? redactSecrets(event.outcome.error.message).slice(0, 1000) : null;
-      await this.transition(task.id, run.id, ACTIVE, { state, result, resultTurnId: event.outcome.kind === "completed" ? event.turnId : null, error });
-    } else if (run.state === "finished" && !run.result && event.outcome.kind === "completed" && event.turnId) {
-      // An idle check may have finished this run before the answer landed and
-      // before the hook named its turn. Record that exact turn only; a later,
-      // unrelated turn must not replace an already completed result.
-      if (!run.resultTurnId) {
-        const result = await this.answerForTurn(run.agentId, event.turnId).catch(() => null);
-        await changeGroupTaskRun(task.id, run.id, (current) => {
-          if (current.state !== "finished" || current.result || current.resultTurnId) return null;
-          return { resultTurnId: event.turnId!, ...(result ? { result } : {}) };
-        });
-      } else if (run.resultTurnId === event.turnId) {
-        const result = await this.answerForTurn(run.agentId, event.turnId).catch(() => null);
-        if (result) await this.transition(task.id, run.id, ["finished"], { result });
+    const { outcome, turnId } = event;
+    const result = outcome.kind === "completed" && turnId && !run.result
+      ? await this.answerForTurn(run.agentId, turnId).catch(() => null)
+      : null;
+    // Recheck under the ledger lock. Polling can finish between lookup and commit.
+    await changeGroupTaskRun(task.id, run.id, (current) => {
+      if (current.hidden) return null;
+      if (!ACTIVE.includes(current.state)) {
+        if (current.state !== "finished" || !turnId) return null;
+        if (current.resultTurnId && current.resultTurnId !== turnId) return null;
+        // Polling may have observed idle before the first tagged row arrived.
+        // Only the first definitive callback can correct an inferred finish.
+        if (!current.inferredFinish) {
+          if (outcome.kind !== "completed" || current.result) return null;
+          if (!result && current.resultTurnId === turnId) return null;
+        }
       }
-    }
+      if (outcome.kind === "completed") {
+        return {
+          state: "finished", inferredFinish: false, resultTurnId: turnId,
+          result: result ?? current.result, error: null,
+        };
+      }
+      return {
+        state: outcome.kind === "failed" ? "failed" : "canceled",
+        inferredFinish: false, result: null, resultTurnId: null,
+        error: outcome.kind === "failed" ? redactSecrets(outcome.error.message).slice(0, 1000) : null,
+      };
+    });
     await this.publish(task.id, run.id).catch((error: unknown) => console.warn("paseo-bot-chat: task result will be retried", error));
   }
 
