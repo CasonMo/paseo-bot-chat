@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { ComposerAttachment } from "../shared/attachments";
 import {
-  activeTurnBehaviorFor,
+  agentHasActiveWork,
   applyCommand,
+  canDrainAgentQueue,
   commandQuery,
   composerDraftKey,
   contextUsage,
@@ -15,8 +16,6 @@ import {
   parseDrafts,
   parseSendBehavior,
   resolveActiveSendBehavior,
-  resolveAlternateAction,
-  resolveDefaultAction,
   resolveEnterKey,
   resolveMaxInputHeight,
   resolvePrimaryAction,
@@ -41,33 +40,16 @@ describe("send behaviour", () => {
     expect(parseSendBehavior(JSON.stringify({ sendBehavior: "bogus" }))).toBe("steer");
   });
 
-  it("never queues behind a pending permission", () => {
-    expect(resolveActiveSendBehavior("queue", true)).toBe("interrupt");
+  it("always queues human sends, including behind a pending permission", () => {
+    expect(resolveActiveSendBehavior("interrupt", false)).toBe("queue");
+    expect(resolveActiveSendBehavior("steer", true)).toBe("queue");
     expect(resolveActiveSendBehavior("queue", false)).toBe("queue");
-    expect(resolveActiveSendBehavior("steer", true)).toBe("steer");
+    expect(resolveActiveSendBehavior("queue", true)).toBe("queue");
   });
 
-  it("maps the setting to the daemon's activeTurnBehavior", () => {
-    expect(activeTurnBehaviorFor("steer")).toBe("steer");
-    expect(activeTurnBehaviorFor("interrupt")).toBe("interrupt");
-    expect(activeTurnBehaviorFor("queue")).toBe("interrupt");
-  });
-
-  it("resolves default and alternate actions like Paseo", () => {
-    expect(resolveDefaultAction({ behavior: "steer", running: true, canQueue: true })).toBe("send");
-    expect(resolveDefaultAction({ behavior: "queue", running: true, canQueue: true })).toBe("queue");
-    expect(resolveDefaultAction({ behavior: "queue", running: false, canQueue: true })).toBe("send");
-    expect(resolveAlternateAction({ behavior: "steer", running: true, canQueue: true })).toBe("queue");
-    expect(resolveAlternateAction({ behavior: "steer", running: false, canQueue: true })).toBe("queue");
-    expect(resolveAlternateAction({ behavior: "queue", running: true, canQueue: true })).toBe("send");
-  });
-
-  it("labels the submit button", () => {
-    expect(submitAccessibilityLabel({ canPressLoading: false, behavior: "steer", running: false })).toBe("Send message");
-    expect(submitAccessibilityLabel({ canPressLoading: false, behavior: "steer", running: true })).toBe("Send and steer");
-    expect(submitAccessibilityLabel({ canPressLoading: false, behavior: "interrupt", running: true })).toBe("Send and interrupt");
-    expect(submitAccessibilityLabel({ canPressLoading: false, behavior: "queue", running: true })).toBe("Queue message");
-    expect(submitAccessibilityLabel({ canPressLoading: true, behavior: "queue", running: true })).toBe("Interrupt agent");
+  it("labels the submit button without ever offering to interrupt", () => {
+    expect(submitAccessibilityLabel({ busy: false })).toBe("Send message");
+    expect(submitAccessibilityLabel({ busy: true })).toBe("Queue message");
   });
 
   it("hides the send button when empty and idle", () => {
@@ -75,6 +57,8 @@ describe("send behaviour", () => {
     expect(resolvePrimaryAction({ hasContent: true, running: false, loading: false })).toBe("send");
     expect(resolvePrimaryAction({ hasContent: false, running: true, loading: false })).toBe("active");
     expect(resolvePrimaryAction({ hasContent: false, running: false, loading: true })).toBe("send");
+    // Loading never turns the button into Stop.
+    expect(resolvePrimaryAction({ hasContent: false, running: true, loading: true })).toBe("send");
   });
 });
 
@@ -116,11 +100,24 @@ describe("queue", () => {
   });
 
   it("drains only when idle with nothing in flight", () => {
-    expect(shouldDrainQueue({ running: false, queued: 1, inFlight: false, hasAgent: true })).toBe(true);
-    expect(shouldDrainQueue({ running: true, queued: 1, inFlight: false, hasAgent: true })).toBe(false);
-    expect(shouldDrainQueue({ running: false, queued: 1, inFlight: true, hasAgent: true })).toBe(false);
-    expect(shouldDrainQueue({ running: false, queued: 0, inFlight: false, hasAgent: true })).toBe(false);
-    expect(shouldDrainQueue({ running: false, queued: 1, inFlight: false, hasAgent: false })).toBe(false);
+    expect(shouldDrainQueue({ busy: false, queued: 1, inFlight: false, hasAgent: true })).toBe(true);
+    expect(shouldDrainQueue({ busy: true, queued: 1, inFlight: false, hasAgent: true })).toBe(false);
+    expect(shouldDrainQueue({ busy: false, queued: 1, inFlight: true, hasAgent: true })).toBe(false);
+    expect(shouldDrainQueue({ busy: false, queued: 0, inFlight: false, hasAgent: true })).toBe(false);
+    expect(shouldDrainQueue({ busy: false, queued: 1, inFlight: false, hasAgent: false })).toBe(false);
+  });
+
+  it("treats active turns, permissions and unknown snapshots as busy", () => {
+    expect(agentHasActiveWork({ status: "running" })).toBe(true);
+    expect(agentHasActiveWork({ status: "initializing" })).toBe(true);
+    expect(agentHasActiveWork({ status: "idle", activeTurn: { turnId: "t1" } })).toBe(true);
+    expect(agentHasActiveWork({ status: "idle", pendingPermissions: [{}] })).toBe(true);
+    expect(agentHasActiveWork({ status: "idle" })).toBe(false);
+    expect(canDrainAgentQueue({ status: "idle" })).toBe(true);
+    expect(canDrainAgentQueue({ status: "idle", activeTurn: { turnId: "t1" } })).toBe(false);
+    expect(canDrainAgentQueue(null)).toBe(false);
+    expect(canDrainAgentQueue({ status: "idle" }, { syncFailed: true })).toBe(false);
+    expect(canDrainAgentQueue({ status: "idle" }, { known: false })).toBe(false);
   });
 });
 

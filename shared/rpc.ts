@@ -489,12 +489,23 @@ export const ChatQueueItemSchema = z.object({
   attachments: z.array(QueueAttachmentSchema).max(20),
   quote: z.object({ text: z.string().max(100_000), role: z.enum(["user", "assistant"]) }).nullable().optional(),
   targets: z.array(z.string().min(1).max(200)).max(100).optional(),
+  /** The rendered per-member prompt, reused so a retried delivery keeps the same request fingerprint. */
+  prompts: z.record(z.string().min(1).max(200), z.string().max(200_000)).optional(),
+  /** A private queue item held after an explicit Stop until the user resumes it. */
+  paused: z.boolean().optional(),
+  /** Room members whose delivery is held after an explicit Stop on that member. */
+  pausedTargets: z.array(z.string().min(1).max(200)).max(100).optional(),
 });
 export type ChatQueueItem = z.infer<typeof ChatQueueItemSchema>;
 
 export const chatQueuePutRpc = defineRpc({
   name: "bots.chat-queue.put",
-  input: z.object({ key: QueueKey, items: z.array(ChatQueueItemSchema).max(50) }),
+  input: z.object({
+    key: QueueKey,
+    items: z.array(ChatQueueItemSchema).max(50),
+    /** Optional client mutation id echoed by the host so a surface can recognize its own write. */
+    mutationId: z.string().min(1).max(200).optional(),
+  }),
   output: z.object({ ok: z.boolean() }),
 });
 
@@ -502,5 +513,5 @@ export const chatQueuePutRpc = defineRpc({
 export const chatQueueWatchRpc = defineSubscription({
   name: "bots.chat-queue.watch",
   input: z.object({ key: QueueKey }),
-  event: z.object({ items: z.array(ChatQueueItemSchema) }),
+  event: z.object({ items: z.array(ChatQueueItemSchema).max(50), mutationId: z.string().min(1).max(200).optional() }),
 });

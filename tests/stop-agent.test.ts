@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { stopAgent } from "../client/stop-agent";
-import { queueDrainAfterRunning, shouldDrainQueue } from "../client/chat/composer/logic";
+import { shouldDrainQueue } from "../client/chat/composer/logic";
 import { isQueuePaused, setQueuePaused, subscribeQueuePause } from "../client/chat/composer/queue-pause";
 
 describe("stopping a bot through public Paseo APIs", () => {
@@ -17,13 +17,8 @@ describe("stopping a bot through public Paseo APIs", () => {
     expect(changed).toHaveBeenCalledTimes(1);
   });
   it("keeps queued messages paused throughout a user stop until explicitly resumed", () => {
-    let state = queueDrainAfterRunning("stopped", true);
-    expect(state).toBe("stopped");
-    state = queueDrainAfterRunning(state, false);
-    expect(shouldDrainQueue({ running: false, queued: 2, inFlight: state !== "idle", hasAgent: true })).toBe(false);
-    expect(queueDrainAfterRunning("awaiting", true)).toBe("idle");
-    expect(queueDrainAfterRunning("paused", true)).toBe("idle");
-    expect(shouldDrainQueue({ running: false, queued: 2, inFlight: false, hasAgent: true })).toBe(true);
+    expect(shouldDrainQueue({ busy: true, queued: 2, inFlight: false, hasAgent: true })).toBe(false);
+    expect(shouldDrainQueue({ busy: false, queued: 2, inFlight: false, hasAgent: true })).toBe(true);
   });
   const setup = (status: string, permissions: { id: string }[] = []) => {
     const handle = { refresh: vi.fn().mockResolvedValue({ agent: { status, pendingPermissions: permissions } }), reload: vi.fn(), respondToPermission: vi.fn() };
@@ -63,5 +58,51 @@ describe("stopping a bot through public Paseo APIs", () => {
     const { api, handle } = setup("idle");
     handle.refresh.mockResolvedValue(null);
     await expect(stopAgent(api, "missing")).rejects.toThrow("no longer available");
+  });
+
+  const running = (turnId: string | null, permissionId: string | null) => ({
+    agent: { status: "running", activeTurn: turnId ? { turnId } : null, pendingPermissions: permissionId ? [{ id: permissionId }] : [] },
+  });
+
+  it("denies the confirmed permission when the turn and permission snapshot still match", async () => {
+    const handle = { refresh: vi.fn().mockResolvedValue(running("one", "first")), reload: vi.fn(), respondToPermission: vi.fn() };
+    const api = { agents: { ref: () => handle } } as never;
+    await expect(stopAgent(api, "agent", { turnId: "one", permissionIds: ["first"] })).resolves.toEqual({ stopped: true });
+    expect(handle.respondToPermission).toHaveBeenCalledWith({ requestId: "first", response: { behavior: "deny", interrupt: true, message: "Interrupted by the user." } });
+  });
+
+  it.each([
+    ["same turn, different permission", running("one", "two"), { turnId: "one", permissionIds: ["first"] }],
+    ["new permission after the dialog", running("one", "late"), { turnId: "one", permissionIds: [] }],
+    ["new turn after an unknown turn id", running("two", null), { turnId: null, permissionIds: [] }],
+    ["confirmed permission replaced without a turn id", running(null, "two"), { turnId: null, permissionIds: ["first"] }],
+  ] as const)("refuses a stale Stop confirmation: %s", async (_name, snapshot, expected) => {
+    const handle = { refresh: vi.fn().mockResolvedValue(snapshot), reload: vi.fn(), respondToPermission: vi.fn() };
+    const api = { agents: { ref: () => handle } } as never;
+    await expect(stopAgent(api, "agent", expected)).resolves.toEqual({ stopped: false, reason: "changed" });
+    expect(handle.respondToPermission).not.toHaveBeenCalled();
+    expect(handle.reload).not.toHaveBeenCalled();
+  });
+
+  it("does not reload after a deny race that reveals a different permission", async () => {
+    const handle = {
+      refresh: vi.fn().mockResolvedValueOnce(running("one", "first")).mockResolvedValueOnce(running("one", "second")),
+      reload: vi.fn(),
+      respondToPermission: vi.fn().mockRejectedValue(new Error("resolved")),
+    };
+    const api = { agents: { ref: () => handle } } as never;
+    await expect(stopAgent(api, "agent", { turnId: "one", permissionIds: ["first"] })).resolves.toEqual({ stopped: false, reason: "changed" });
+    expect(handle.reload).not.toHaveBeenCalled();
+  });
+
+  it("does not reload when a deny race leaves no permission and no turn id evidence", async () => {
+    const handle = {
+      refresh: vi.fn().mockResolvedValueOnce(running(null, "first")).mockResolvedValueOnce(running(null, null)),
+      reload: vi.fn(),
+      respondToPermission: vi.fn().mockRejectedValue(new Error("resolved")),
+    };
+    const api = { agents: { ref: () => handle } } as never;
+    await expect(stopAgent(api, "agent", { turnId: null, permissionIds: ["first"] })).resolves.toEqual({ stopped: false, reason: "changed" });
+    expect(handle.reload).not.toHaveBeenCalled();
   });
 });

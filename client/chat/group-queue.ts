@@ -14,6 +14,8 @@ export interface GroupQueuedMessage {
   targets?: string[];
   /** The prompt rendered on the first attempt, reused so a retry keeps the same request fingerprint. */
   prompts?: Record<string, string>;
+  /** Members whose queue was paused by an explicit Stop; other members keep moving. */
+  pausedTargets?: string[];
 }
 
 const queue = createMemoryQueue<GroupQueuedMessage>();
@@ -37,6 +39,10 @@ export function removeGroupQueuedMessage(key: string, id: string): void {
   queue.remove(key, id);
 }
 
+export function readGroupQueuedMessages(key: string): readonly GroupQueuedMessage[] {
+  return queue.read(key);
+}
+
 /** Replaces a message in place so editing preserves its queue position. */
 export function updateGroupQueuedMessage(key: string, message: GroupQueuedMessage): void {
   queue.update(key, message);
@@ -47,8 +53,33 @@ export function requeueGroupMessage(key: string, message: GroupQueuedMessage): v
   queue.requeueFront(key, message);
 }
 
-export function useGroupQueue(key: string, onReady?: () => void): GroupQueuedMessage[] {
-  return useHostQueue(queue, key, onReady);
+/** Moves one queued message to the front without sending it into a live turn. */
+export function prioritizeGroupQueuedMessage(key: string, id: string): void {
+  queue.prioritize(key, id);
+}
+
+/** Holds delivery to one member after an explicit Stop; other targets keep their place. */
+export function pauseGroupQueuedTarget(key: string, botId: string): void {
+  queue.map(key, (items) => items.map((item) => {
+    if (item.targets && !item.targets.includes(botId)) return item;
+    const pausedTargets = item.pausedTargets ?? [];
+    return pausedTargets.includes(botId) ? item : { ...item, pausedTargets: [...pausedTargets, botId] };
+  }));
+}
+
+/** Lets one stopped member's queued messages run again. */
+export function resumeGroupQueuedTarget(key: string, botId: string): void {
+  queue.map(key, (items) => items.map((item) => {
+    if (!item.pausedTargets?.includes(botId)) return item;
+    const pausedTargets = item.pausedTargets.filter((entry) => entry !== botId);
+    if (pausedTargets.length) return { ...item, pausedTargets };
+    const { pausedTargets: _removed, ...rest } = item;
+    return rest;
+  }));
+}
+
+export function useGroupQueue(key: string, onReady?: () => void, onSaveError?: () => void): GroupQueuedMessage[] {
+  return useHostQueue(queue, key, onReady, onSaveError);
 }
 
 export function clearGroupQueue(key: string): void {

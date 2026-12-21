@@ -17,13 +17,14 @@ import { content, ui } from "../typography";
 import type { ChatPaneProps, OutgoingMessage } from "../ChatPane";
 import { CommandMenu } from "./composer/CommandMenu";
 import { ContextMeter } from "./composer/ContextMeter";
-import { queueMessage, requeueFront, takeQueuedMessage, useDraftAttachmentPending, useDraftCreationPending, useDraftStore, useQueue, useQueuePaused } from "./composer/drafts";
+import { prioritizeQueuedMessage, queueMessage, readQueuedMessages, removeQueuedMessage, setQueuedMessagesPaused, takeQueuedMessage, updateQueuedMessage, useDraftAttachmentPending, useDraftCreationPending, useDraftStore, useQueue } from "./composer/drafts";
 import { listenForDraftMutation, mutateDraft } from "./composer/draft-mutations";
 import { beginDraftAttachments, draftCreationGuard, isDraftAttachmentPending, isDraftCreationPending } from "./composer/draft-creation";
-import { setQueuePaused } from "./composer/queue-pause";
 import { useInputHeight } from "./composer/height";
 import {
+  agentHasActiveWork,
   applyCommand,
+  canDrainAgentQueue,
   commandQuery,
   composerDraftKey,
   contextUsage,
@@ -32,18 +33,14 @@ import {
   MIN_INPUT_HEIGHT_NATIVE,
   MIN_INPUT_HEIGHT_WEB,
   resolveActiveSendBehavior,
-  resolveDefaultAction,
   resolveEnterKey,
   resolveMaxInputHeight,
   resolvePrimaryAction,
   restoreFailedSend,
   shouldDrainQueue,
-  queueDrainAfterRunning,
   submitAccessibilityLabel,
   type ComposerKeyEvent,
   type QueuedMessage,
-  type QueueDrainState,
-  type SendBehavior,
   type SlashCommand,
   withPluginCommands,
 } from "./composer/logic";
@@ -53,6 +50,7 @@ import { QuotePreview } from "./QuotePreview";
 import { quotePrefix, type QuotedMessage } from "./quote";
 import { useAttachmentUpload } from "./useAttachmentUpload";
 import { useQueueDrain } from "./useQueueDrain";
+import { ActionDialog } from "./ActionDialog";
 
 type Colors = PluginTheme["colors"];
 type Permission = PaseoAgent["pendingPermissions"][number];
@@ -73,6 +71,8 @@ interface ComposerProps {
   bottomInset: number;
   /** The chat's live agent snapshot: pending permissions (stop), last usage (context meter). */
   agent?: PaseoAgent | null;
+  /** False while the chat snapshot is loading or failed to sync; unknown is never treated as idle. */
+  snapshotKnown?: boolean;
   quoted?: QuotedMessage | null;
   onClearQuote?(): void;
   onStart(message: OutgoingMessage): Promise<void>;
@@ -95,7 +95,7 @@ const commandCache = new Map<string, Promise<{ commands: SlashCommand[]; error: 
 // send error above a surface1 card with a borderAccent frame, radius 16; attachment tray,
 // auto-growing input, then a toolbar with "Add attachment" on the left and the context
 // meter and send/stop button on the right.
-function ChatComposer({ colors, bot, host, agentId, running, layout, bottomInset, agent, quoted, onClearQuote, onStart, onMessageState, draftKey }: ComposerProps & { draftKey: string }) {
+function ChatComposer({ colors, bot, host, agentId, running, layout, bottomInset, agent, snapshotKnown = true, quoted, onClearQuote, onStart, onMessageState, draftKey }: ComposerProps & { draftKey: string }) {
   const toast = useToast();
   const tokens = nativeTokens(colors);
   const { height: windowHeight } = useWindowDimensions();
@@ -108,11 +108,14 @@ function ChatComposer({ colors, bot, host, agentId, running, layout, bottomInset
   const [processing, setProcessing] = useState(false);
   const [stopping, setStopping] = useState(false);
   const stopLock = useRef(false);
+  const [sendingQueueId, setSendingQueueId] = useState<string | null>(null);
+  const [queueBlocked, setQueueBlocked] = useState(false);
+  const [directAwaiting, setDirectAwaiting] = useState(false);
+  const [stopDialog, setStopDialog] = useState<{ turnId: string | null; permissionIds: string[] } | null>(null);
+  const [priorityDialog, setPriorityDialog] = useState<{ itemId: string; kind: "steer" | "send-now" } | null>(null);
   const [sendError, setSendError] = useState<string | null>(null);
   const [pasting, setPasting] = useState(false);
   const pasteGuard = useRef<(() => boolean) | null>(null);
-  const queuePaused = useQueuePaused(draftKey);
-  const [drain, setDrain] = useState<QueueDrainState>(() => queuePaused ? "stopped" : "idle");
   const [commandState, setCommandState] = useState<{ agentId: string; commands: SlashCommand[]; error: string | null } | null>(null);
   const [activeCommand, setActiveCommand] = useState(0);
   const [commandsDismissed, setCommandsDismissed] = useState(false);
@@ -133,18 +136,24 @@ function ChatComposer({ colors, bot, host, agentId, running, layout, bottomInset
     onStart: agentId === null ? () => beginDraftAttachments(drafts, draftKey) : undefined,
   });
 
+  const [queueReady, setQueueReady] = useState(false);
+  const queue = useQueue(draftKey, () => toast.error(t("Couldn't save the queued messages. Retrying shortly.")), () => setQueueReady(true));
   const permissions: Permission[] = agent?.pendingPermissions ?? [];
-  const behavior = resolveActiveSendBehavior("queue", permissions.length > 0);
-  const queue = useQueue(draftKey);
-  const canQueue = agentId !== null;
+  // Pause belongs to the queued items themselves, so an emptied or remotely resumed
+  // queue never leaves a hidden local pause blocking new input.
+  const queuePaused = queue.some((entry) => entry.paused);
+  const hasSnapshot = agent !== undefined;
+  const knownSnapshot = snapshotKnown && (!hasSnapshot || agent !== null);
+  const agentBusy = agentHasActiveWork(agent, running);
+  const knownIdle = agentId !== null && canDrainAgentQueue(agent, { running, known: knownSnapshot });
+  const canStop = knownSnapshot && agentBusy && agentId !== null && !!host.api;
+  const dialogOpen = !!stopDialog || !!priorityDialog;
   const desktopWeb = layout.platform === "web" && !layout.compact;
   const buttonIconSize = web ? 16 : 20;
   const hasContent = text.trim().length > 0 || attachments.length > 0;
   const loading = processing || creationPending || attachmentsPending || pending.length > 0;
-  const canInterrupt = (running || permissions.length > 0) && agentId !== null && !!host.api;
-  const canPressLoading = loading && canInterrupt;
-  const sendDisabled = !host.api || (!canPressLoading && loading);
-  const primary = resolvePrimaryAction({ hasContent, running, loading });
+  const sendDisabled = !host.api || loading;
+  const primary = resolvePrimaryAction({ hasContent, running: canStop, loading });
   const loadingRef = useRef(loading);
   loadingRef.current = loading;
 
@@ -237,11 +246,17 @@ function ChatComposer({ colors, bot, host, agentId, running, layout, bottomInset
 
   // ------------------------------------------------------------ sending
 
-  const deliver = async (message: { text: string; attachments: ComposerAttachment[] }, behavior: SendBehavior = "queue") => {
+  const resumeQueue = () => {
+    if (queue.some((entry) => entry.paused)) setQueuedMessagesPaused(draftKey, false);
+    setQueueBlocked(false);
+    setSendError(null);
+  };
+
+  const deliver = async (message: { text: string; attachments: ComposerAttachment[]; messageId?: string }) => {
     const typed = message.text.trim();
     // /learn only works where the plugin's tools are mounted (bots on this host).
     const outgoing = (agentId && host.isLocal ? expandLearn(typed) : null) ?? (typed || t("See the attached files."));
-    const messageId = newMessageId();
+    const messageId = message.messageId ?? newMessageId();
     const wire = toWire(message.attachments);
     rememberSent(messageId, outgoing, message.attachments);
     onMessageState?.({ messageId, text: outgoing }, "pending");
@@ -251,12 +266,11 @@ function ChatComposer({ colors, bot, host, agentId, running, layout, bottomInset
         const snapshot = await handle.refresh();
         if (!snapshot) throw new Error(t("This chat is no longer available. Start a new chat."));
         if (snapshot.agent.archivedAt) throw new Error(t("This chat is archived. Start a new chat."));
-        // A closed agent accepts new turns, but the open pane needs a fresh session and subscription.
-        if (snapshot.agent.status === "closed") await handle.reload();
-        // `activeTurnBehavior` is forwarded to the daemon as-is (send_agent_message_request).
+        // Always explicit: Paseo defaults an omitted value to interrupt, and a
+        // human steer can replace a live turn on providers that cannot steer.
         const options = {
           messageId,
-          ...(behavior === "steer" || behavior === "interrupt" ? { activeTurnBehavior: behavior } : {}),
+          activeTurnBehavior: resolveActiveSendBehavior("queue", permissions.length > 0),
           ...(wire.images.length ? { images: wire.images } : {}),
           ...(wire.attachments.length ? { attachments: wire.attachments } : {}),
         } as PaseoAgentSendOptions;
@@ -274,7 +288,7 @@ function ChatComposer({ colors, bot, host, agentId, running, layout, bottomInset
   const errorMessage = (error: unknown) => (error instanceof Error && error.message ? error.message : FAILED_TO_SEND);
 
   // composer/submit.ts: clear at once so typing can continue, put everything back on failure.
-  const send = async (behavior: SendBehavior = "queue") => {
+  const send = async () => {
     if (agentId === null && (isDraftCreationPending(drafts, draftKey) || isDraftAttachmentPending(drafts, draftKey))) return;
     const body = text.trim();
     const prefix = quoted ? quotePrefix(quoted) : "";
@@ -285,12 +299,10 @@ function ChatComposer({ colors, bot, host, agentId, running, layout, bottomInset
     onClearQuote?.();
     setSendError(null);
     setProcessing(true);
-    setQueuePaused(draftKey, false);
-    if (drain === "paused" || drain === "stopped") setDrain("idle");
     try {
-      await deliver(message, behavior);
+      await deliver(message);
       // Give the agent a moment to report the new turn before any queued message drains.
-      if (agentId && mounted.current) setDrain((current) => (current === "idle" ? "awaiting" : current));
+      if (agentId && mounted.current) setDirectAwaiting(true);
     } catch (error) {
       try { await mutateDraft(drafts, draftKey, (current) => restoreFailedSend(message, current)); }
       catch (recoveryError) { toast.error(errorText(recoveryError)); }
@@ -305,84 +317,92 @@ function ChatComposer({ colors, bot, host, agentId, running, layout, bottomInset
     const body = text.trim();
     if (!body && attachments.length === 0) return;
     const message = { text: `${quoted ? quotePrefix(quoted) : ""}${body}`, attachments };
-    queueMessage(draftKey, { id: newMessageId(), ...message });
+    const id = newMessageId();
+    queueMessage(draftKey, { id, messageId: id, ...(queuePaused ? { paused: true } : {}), ...message });
     updateText("");
     updateAttachments(() => []);
     onClearQuote?.();
   };
 
   const queueOrSend = () => {
-    const effective = resolveActiveSendBehavior("queue", permissions.length > 0);
-    const action = resolveDefaultAction({ behavior: effective, running, canQueue });
-    if (action === "queue") enqueue();
-    else if (action === "send") void send(effective);
+    if (agentId === null) void send();
+    else if (queueReady && knownIdle && queue.length === 0 && !queuePaused && !queueBlocked && !directAwaiting && !processing) void send();
+    else enqueue();
   };
   const defaultAction = queueOrSend;
   const alternateAction = queueOrSend;
   const handledByKeyDown = useRef(false);
 
-  // Queued messages go out one at a time whenever the agent is idle (Paseo drains on "stopped running").
+  // After a direct send, give the agent a moment to report running before draining.
   useEffect(() => {
-    setDrain((current) => queuePaused ? "stopped" : current === "stopped" ? "idle" : current);
-  }, [queuePaused]);
+    if (!directAwaiting) return;
+    if (agentBusy || !knownSnapshot) setDirectAwaiting(false);
+  }, [directAwaiting, agentBusy, knownSnapshot]);
   useEffect(() => {
-    setDrain((current) => queueDrainAfterRunning(current, running));
-  }, [running, drain]);
-  useEffect(() => {
-    if (drain !== "awaiting") return;
-    const timer = setTimeout(() => setDrain((current) => (current === "awaiting" ? "idle" : current)), 4000);
+    if (!directAwaiting) return;
+    const timer = setTimeout(() => setDirectAwaiting(false), 4000);
     return () => clearTimeout(timer);
-  }, [drain]);
+  }, [directAwaiting]);
+
   useQueueDrain({
     queue,
-    canDrain: shouldDrainQueue({ running, queued: queue.length, inFlight: drain !== "idle" || processing || queuePaused, hasAgent: agentId !== null && !!host.api }),
-    take: (id) => takeQueuedMessage(draftKey, id),
+    canDrain: shouldDrainQueue({
+      busy: !queueReady || !knownIdle || queuePaused || queueBlocked || dialogOpen || processing || directAwaiting,
+      queued: queue.length,
+      inFlight: false,
+      hasAgent: !!host.api && agentId !== null,
+    }),
+    readQueue: () => readQueuedMessages(draftKey),
     send: async (next) => {
-      setDrain("sending");
+      const messageId = next.messageId ?? next.id;
+      if (!next.messageId) updateQueuedMessage(draftKey, { ...next, messageId });
+      setSendingQueueId(next.id);
       try {
-        await deliver(next, "queue");
-        if (mounted.current) setDrain((current) => current === "stopped" ? current : "awaiting");
-        return true;
+        await deliver({ text: next.text, attachments: next.attachments, messageId });
+        return "sent";
       } catch (error) {
         if (mounted.current) {
           setSendError(errorMessage(error));
-          setDrain((current) => current === "stopped" ? current : "paused");
+          setQueueBlocked(true);
         }
-        return false;
+        return "failed";
+      } finally {
+        if (mounted.current) setSendingQueueId((current) => (current === next.id ? null : current));
       }
     },
-    requeue: (next) => requeueFront(draftKey, next),
+    remove: (id) => removeQueuedMessage(draftKey, id),
+    awaitRunning: true,
+    running: agentBusy,
+    awaitTimeoutMs: 4000,
   });
 
-  const sendQueuedNow = async (item: QueuedMessage) => {
-    if (processing || drain === "sending" || !host.api || !takeQueuedMessage(draftKey, item.id)) return;
-    setSendError(null);
-    setQueuePaused(draftKey, false);
-    setDrain("sending");
-    try {
-      await deliver(item, running ? "interrupt" : "queue");
-      if (mounted.current) setDrain((current) => current === "stopped" ? current : "awaiting");
-    } catch (error) {
-      requeueFront(draftKey, item);
-      if (mounted.current) { setSendError(errorMessage(error)); setDrain((current) => current === "stopped" ? current : "paused"); }
-    }
+  const requestSteer = (item: QueuedMessage) => {
+    if (!queue.some((entry) => entry.id === item.id)) return;
+    if (sendingQueueId === item.id) return;
+    setPriorityDialog({ itemId: item.id, kind: "steer" });
   };
 
-  const steerQueued = async (item: QueuedMessage) => {
-    if (processing || drain === "sending" || !host.api || !takeQueuedMessage(draftKey, item.id)) return;
-    setSendError(null);
-    setQueuePaused(draftKey, false);
-    setDrain("sending");
-    try {
-      await deliver(item, running ? "steer" : "queue");
-      if (mounted.current) setDrain((current) => current === "stopped" ? current : "awaiting");
-    } catch (error) {
-      requeueFront(draftKey, item);
-      if (mounted.current) { setSendError(errorMessage(error)); setDrain((current) => current === "stopped" ? current : "paused"); }
+  const requestSendNow = (item: QueuedMessage) => {
+    if (!queue.some((entry) => entry.id === item.id)) return;
+    if (sendingQueueId === item.id) return;
+    if (knownIdle) {
+      prioritizeQueuedMessage(draftKey, item.id);
+      resumeQueue();
+      return;
     }
+    setPriorityDialog({ itemId: item.id, kind: "send-now" });
+  };
+
+  const confirmPriority = () => {
+    const dialog = priorityDialog;
+    setPriorityDialog(null);
+    if (!dialog) return;
+    prioritizeQueuedMessage(draftKey, dialog.itemId);
+    if (dialog.kind === "send-now") resumeQueue();
   };
 
   const editQueued = (item: QueuedMessage) => {
+    if (sendingQueueId === item.id) return;
     if (!takeQueuedMessage(draftKey, item.id)) return;
     updateText(item.text);
     updateAttachments(() => item.attachments);
@@ -391,16 +411,32 @@ function ChatComposer({ colors, bot, host, agentId, running, layout, bottomInset
 
   // ------------------------------------------------------------ stop
 
+  const requestStop = () => {
+    if (!canStop || !agentId || !host.api || stopLock.current || dialogOpen) return;
+    setStopDialog({ turnId: agent?.activeTurn?.turnId ?? null, permissionIds: permissions.map((permission) => permission.id) });
+  };
+
   // The public reload API interrupts active work while preserving this chat's history.
-  const stop = async () => {
-    if (!canInterrupt || !agentId || !host.api || stopLock.current) return;
+  const confirmStop = async () => {
+    const dialog = stopDialog;
+    setStopDialog(null);
+    if (!dialog || !agentId || !host.api || stopLock.current) return;
     stopLock.current = true;
     setStopping(true);
-    setQueuePaused(draftKey, true);
-    setDrain("stopped");
+    const queuedNow = readQueuedMessages(draftKey);
+    const wasPaused = queuedNow.some((entry) => entry.paused);
+    const pauseAdded = queuedNow.length > 0 && !wasPaused;
+    if (queuedNow.length > 0) setQueuedMessagesPaused(draftKey, true);
     try {
-      await stopAgent(host.api, agentId);
+      const result = await stopAgent(host.api, agentId, dialog);
+      if (result.stopped) toast.show(t("Stopped. Queued messages stay paused until you resume them."), { variant: "success" });
+      else {
+        // The confirmed stop did not run; don't leave an ordinary queue paused.
+        if (pauseAdded) setQueuedMessagesPaused(draftKey, false);
+        toast.show(t(result.reason === "changed" ? "That turn already ended or changed, so nothing was stopped." : "There was no active turn to stop."));
+      }
     } catch (error) {
+      if (pauseAdded) setQueuedMessagesPaused(draftKey, false);
       toast.error(errorText(error));
     } finally {
       stopLock.current = false;
@@ -418,14 +454,14 @@ function ChatComposer({ colors, bot, host, agentId, running, layout, bottomInset
     () =>
       listenForQueueShortcut(
         domNode(inputRef.current),
-        () => !!canQueue && !sendDisabled && !loading && !commandsVisible,
+        () => agentId !== null && !sendDisabled && !loading && !commandsVisible,
         () => {
           handledByKeyDown.current = true;
           alternateAction();
           setTimeout(() => { handledByKeyDown.current = false; }, 0);
         },
       ),
-    [canQueue, sendDisabled, loading, text, attachments, quoted, commandsVisible],
+    [agentId, sendDisabled, loading, text, attachments, quoted, commandsVisible],
   );
   useEffect(() => {
     if (query === null) setCommandsDismissed(false);
@@ -476,9 +512,9 @@ function ChatComposer({ colors, bot, host, agentId, running, layout, bottomInset
       if ((key.key === "Enter" && !key.shiftKey) || key.key === "Tab") return consume(() => selectCommand(commandList[Math.min(activeCommand, count - 1)]!));
     }
     if (commandsVisible && key.key === "Escape") return consume(() => setCommandsDismissed(true));
-    // Paseo's Escape shortcut interrupts the agent.
-    if (key.key === "Escape" && canInterrupt) return consume(() => void stop());
-    const action = resolveEnterKey(key, { submitOnEnter: desktopWeb, running, canQueue });
+    // Paseo's Escape shortcut asks for the same explicit Stop confirmation as the button.
+    if (key.key === "Escape" && canStop && !dialogOpen) return consume(requestStop);
+    const action = resolveEnterKey(key, { submitOnEnter: desktopWeb, running: !knownIdle, canQueue: agentId !== null });
     // While a send or upload is in flight Enter falls through to a newline, like Paseo.
     if (!action || sendDisabled || loading) return;
     if (action === "alternate" && handledByKeyDown.current) {
@@ -500,9 +536,18 @@ function ChatComposer({ colors, bot, host, agentId, running, layout, bottomInset
       <View style={{ width: "100%", maxWidth: CONTENT_MAX_WIDTH, gap: 12, flexShrink: 1 }}>
         {queue.length > 0 ? (
           <View style={{ gap: 8 }}>
-            {drain === "stopped" ? <Text style={{ color: colors.foregroundMuted, fontSize: ui(12) }}>{t("Queue paused. Send a queued message now or send a new reply to resume.")}</Text> : null}
+            {queuePaused || queueBlocked ? (
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                <Text style={{ flex: 1, color: colors.foregroundMuted, fontSize: ui(12) }}>
+                  {t(queueBlocked ? "A queued message failed to send. Retry when ready." : "Queue paused after Stop. Resume when ready.")}
+                </Text>
+                <Pressable accessibilityRole="button" accessibilityLabel={t("Resume queue")} onPress={resumeQueue} style={({ pressed }) => ({ paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6, backgroundColor: pressed ? colors.surface2 : "transparent" })}>
+                  <Text style={{ fontSize: ui(12), fontWeight: "600", color: colors.accent }}>{t("Resume")}</Text>
+                </Pressable>
+              </View>
+            ) : null}
             {queue.map((item) => (
-              <QueuedRow key={item.id} colors={colors} item={item} onEdit={() => editQueued(item)} onSteer={() => void steerQueued(item)} onSendNow={() => void sendQueuedNow(item)} />
+              <QueuedRow key={item.id} colors={colors} item={item} busy={sendingQueueId === item.id} onEdit={() => editQueued(item)} onSteer={() => requestSteer(item)} onSendNow={() => requestSendNow(item)} />
             ))}
           </View>
         ) : null}
@@ -599,16 +644,16 @@ function ChatComposer({ colors, bot, host, agentId, running, layout, bottomInset
                 ) : null}
                 {primary === "send" ? (
                   <RoundButton
-                    label={t(submitAccessibilityLabel({ canPressLoading, behavior, running }))}
+                    label={t(submitAccessibilityLabel({ busy: agentId !== null && !knownIdle }))}
                     compact={layout.compact}
                     background={colors.accent}
                     disabled={sendDisabled}
-                    onPress={canPressLoading ? () => void stop() : defaultAction}
+                    onPress={defaultAction}
                   >
                     {loading ? <ActivityIndicator size="small" color={colors.accentForeground} /> : <Icon name="ArrowUp" size={buttonIconSize} color={colors.accentForeground} />}
                   </RoundButton>
-                ) : primary === "active" && canInterrupt ? (
-                  <RoundButton label={stopping ? t("Canceling agent") : t("Stop agent")} compact={layout.compact} background={RED_600} disabled={stopping} onPress={() => void stop()}>
+                ) : primary === "active" && canStop ? (
+                  <RoundButton label={stopping ? t("Canceling agent") : t("Stop agent")} compact={layout.compact} background={RED_600} disabled={stopping} onPress={requestStop}>
                     {stopping ? <ActivityIndicator size="small" color="#ffffff" /> : <FilledSquare size={buttonIconSize} />}
                   </RoundButton>
                 ) : null}
@@ -631,6 +676,30 @@ function ChatComposer({ colors, bot, host, agentId, running, layout, bottomInset
           }}
         />
       ) : null}
+      <ActionDialog
+        colors={colors}
+        open={!!priorityDialog}
+        title={t(priorityDialog?.kind === "send-now" ? "Send after this turn?" : "Steer after this turn?")}
+        message={t(priorityDialog?.kind === "send-now"
+          ? "The bot is still working. Sending now can't safely interrupt the current turn; the message moves to the front and sends after this turn ends."
+          : "Steering a live turn can replace it on some providers and clear a pending permission. This version only queues safely: the message moves to the front and sends after the current turn ends.")}
+        confirmLabel={t("Send after this turn")}
+        cancelLabel={t("Keep queued")}
+        onConfirm={confirmPriority}
+        onCancel={() => setPriorityDialog(null)}
+      />
+      <ActionDialog
+        colors={colors}
+        open={!!stopDialog}
+        title={t("Stop the current task?")}
+        message={`${t("This cancels the current task. It will not continue automatically. Chat history stays, and actions already completed are not undone. Queued messages stay queued and are paused until you resume them.")}${stopDialog?.permissionIds.length ? ` ${t("The pending permission request will be denied.")}` : ""}`}
+        confirmLabel={t("Stop")}
+        cancelLabel={t("Cancel")}
+        destructive
+        busy={stopping}
+        onConfirm={confirmStop}
+        onCancel={() => setStopDialog(null)}
+      />
     </View>
   );
 }
@@ -658,7 +727,7 @@ function FilledSquare({ size }: { size: number }) {
 }
 
 /** A queued message: edit, steer into the running turn, or send after the turn. */
-function QueuedRow({ colors, item, onEdit, onSteer, onSendNow }: { colors: Colors; item: QueuedMessage; onEdit(): void; onSteer(): void; onSendNow(): void }) {
+function QueuedRow({ colors, item, busy = false, onEdit, onSteer, onSendNow }: { colors: Colors; item: QueuedMessage; busy?: boolean; onEdit(): void; onSteer(): void; onSendNow(): void }) {
   const label = item.text || item.attachments.map((attachment) => attachment.name).join(", ");
   return (
     <View
@@ -682,18 +751,20 @@ function QueuedRow({ colors, item, onEdit, onSteer, onSendNow }: { colors: Color
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={t("Edit queued message")}
+          disabled={busy}
           {...tooltip(t("Edit"))}
           onPress={onEdit}
-          style={{ width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center", backgroundColor: colors.surface2 }}
+          style={{ width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center", backgroundColor: colors.surface2, opacity: busy ? 0.4 : 1 }}
         >
           <Icon name="Pencil" size={14} color={colors.foreground} />
         </Pressable>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={t("Steer queued message")}
+          disabled={busy}
           {...tooltip(t("Steer queued message"))}
           onPress={onSteer}
-          style={{ height: 32, paddingHorizontal: 8, borderRadius: 16, flexDirection: "row", alignItems: "center", gap: 4, backgroundColor: colors.surface2 }}
+          style={{ height: 32, paddingHorizontal: 8, borderRadius: 16, flexDirection: "row", alignItems: "center", gap: 4, backgroundColor: colors.surface2, opacity: busy ? 0.4 : 1 }}
         >
           <Icon name="CornerUpLeft" size={12} color={colors.accent} />
           <Text style={{ fontSize: ui(11), color: colors.accent }}>{t("Steer")}</Text>
@@ -701,9 +772,10 @@ function QueuedRow({ colors, item, onEdit, onSteer, onSendNow }: { colors: Color
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={t("Send queued message now")}
+          disabled={busy}
           {...tooltip(t("Send now"))}
           onPress={onSendNow}
-          style={{ width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center", backgroundColor: colors.accent }}
+          style={{ width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center", backgroundColor: colors.accent, opacity: busy ? 0.4 : 1 }}
         >
           <Icon name="ArrowUp" size={14} color={colors.accentForeground} />
         </Pressable>

@@ -40,6 +40,15 @@ export function createMemoryQueue<T extends QueueItemBase>() {
       if (!current.some((entry) => entry.id === message.id)) return;
       write(key, current.map((entry) => (entry.id === message.id ? message : entry)));
     },
+    map(key: string, mutate: (items: readonly T[]) => T[]) {
+      write(key, mutate(read(key)));
+    },
+    prioritize(key: string, id: string) {
+      const current = read(key);
+      const found = current.find((entry) => entry.id === id);
+      if (!found || current[0]?.id === id) return;
+      write(key, [found, ...current.filter((entry) => entry.id !== id)]);
+    },
     requeueFront(key: string, message: T) { write(key, [message, ...read(key).filter((entry) => entry.id !== message.id)]); },
   };
 }

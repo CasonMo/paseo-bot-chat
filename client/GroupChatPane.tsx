@@ -17,7 +17,9 @@ import { Avatar } from "./Avatar";
 import { GroupChatAvatar } from "./GroupChatAvatar";
 import { AttachmentPill, PendingAttachmentPill } from "./AttachmentPill";
 import { PermissionCard } from "./chat/Permission";
-import { enqueueGroupMessage, enqueueGroupMessageOnce, removeGroupQueuedMessage, requeueGroupMessage, takeGroupQueuedMessage, updateGroupQueuedMessage, useGroupQueue, type GroupQueuedMessage } from "./chat/group-queue";
+import { enqueueGroupMessage, enqueueGroupMessageOnce, pauseGroupQueuedTarget, prioritizeGroupQueuedMessage, readGroupQueuedMessages, removeGroupQueuedMessage, resumeGroupQueuedTarget, updateGroupQueuedMessage, useGroupQueue, type GroupQueuedMessage } from "./chat/group-queue";
+import { agentHasActiveWork, shouldDrainQueue } from "./chat/composer/logic";
+import { ActionDialog } from "./chat/ActionDialog";
 import { useDraftStore } from "./chat/composer/drafts";
 import { QuotePreview } from "./chat/QuotePreview";
 import { TaskStatusPill, TasksButton, TasksPanel, useGroupTasks } from "./GroupTasks";
@@ -42,7 +44,6 @@ import { domNode, listenForImagePaste, listenForQueueShortcut } from "./web";
 import { anchorWebList, scrollWebListBy, webListRowOffset, type WebReadingAnchor } from "./web";
 
 type Colors = PluginTheme["colors"];
-type GroupSendMode = "queue" | "steer";
 const EMPTY_ATTACHMENTS: ComposerAttachment[] = [];
 const ROOM_ROW_TESTID_PREFIX = "pbc-room-row:";
 
@@ -139,15 +140,26 @@ export function GroupChatPane({
   const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
   const [quoted, setQuoted] = useState<QuotedMessage | null>(null);
   const queueKey = `${groupChat.id}:${thread.id}`;
-  const [queueReady, setQueueReady] = useState(false);
-  const queued = useGroupQueue(queueKey, () => setQueueReady(true));
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const editingIdRef = useRef<string | null>(null);
-  const editingTargets = useRef<string[] | undefined>(undefined);
-  const editState = useRef({ draft, attachments, quoted, targets: editingTargets.current });
-  editState.current = { draft, attachments, quoted, targets: editingTargets.current };
   const toastRef = useRef(toast);
   toastRef.current = toast;
+  const [queueReady, setQueueReady] = useState(false);
+  const queued = useGroupQueue(queueKey, () => setQueueReady(true), () => toastRef.current.error(t("Couldn't save the queued messages. Retrying shortly.")));
+  // Pause is carried by the queued items themselves; only a Stop confirmed while a new
+  // submission is in flight needs a short-lived marker until that submission enqueues its
+  // remaining targets. With nothing queued or in flight, Stop leaves later input unblocked.
+  const submittingTargetsRef = useRef<Set<string>>(new Set());
+  const pendingStopRef = useRef<Set<string>>(new Set());
+  const pausedMembers = useMemo(() => new Set(queued.flatMap((item) => item.pausedTargets ?? [])), [queued]);
+  const isPausedNow = (botId: string) => pendingStopRef.current.has(botId) || readGroupQueuedMessages(queueKey).some((item) => item.pausedTargets?.includes(botId));
+  const [blockedTargets, setBlockedTargets] = useState<Set<string>>(() => new Set());
+  const [sendingQueueId, setSendingQueueId] = useState<string | null>(null);
+  const [priorityDialog, setPriorityDialog] = useState<{ itemId: string } | null>(null);
+  const [stopTarget, setStopTarget] = useState<{ entry: MemberEntry; agentId: string; turnId: string | null; permissionIds: string[] } | null>(null);
+  const [stopping, setStopping] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const editingIdRef = useRef<string | null>(null);
+  const editState = useRef({ draft, attachments, quoted });
+  editState.current = { draft, attachments, quoted };
   const seedId = useRef<string | null>(null);
   if (seed) seedId.current = seed.id;
   const seedCleared = useRef<string | null>(null);
@@ -449,9 +461,13 @@ export function GroupChatPane({
     [rows],
   );
   const runningNames = entries.filter((_, index) => {
-    const status = chats[index]?.agent?.status;
-    return status === "running" || status === "initializing";
+    const agent = chats[index]?.agent;
+    return agent?.status === "running" || agent?.status === "initializing" || Boolean(agent?.activeTurn);
   }).map((entry) => entry.bot.name);
+  const activeMembers = entries.flatMap((entry, index) => {
+    const chat = chats[index];
+    return entry.member.agentId && chat?.agent && agentHasActiveWork(chat.agent) ? [{ entry, chat }] : [];
+  });
   // On remount the member chats start empty; don't drain a restored queue until their
   // real agent status is known, or a still-running bot looks idle for a moment.
   const chatsReady = chats.every((chat, index) => {
@@ -508,31 +524,22 @@ export function GroupChatPane({
     });
   };
 
-  const stop = useCallback(async (entry: MemberEntry) => {
-    const agentId = threads.current[entry.bot.id] ?? entry.member.agentId;
-    if (!agentId || !api) return;
-    try {
-      await stopAgent(api, agentId);
-    } catch (error) {
-      toastRef.current.error(t("{{name}} failed to stop: {{error}}", { name: entry.bot.name, error: errorText(error) }));
-    }
-  }, [api]);
-
   const isBotBusy = (botId: string) => {
     const index = entries.findIndex((entry) => entry.bot.id === botId);
     const entry = entries[index];
     const chat = chats[index];
     if (!entry?.member.agentId) return false;
-    if (!chat || chat.loading || (chat.agent === null && chat.error === null)) return true;
-    const agent = chat.agent;
-    return agent?.status === "running" || agent?.status === "initializing" || (agent?.pendingPermissions.length ?? 0) > 0;
+    // Unknown or failed sync is never treated as idle.
+    if (!chat || chat.loading || chat.error || chat.agent === null) return true;
+    return agentHasActiveWork(chat.agent);
   };
   const isEntryBusy = (entry: MemberEntry) => isBotBusy(entry.bot.id);
 
-  const send = async (payload?: { text: string; attachments: ComposerAttachment[]; quote?: QuotedMessage | null; targets?: readonly string[]; messageId?: string; prompts?: Record<string, string> }, mode: GroupSendMode = "queue"): Promise<{ ok: boolean; failed: string[]; deferred: string[]; messageId: string; prompts: Record<string, string> }> => {
+  interface GroupSendResult { ok: boolean; failed: string[]; deferred: string[]; delivered: number; messageId: string; prompts: Record<string, string>; targets: string[]; }
+  const send = async (payload?: { text: string; attachments: ComposerAttachment[]; quote?: QuotedMessage | null; targets?: readonly string[]; messageId?: string; prompts?: Record<string, string> }): Promise<GroupSendResult> => {
     const files = payload?.attachments ?? attachments;
     const text = (payload?.text ?? draft).trim();
-    if ((!text && files.length === 0) || !api || busy || (!payload && pending.length > 0)) return { ok: false, failed: [], deferred: [], messageId: payload?.messageId ?? "", prompts: payload?.prompts ?? {} };
+    if ((!text && files.length === 0) || !api || busy || (!payload && pending.length > 0)) return { ok: false, failed: [], deferred: [], delivered: 0, messageId: payload?.messageId ?? "", prompts: payload?.prompts ?? {}, targets: [] };
     const typed = text || t("See the attached files.");
     const quote = payload ? payload.quote ?? null : quoted;
     const outgoing = `${quote ? quotePrefix(quote) : ""}${typed}`;
@@ -540,18 +547,18 @@ export function GroupChatPane({
     const mentioned = mentionedBotIds(typed, members);
     const targets = new Set(payload?.targets ?? []);
     const addressed = targets.size ? new Set(targets) : new Set(addressedBotIds(typed, members, roomLeadId ? [roomLeadId] : []));
-    if (!addressed.size) return { ok: false, failed: [], deferred: [], messageId: payload?.messageId ?? "", prompts: payload?.prompts ?? {} };
+    if (!addressed.size) return { ok: false, failed: [], deferred: [], delivered: 0, messageId: payload?.messageId ?? "", prompts: payload?.prompts ?? {}, targets: [] };
     if (!payload) {
-      if (editingIdRef.current) {
-        removeGroupQueuedMessage(queueKey, editingIdRef.current);
-        editingIdRef.current = null;
-        editingTargets.current = undefined;
-        setEditingId(null);
-      }
       setDraftValue("");
       setAttachmentsValue([]);
       setQuotedValue(null);
     }
+    const audience = entries.filter((entry) => addressed.has(entry.bot.id));
+    const audienceIds = audience.map((entry) => entry.bot.id);
+    const requested = payload?.targets ?? null;
+    const missingTargets = requested ? requested.filter((botId) => !entries.some((entry) => entry.bot.id === botId)) : [];
+    const isSubmit = !payload;
+    if (isSubmit) for (const botId of audienceIds) submittingTargetsRef.current.add(botId);
     setBusy(true);
     try {
       const messageId = payload?.messageId ?? newMessageId();
@@ -560,8 +567,8 @@ export function GroupChatPane({
       const created: Record<string, string> = {};
       const failures: string[] = [];
       const failedIds: string[] = [];
+      const deliveredIds: string[] = [];
       let delivered = 0;
-      const audience = entries.filter((entry) => addressed.has(entry.bot.id));
       const prompts = payload?.prompts ?? {};
       if (!audience.length) {
         if (!payload) {
@@ -569,11 +576,18 @@ export function GroupChatPane({
           updateAttachments((current) => current.length ? current : files);
           updateQuoted((current) => current ?? quote);
         }
-        return { ok: false, failed: [], deferred: [], messageId, prompts };
+        return { ok: missingTargets.length > 0, failed: [], deferred: missingTargets, delivered: 0, messageId, prompts, targets: [] };
       }
-      const deferred = mode === "queue" ? audience.filter(isEntryBusy).map((entry) => entry.bot.id) : [];
+      // A new message joins the tail of each member's existing backlog instead of jumping ahead.
+      const backlogTargets = payload ? null : new Set(readGroupQueuedMessages(queueKey).flatMap((item) => item.targets ?? entries.map((entry) => entry.bot.id)));
+      const deferred = [
+        ...missingTargets,
+        ...audience
+          .filter((entry) => !queueReady || isPausedNow(entry.bot.id) || stopTarget?.entry.bot.id === entry.bot.id || (!!payload && blockedTargets.has(entry.bot.id)) || (backlogTargets?.has(entry.bot.id) ?? false) || isEntryBusy(entry))
+          .map((entry) => entry.bot.id),
+      ];
       const deferredSet = new Set(deferred);
-      const sending = mode === "queue" ? audience.filter((entry) => !deferredSet.has(entry.bot.id)) : audience;
+      const sending = audience.filter((entry) => !deferredSet.has(entry.bot.id));
       const recipients = mentioned.length ? entries.filter((entry) => addressed.has(entry.bot.id)).map((entry) => entry.bot.name) : undefined;
       for (const entry of audience) {
         if (!prompts[entry.bot.id]) {
@@ -588,12 +602,13 @@ export function GroupChatPane({
             if (agentId) {
               await api.agents.ref(agentId).send(prompt, {
                 messageId,
-                ...(mode === "steer" && isEntryBusy(entry) ? { activeTurnBehavior: "steer" } : {}),
+                activeTurnBehavior: "queue",
                 ...(wire.images.length ? { images: wire.images } : {}),
                 ...(wire.attachments.length ? { attachments: wire.attachments } : {}),
               });
             } else created[entry.bot.id] = await startMember(entry, prompt, outgoing, messageId, wire);
             delivered += 1;
+            deliveredIds.push(entry.bot.id);
           } catch (error) {
             failures.push(`${entry.bot.name}: ${errorText(error)}`);
             failedIds.push(entry.bot.id);
@@ -608,6 +623,14 @@ export function GroupChatPane({
           toast.error(t("Room chat was created, but saving members failed: {{error}}", { error: errorText(error) }));
         }
       }
+      if (failedIds.length || deliveredIds.length) {
+        setBlockedTargets((current) => {
+          const next = new Set(current);
+          for (const botId of deliveredIds) next.delete(botId);
+          for (const botId of failedIds) next.add(botId);
+          return next;
+        });
+      }
       if (failures.length) toast.error(t("Failed to send — {{failures}}", { failures: failures.join(t("list separator semicolon")) }));
       if (delivered === 0 && deferred.length === 0) {
         if (!payload) {
@@ -615,10 +638,11 @@ export function GroupChatPane({
           updateAttachments((current) => current.length ? current : files);
           updateQuoted((current) => current ?? quote);
         }
-        return { ok: false, failed: failedIds, deferred: [], messageId, prompts };
+        return { ok: false, failed: failedIds, deferred: [], delivered, messageId, prompts, targets: audienceIds };
       }
-      return { ok: true, failed: failedIds, deferred, messageId, prompts };
+      return { ok: true, failed: failedIds, deferred, delivered, messageId, prompts, targets: audienceIds };
     } finally {
+      if (isSubmit) for (const botId of audienceIds) submittingTargetsRef.current.delete(botId);
       setBusy(false);
     }
   };
@@ -651,21 +675,38 @@ export function GroupChatPane({
   }, [bots, chatsReady, entries, groupChat, history, onSeedSent, queueKey, queueReady, roomLeadId, rows, seed, thread.id]);
   const submit = async () => {
     if (!api || busy || (!draft.trim() && attachments.length === 0)) return;
+    if (editingIdRef.current) {
+      // Editing keeps the item in its queue position with its remaining targets and
+      // pause state; syncEditing only changes its identity when the content changed.
+      syncEditing();
+      editingIdRef.current = null;
+      setEditingId(null);
+      setDraftValue("");
+      setAttachmentsValue([]);
+      setQuotedValue(null);
+      return;
+    }
     const text = draft;
     const files = attachments;
     const quote = quoted;
-    const result = await send(undefined, "queue");
-    if (result.ok && result.deferred.length) {
-      enqueueGroupMessage(queueKey, { id: newAttachmentId(), messageId: result.messageId, text, attachments: files, quote, targets: result.deferred, prompts: result.prompts });
+    const result = await send(undefined);
+    const remaining = [...new Set([...result.deferred, ...result.failed])];
+    if (result.ok && remaining.length) {
+      const pausedNow = new Set(pendingStopRef.current);
+      for (const item of readGroupQueuedMessages(queueKey)) for (const id of item.pausedTargets ?? []) pausedNow.add(id);
+      const pausedTargets = remaining.filter((botId) => pausedNow.has(botId));
+      enqueueGroupMessage(queueKey, {
+        id: newAttachmentId(),
+        messageId: result.messageId,
+        text,
+        attachments: files,
+        quote,
+        targets: remaining,
+        prompts: result.prompts,
+        ...(pausedTargets.length ? { pausedTargets } : {}),
+      });
     }
-  };
-  const steerQueued = async (item: GroupQueuedMessage) => {
-    if (busy || !api || !takeGroupQueuedMessage(queueKey, item.id)) return;
-    const result = await send({ text: item.text, attachments: item.attachments, quote: item.quote, targets: item.targets, messageId: newMessageId(), prompts: item.prompts }, "steer");
-    const remaining = [...new Set([...result.failed, ...result.deferred])];
-    const retry = { ...item, messageId: newMessageId(), prompts: result.prompts };
-    if (!result.ok) requeueGroupMessage(queueKey, retry);
-    else if (remaining.length) requeueGroupMessage(queueKey, { ...retry, targets: remaining });
+    for (const botId of result.targets) pendingStopRef.current.delete(botId);
   };
   const queuedByKeyDown = useRef(false);
   // Browsers don't fire keypress for Cmd/Ctrl+Enter, so the queue shortcut listens on keydown.
@@ -688,19 +729,28 @@ export function GroupChatPane({
     const id = editingIdRef.current;
     if (!id) return;
     const current = editState.current;
+    const stored = readGroupQueuedMessages(queueKey).find((entry) => entry.id === id);
     if (!current.draft.trim() && current.attachments.length === 0) {
       removeGroupQueuedMessage(queueKey, id);
       editingIdRef.current = null;
       setEditingId(null);
       return;
     }
-    updateGroupQueuedMessage(queueKey, { id, messageId: queued.find((entry) => entry.id === id)?.messageId, text: current.draft, attachments: current.attachments, quote: current.quoted, targets: current.targets });
+    if (!stored) return;
+    const same = stored.text === current.draft
+      && JSON.stringify(stored.attachments) === JSON.stringify(current.attachments)
+      && JSON.stringify(stored.quote ?? null) === JSON.stringify(current.quoted ?? null);
+    if (same) return;
+    // Only a real edit invalidates rendered prompts and gives the message a new identity.
+    const next: GroupQueuedMessage = { ...stored, text: current.draft, attachments: current.attachments, quote: current.quoted ?? null, messageId: newMessageId() };
+    delete next.prompts;
+    updateGroupQueuedMessage(queueKey, next);
   };
   const editQueued = (item: { id: string; text: string; attachments: ComposerAttachment[]; quote?: QuotedMessage | null; targets?: string[] }) => {
-    if (!queued.some((entry) => entry.id === item.id)) return;
+    if (!readGroupQueuedMessages(queueKey).some((entry) => entry.id === item.id)) return;
+    if (sendingQueueId === item.id) return;
     if (editingIdRef.current) syncEditing();
     editingIdRef.current = item.id;
-    editingTargets.current = item.targets;
     setEditingId(item.id);
     setDraftValue(item.text);
     setAttachmentsValue(item.attachments);
@@ -711,29 +761,143 @@ export function GroupChatPane({
   useEffect(() => {
     if (editingIdRef.current) syncEditing();
   }, [draft, attachments, quoted, queueKey]);
-  const firstQueued = queued[0];
-  const firstQueuedTargets = firstQueued?.targets ?? entries.map((entry) => entry.bot.id);
-  const firstQueuedReady = firstQueuedTargets.some((botId) => !isBotBusy(botId));
+
+  const requestStop = (entry: MemberEntry) => {
+    const agentId = threads.current[entry.bot.id] ?? entry.member.agentId;
+    if (!agentId || !api) return;
+    const chat = chats[entries.findIndex((item) => item.bot.id === entry.bot.id)];
+    const agent = chat?.agent;
+    if (!agent || !agentHasActiveWork(agent)) return;
+    setStopTarget({
+      entry,
+      agentId,
+      turnId: agent.activeTurn?.turnId ?? null,
+      permissionIds: (agent.pendingPermissions ?? []).map((permission) => permission.id),
+    });
+  };
+
+  const confirmStop = async () => {
+    const target = stopTarget;
+    setStopTarget(null);
+    if (!target || !api || stopping) return;
+    setStopping(true);
+    const botId = target.entry.bot.id;
+    const queuedForMember = readGroupQueuedMessages(queueKey).some((item) => item.targets === undefined || item.targets.includes(botId));
+    const inFlightSubmit = submittingTargetsRef.current.has(botId);
+    const wasPaused = isPausedNow(botId);
+    const needsPause = wasPaused || queuedForMember || inFlightSubmit;
+    const pendingAdded = inFlightSubmit && !wasPaused;
+    if (needsPause) {
+      if (pendingAdded) pendingStopRef.current.add(botId);
+      if (queuedForMember) pauseGroupQueuedTarget(queueKey, botId);
+    }
+    try {
+      const result = await stopAgent(api, target.agentId, { turnId: target.turnId, permissionIds: target.permissionIds });
+      if (!result.stopped) {
+        // The confirmed stop did not run; roll back only the pause this confirmation added.
+        if (!wasPaused) {
+          if (pendingAdded) pendingStopRef.current.delete(botId);
+          resumeGroupQueuedTarget(queueKey, botId);
+        }
+        toastRef.current.show(t(result.reason === "changed" ? "That turn already ended or changed, so nothing was stopped." : "There was no active turn to stop."));
+      }
+    } catch (error) {
+      if (!wasPaused) {
+        if (pendingAdded) pendingStopRef.current.delete(botId);
+        resumeGroupQueuedTarget(queueKey, botId);
+      }
+      toastRef.current.error(t("{{name}} failed to stop: {{error}}", { name: target.entry.bot.name, error: errorText(error) }));
+    } finally {
+      setStopping(false);
+    }
+  };
+
+  const requestPrioritize = (item: GroupQueuedMessage) => {
+    if (!queued.some((entry) => entry.id === item.id)) return;
+    if (sendingQueueId === item.id) return;
+    setPriorityDialog({ itemId: item.id });
+  };
+
+  const confirmPriority = () => {
+    const dialog = priorityDialog;
+    setPriorityDialog(null);
+    if (!dialog) return;
+    prioritizeGroupQueuedMessage(queueKey, dialog.itemId);
+  };
+
+  const resumeMember = (botId: string) => {
+    pendingStopRef.current.delete(botId);
+    resumeGroupQueuedTarget(queueKey, botId);
+    setBlockedTargets((current) => {
+      if (!current.has(botId)) return current;
+      const next = new Set(current);
+      next.delete(botId);
+      return next;
+    });
+  };
+
+  const retryMember = (botId: string) => {
+    setBlockedTargets((current) => {
+      if (!current.has(botId)) return current;
+      const next = new Set(current);
+      next.delete(botId);
+      return next;
+    });
+  };
+
+  const targetIdsFor = (item: GroupQueuedMessage) => item.targets ?? entries.map((entry) => entry.bot.id);
+  const targetBlocked = (botId: string) => pausedMembers.has(botId) || blockedTargets.has(botId) || stopTarget?.entry.bot.id === botId;
+  const deliverableTargets = (item: GroupQueuedMessage) => targetIdsFor(item).filter((botId) => entries.some((entry) => entry.bot.id === botId) && !targetBlocked(botId) && !isBotBusy(botId));
+  const pickQueued = (items: readonly GroupQueuedMessage[]) => items.find((item) => deliverableTargets(item).length > 0) ?? null;
+  const namesFor = (ids: Iterable<string>) => [...ids].map((botId) => entries.find((entry) => entry.bot.id === botId)?.bot.name).filter((name): name is string => !!name);
+  const pausedNames = namesFor(pausedMembers);
+  const blockedNames = namesFor(blockedTargets);
+
   // One queued room message goes out at a time, to whichever targets are idle.
   useQueueDrain({
     queue: queued,
-    canDrain: !busy && chatsReady && !!api && !!firstQueued && firstQueuedReady && !editingId,
-    take: (id) => takeGroupQueuedMessage(queueKey, id),
+    canDrain: shouldDrainQueue({
+      busy: busy || !queueReady || !chatsReady || !!editingId || !!priorityDialog || pickQueued(queued) === null,
+      queued: queued.length,
+      inFlight: false,
+      hasAgent: !!api,
+    }),
+    pick: pickQueued,
+    readQueue: () => readGroupQueuedMessages(queueKey),
     send: async (next) => {
-      // A legacy queue item has no rendered prompt yet; give it a fresh receipt too.
-      if (!next.prompts) next.messageId = newMessageId();
-      const result = await sendRef.current({ text: next.text, attachments: next.attachments, quote: next.quote, targets: next.targets, messageId: next.messageId, prompts: next.prompts ?? {} }, "queue");
-      next.prompts = result.prompts;
-      const remaining = [...new Set([...result.failed, ...result.deferred])];
-      if (result.ok && remaining.length) requeueGroupMessage(queueKey, { ...next, targets: remaining });
-      return result.ok;
+      let item = next;
+      if (!item.messageId) {
+        item = { ...item, messageId: newMessageId() };
+        updateGroupQueuedMessage(queueKey, item);
+      }
+      setSendingQueueId(item.id);
+      try {
+        const result = await sendRef.current({ text: item.text, attachments: item.attachments, quote: item.quote, targets: item.targets, messageId: item.messageId, prompts: item.prompts ?? {} });
+        const liveNow = readGroupQueuedMessages(queueKey).find((entry) => entry.id === item.id);
+        if (!liveNow || liveNow.messageId !== item.messageId) {
+          // Removed or given a new identity while the RPC was in flight: never overwrite it.
+          return result.failed.length ? "failed" : "waiting";
+        }
+        const remaining = [...new Set([...result.deferred, ...result.failed])];
+        if (result.ok && result.delivered > 0 && remaining.length === 0) return "sent";
+        // Merge into the live item so a Stop pause or newer targets saved while this RPC
+        // was in flight are never overwritten by the stale snapshot.
+        if (remaining.length || Object.keys(result.prompts).length) {
+          updateGroupQueuedMessage(queueKey, { ...liveNow, prompts: result.prompts, ...(remaining.length ? { targets: remaining } : {}) });
+        }
+        if (result.failed.length) return "failed";
+        if (result.delivered > 0) return "partial";
+        return "waiting";
+      } finally {
+        setSendingQueueId((current) => (current === item.id ? null : current));
+      }
     },
-    requeue: (next) => requeueGroupMessage(queueKey, next),
+    remove: (id) => removeGroupQueuedMessage(queueKey, id),
     cooldownMs: 700,
     awaitRunning: true,
     running: runningNames.length > 0,
-    onSent: (ok, item) => {
-      if (ok && seedId.current === item.id) void onSeedSent?.(item.id);
+    onSent: (result, item) => {
+      if (result === "sent" && seedId.current === item.id) void onSeedSent?.(item.id);
     },
   });
 
@@ -920,16 +1084,6 @@ export function GroupChatPane({
             <View style={{ flex: 1, minWidth: 0 }}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 4, paddingBottom: 6 }}>
                 <Text style={{ flex: 1, minWidth: 0, fontSize: ui(12), fontWeight: "600", color: colors.foreground }}>{item.member.bot.name}</Text>
-                {item.chat.agent?.status === "running" || item.chat.agent?.status === "initializing" ? (
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={t("Stop {{name}}", { name: item.member.bot.name })}
-                    onPress={() => void stop(item.member!)}
-                    style={({ pressed }) => ({ paddingHorizontal: 6, paddingVertical: 1, borderRadius: 6, backgroundColor: pressed ? colors.surface2 : "transparent" })}
-                  >
-                    <Text style={{ fontSize: ui(12), color: colors.statusDanger }}>{t("Stop")}</Text>
-                  </Pressable>
-                ) : null}
               </View>
               <View style={{ borderRadius: 14, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface1, overflow: "hidden" }}>
                 <RowFrame gapBelow={6}>
@@ -952,7 +1106,7 @@ export function GroupChatPane({
         </View>
       )
     );
-  }), [displayRows, expandedProcess, savedBookmarks, colors, layout.compact, host.key, groupChat, thread, typeVersion, openBotChat, adoptRoomAgent, stop, setQuotedValue, toggleProcess]);
+  }), [displayRows, expandedProcess, savedBookmarks, colors, layout.compact, host.key, groupChat, thread, typeVersion, openBotChat, adoptRoomAgent, setQuotedValue, toggleProcess]);
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.surface0 }}>
@@ -1134,6 +1288,50 @@ export function GroupChatPane({
 
       <View style={{ borderTopWidth: 1, borderTopColor: colors.border, padding: 12, paddingBottom: 12 + bottomInset, gap: 8, backgroundColor: colors.surface0 }}>
         <View style={{ width: "100%", maxWidth: CONTENT_MAX_WIDTH, alignSelf: "center", gap: 8 }}>
+        {activeMembers.length ? (
+          <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
+            {activeMembers.map(({ entry }) => (
+              <View key={entry.bot.id} style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingLeft: 8, paddingRight: 2, paddingVertical: 3, borderRadius: 999, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface1 }}>
+                <Avatar avatar={entry.bot.avatar} size={16} />
+                <Text style={{ fontSize: ui(12), color: colors.foreground }}>{entry.bot.name}</Text>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={t("Stop {{name}}", { name: entry.bot.name })}
+                  onPress={() => requestStop(entry)}
+                  style={({ pressed }) => ({ paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999, backgroundColor: pressed ? colors.surface2 : "transparent" })}
+                >
+                  <Text style={{ fontSize: ui(12), color: colors.statusDanger }}>{t("Stop")}</Text>
+                </Pressable>
+              </View>
+            ))}
+          </View>
+        ) : null}
+        {pausedNames.length ? (
+          <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+            <Text style={{ flex: 1, minWidth: 140, fontSize: ui(12), color: colors.foregroundMuted }}>{t("Queue paused for {{names}}", { names: pausedNames.join(t("list separator")) })}</Text>
+            {[...pausedMembers].map((botId) => {
+              const name = entries.find((entry) => entry.bot.id === botId)?.bot.name;
+              return name ? (
+                <Pressable key={botId} accessibilityRole="button" accessibilityLabel={t("Resume {{name}}'s queue", { name })} onPress={() => resumeMember(botId)} style={({ pressed }) => ({ paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6, backgroundColor: pressed ? colors.surface2 : "transparent" })}>
+                  <Text style={{ fontSize: ui(12), fontWeight: "600", color: colors.accent }}>{t("Resume")}</Text>
+                </Pressable>
+              ) : null;
+            })}
+          </View>
+        ) : null}
+        {blockedNames.length ? (
+          <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+            <Text style={{ flex: 1, minWidth: 140, fontSize: ui(12), color: colors.foregroundMuted }}>{t("Couldn't send to {{names}}", { names: blockedNames.join(t("list separator")) })}</Text>
+            {[...blockedTargets].map((botId) => {
+              const name = entries.find((entry) => entry.bot.id === botId)?.bot.name;
+              return name ? (
+                <Pressable key={botId} accessibilityRole="button" accessibilityLabel={t("Retry {{name}}", { name })} onPress={() => retryMember(botId)} style={({ pressed }) => ({ paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6, backgroundColor: pressed ? colors.surface2 : "transparent" })}>
+                  <Text style={{ fontSize: ui(12), fontWeight: "600", color: colors.accent }}>{t("Retry")}</Text>
+                </Pressable>
+              ) : null;
+            })}
+          </View>
+        ) : null}
         {selectedApproval ? (
           <View style={{ gap: 6 }}>
             {approvalGroups.length > 1 ? (
@@ -1213,10 +1411,10 @@ export function GroupChatPane({
                   <Text numberOfLines={2} style={{ flex: 1, minWidth: 0, fontSize: ui(13), color: colors.foregroundMuted }}>
                     {item.text || t("See the attached files.")}{waiting.length ? ` · ${t("Waiting for {{names}}", { names: waiting.join(t("list separator")) })}` : ""}
                   </Text>
-                  <Pressable accessibilityRole="button" accessibilityLabel={t("Edit queued message")} onPress={() => editQueued(item)} style={{ padding: 2 }}>
+                  <Pressable accessibilityRole="button" accessibilityLabel={t("Edit queued message")} disabled={sendingQueueId === item.id} onPress={() => editQueued(item)} style={{ padding: 2, opacity: sendingQueueId === item.id ? 0.4 : 1 }}>
                     <Icon name="Pencil" size={14} color={colors.foregroundMuted} />
                   </Pressable>
-                  <Pressable accessibilityRole="button" accessibilityLabel={t("Steer queued message")} onPress={() => void steerQueued(item)} style={{ height: 28, paddingHorizontal: 8, borderRadius: 14, flexDirection: "row", alignItems: "center", gap: 4, backgroundColor: colors.surface2 }}>
+                  <Pressable accessibilityRole="button" accessibilityLabel={t("Steer queued message")} disabled={sendingQueueId === item.id} onPress={() => requestPrioritize(item)} style={{ height: 28, paddingHorizontal: 8, borderRadius: 14, flexDirection: "row", alignItems: "center", gap: 4, backgroundColor: colors.surface2, opacity: sendingQueueId === item.id ? 0.4 : 1 }}>
                     <Icon name="CornerUpLeft" size={12} color={colors.accent} />
                     <Text style={{ fontSize: ui(11), color: colors.accent }}>{t("Steer")}</Text>
                   </Pressable>
@@ -1260,6 +1458,11 @@ export function GroupChatPane({
             onKeyPress={(event) => {
               if (layout.platform !== "web") return;
               const native = event.nativeEvent as { key?: string; shiftKey?: boolean; metaKey?: boolean; ctrlKey?: boolean; isComposing?: boolean; keyCode?: number };
+              if (native.key === "Escape" && !priorityDialog && !stopTarget && activeMembers.length === 1) {
+                event.preventDefault?.();
+                requestStop(activeMembers[0]!.entry);
+                return;
+              }
               if (native.key !== "Enter" || native.shiftKey || native.isComposing || native.keyCode === 229) return;
               if ((!draft.trim() && attachments.length === 0) || entries.length === 0) return;
               if (native.metaKey || native.ctrlKey) {
@@ -1294,6 +1497,28 @@ export function GroupChatPane({
         </View>
         </View>
       </View>
+      <ActionDialog
+        colors={colors}
+        open={!!priorityDialog}
+        title={t("Steer after this turn?")}
+        message={t("Steering a live turn can replace it on some providers and clear a pending permission. This version only queues safely: the message moves to the front and sends after the current turn ends.")}
+        confirmLabel={t("Send after this turn")}
+        cancelLabel={t("Keep queued")}
+        onConfirm={confirmPriority}
+        onCancel={() => setPriorityDialog(null)}
+      />
+      <ActionDialog
+        colors={colors}
+        open={!!stopTarget}
+        title={t("Stop {{name}}?", { name: stopTarget?.entry.bot.name ?? "" })}
+        message={`${t("This cancels the current task. It will not continue automatically. Chat history stays, and actions already completed are not undone. Queued messages stay queued and are paused until you resume them.")}${stopTarget?.permissionIds.length ? ` ${t("The pending permission request will be denied.")}` : ""}`}
+        confirmLabel={t("Stop")}
+        cancelLabel={t("Cancel")}
+        destructive
+        busy={stopping}
+        onConfirm={confirmStop}
+        onCancel={() => setStopTarget(null)}
+      />
     </View>
   );
 }

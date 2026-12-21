@@ -40,17 +40,17 @@ function update<T>(change: (queues: Stored["queues"]) => { queues: Stored["queue
   return next;
 }
 
-const listeners = new Map<string, Set<(items: ChatQueueItem[]) => void>>();
+const listeners = new Map<string, Set<(items: ChatQueueItem[], mutationId?: string) => void>>();
 
-function notify(key: string, items: ChatQueueItem[]): void {
-  for (const listener of listeners.get(key) ?? []) listener(items);
+function notify(key: string, items: ChatQueueItem[], mutationId?: string): void {
+  for (const listener of listeners.get(key) ?? []) listener(items, mutationId);
 }
 
 export async function readChatQueue(key: string): Promise<ChatQueueItem[]> {
   return (await load()).queues[key] ?? [];
 }
 
-export async function writeChatQueue(key: string, items: readonly ChatQueueItem[]): Promise<void> {
+export async function writeChatQueue(key: string, items: readonly ChatQueueItem[], mutationId?: string): Promise<void> {
   const parsed = z.array(ChatQueueItemSchema).max(MAX_ITEMS).parse(items);
   if (Buffer.byteLength(JSON.stringify(parsed)) > QUEUE_BYTES) throw new Error("This queue is too large to sync. Send or remove an attachment first.");
   await update((queues) => {
@@ -59,10 +59,10 @@ export async function writeChatQueue(key: string, items: readonly ChatQueueItem[
     else delete next[key];
     return { queues: next, result: null };
   });
-  notify(key, parsed);
+  notify(key, parsed, mutationId);
 }
 
-export function subscribeChatQueue(key: string, listener: (items: ChatQueueItem[]) => void): () => void {
+export function subscribeChatQueue(key: string, listener: (items: ChatQueueItem[], mutationId?: string) => void): () => void {
   const set = listeners.get(key) ?? new Set();
   set.add(listener);
   listeners.set(key, set);

@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { GroupChatPane } from "../client/GroupChatPane";
 import { AppI18n } from "../client/i18n";
 import { buildRows } from "../client/chat/stream/model";
-import { clearGroupQueue, enqueueGroupMessage, takeGroupQueuedMessage } from "../client/chat/group-queue";
+import { clearGroupQueue, enqueueGroupMessage, readGroupQueuedMessages, takeGroupQueuedMessage } from "../client/chat/group-queue";
 import type { Bot, GroupChat, GroupChatThread } from "../shared/bot";
 import { makeBot } from "./helpers";
 
@@ -37,7 +37,11 @@ vi.mock("@getpaseo/plugin/client/ui", async () => {
   return {
     Icon: "Icon",
     TextInput: "TextInput",
-    useToast: () => ({ error: vi.fn() }),
+    useToast: () => ({ error: vi.fn(), show: vi.fn() }),
+    Modal: Object.assign(
+      ({ children, open }: { children?: import("react").ReactNode; open?: boolean }) => (open ? React.createElement(React.Fragment, null, children) : null),
+      { Content: ({ children }: { children?: import("react").ReactNode }) => React.createElement(React.Fragment, null, children) },
+    ),
     ScrollView: React.forwardRef((props: object, ref) => {
       React.useImperativeHandle(ref, () => ({ scrollToEnd: uiState.scrollToEnd, scrollTo: uiState.scrollTo }));
       return React.createElement("ScrollView", props);
@@ -510,7 +514,7 @@ describe("group chat pane", () => {
     expect(text).toContain("第二条排队");
   });
 
-  it("steers one queued message without touching the others", async () => {
+  it("explains why steering only prioritizes and never sends a human steer", async () => {
     uiState.running = true;
     const send = vi.fn(async (_prompt: string, _options: unknown) => undefined);
     uiState.api = { agents: { ref: () => ({ send }) } };
@@ -535,13 +539,30 @@ describe("group chat pane", () => {
     await act(async () => root!.root.findByType("TextInput" as never).props.onChangeText("第二条保留"));
     await act(async () => root!.root.findByType("TextInput" as never).props.onKeyPress({ nativeEvent: { key: "Enter" }, preventDefault: vi.fn() }));
     expect(send).not.toHaveBeenCalled();
-    const steer = root!.root.findAll((node) => node.props.accessibilityLabel === "引导这条排队消息")[0];
+    const steer = root!.root.findAll((node) => node.props.accessibilityLabel === "引导这条排队消息")[1]!;
     await act(async () => steer!.props.onPress());
-    expect(send).toHaveBeenCalled();
-    expect(send.mock.calls.every((call) => (call[1] as { activeTurnBehavior?: string }).activeTurnBehavior === "steer")).toBe(true);
+    expect(send).not.toHaveBeenCalled();
     const text = root!.root.findAllByType("Text" as never).map((node) => node.props.children).flat().join(" ");
-    expect(text).toContain("第二条保留");
-    expect(text).not.toContain("第一条引导");
+    expect(text).toContain("替换当前轮次");
+    expect(text).toContain("权限");
+    expect(text).toContain("本轮结束后优先发送");
+    expect(text).toContain("保留排队");
+    const cancel = root!.root.findAll((node) => node.props.accessibilityLabel === "保留排队")[0];
+    await act(async () => cancel!.props.onPress());
+    expect(readGroupQueuedMessages("room-1:thread-1").map((entry) => entry.text)).toEqual(["第一条引导", "第二条保留"]);
+    const steerAgain = root!.root.findAll((node) => node.props.accessibilityLabel === "引导这条排队消息")[1]!;
+    await act(async () => steerAgain.props.onPress());
+    const confirm = root!.root.findAll((node) => node.props.accessibilityLabel === "本轮结束后优先发送")[0];
+    await act(async () => confirm!.props.onPress());
+    expect(send).not.toHaveBeenCalled();
+    expect(readGroupQueuedMessages("room-1:thread-1").map((entry) => entry.text)).toEqual(["第二条保留", "第一条引导"]);
+    uiState.running = false;
+    await act(async () => { root!.update(<AppI18n><GroupChatPane {...props} /></AppI18n>); });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 100)); });
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0]![0]).toContain("第二条保留");
+    expect(send.mock.calls[0]![1]).toMatchObject({ activeTurnBehavior: "queue" });
+    expect(send.mock.calls[0]![1]).not.toHaveProperty("sourceAgentId");
   });
 
   it("sends to idle bots and queues only the busy ones", async () => {
@@ -681,7 +702,7 @@ describe("group chat pane", () => {
     expect(send).toHaveBeenCalledWith("FIXED PROMPT", expect.objectContaining({ messageId: "fixed-message" }));
   });
 
-  it("gives a legacy queue item a fresh receipt key before its first retry", async () => {
+  it("keeps a legacy queue item's receipt key while rendering its first prompt", async () => {
     const send = vi.fn(async () => undefined);
     uiState.api = { agents: { ref: () => ({ send }) } };
     const active = { ...thread, members: [{ botId: me.id, agentId: "agent-1" }, { botId: tester.id, agentId: "agent-2" }] };
@@ -702,7 +723,7 @@ describe("group chat pane", () => {
       root = create(<AppI18n><GroupChatPane {...props} /></AppI18n>);
     });
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 100)); });
-    expect(send).toHaveBeenCalledWith(expect.stringContaining("legacy text"), expect.objectContaining({ messageId: "m-1" }));
+    expect(send).toHaveBeenCalledWith(expect.stringContaining("legacy text"), expect.objectContaining({ messageId: "legacy-message", activeTurnBehavior: "queue" }));
   });
 
   it("does not drain a restored queue before the agent status is known", async () => {

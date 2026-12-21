@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { useEffect } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GroupChatPane } from "../client/GroupChatPane";
@@ -22,7 +23,12 @@ vi.mock("react-native", () => ({
 }));
 vi.mock("@getpaseo/plugin/client", () => ({
   useRpc: (rpc: { name: string }) => rpc.name === "bots.upload" ? state.upload : vi.fn(),
-  useSubscription: () => ({ status: "live" }),
+  useSubscription: (contract: { name?: string }, _input: unknown, onEvent: (event: { items: unknown[] }) => void) => {
+    useEffect(() => {
+      if (contract?.name === "bots.chat-queue.watch") onEvent({ items: [] });
+    }, [contract?.name]);
+    return { status: "live" };
+  },
   defineTranslations: (definition: object) => ({ ...definition, message: (key: string) => key }),
   useTranslation: () => ({ locale: "zh-CN" }),
 }));

@@ -129,7 +129,7 @@ export function ChatPane({ colors, bot, host, chat, chatId, panelOpen, layout, b
           revealBookmark={revealBookmark} onRevealComplete={() => setRevealBookmark(null)}
           {...(host.isLocal ? { botId: bot.id } : {})} />
       )}
-      <Composer colors={colors} bot={bot} host={host} agentId={chatId} agent={chat.agent} running={running} layout={layout} bottomInset={bottomInset} quoted={quoted} onClearQuote={() => setQuoted(null)} onStart={onStart} onMessageState={onMessageState} />
+      <Composer colors={colors} bot={bot} host={host} agentId={chatId} agent={chat.agent} snapshotKnown={!chat.loading && !chat.error} running={running} layout={layout} bottomInset={bottomInset} quoted={quoted} onClearQuote={() => setQuoted(null)} onStart={onStart} onMessageState={onMessageState} />
       {bookmarksOpen ? <BookmarksSheet colors={colors} botName={bot.name} bookmarks={saved.bookmarks} onOpen={openBookmark} onRemove={(bookmark) => void saved.change(bookmark, false)} onClose={() => setBookmarksOpen(false)} /> : null}
     </View>
   );

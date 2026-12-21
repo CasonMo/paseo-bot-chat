@@ -20,27 +20,13 @@ export function parseSendBehavior(raw: string | null | undefined): SendBehavior 
   }
 }
 
-/** Queueing behind a permission prompt would strand the message, so Paseo interrupts instead (input/state.ts). */
-export function resolveActiveSendBehavior(behavior: SendBehavior, hasPendingPermission: boolean): SendBehavior {
-  return behavior === "queue" && hasPendingPermission ? "interrupt" : behavior;
-}
-
-/** What the daemon does with a message that arrives mid-turn (composer/index.tsx submitMessage). */
-export function activeTurnBehaviorFor(behavior: SendBehavior): "steer" | "interrupt" {
-  return behavior === "steer" ? "steer" : "interrupt";
-}
-
-export type SendAction = "send" | "queue" | "none";
-
-/** Enter / the send button (input/state.ts runDefaultSendAction). */
-export function resolveDefaultAction(input: { behavior: SendBehavior; running: boolean; canQueue: boolean }): SendAction {
-  return input.behavior === "queue" && input.running && input.canQueue ? "queue" : "send";
-}
-
-/** Cmd/Ctrl+Enter (input/state.ts runAlternateSendAction). */
-export function resolveAlternateAction(input: { behavior: SendBehavior; running: boolean; canQueue: boolean }): SendAction {
-  if (input.behavior === "queue") return "send";
-  return input.canQueue ? "queue" : "none";
+/**
+ * Human input never interrupts: Paseo treats an omitted activeTurnBehavior as
+ * interrupt, and a human steer can replace a live turn on providers that cannot
+ * steer. Every human send to an existing agent therefore queues explicitly.
+ */
+export function resolveActiveSendBehavior(_behavior: SendBehavior, _hasPendingPermission: boolean): "queue" {
+  return "queue";
 }
 
 export type PrimaryActionKind = "send" | "active" | "none";
@@ -48,16 +34,14 @@ export type PrimaryActionKind = "send" | "active" | "none";
 /** Which button sits at the right of the toolbar (input.tsx resolvePrimaryActionKind). */
 export function resolvePrimaryAction(input: { hasContent: boolean; running: boolean; loading: boolean }): PrimaryActionKind {
   if (input.hasContent) return "send";
-  if (input.running) return "active";
   if (input.loading) return "send";
+  if (input.running) return "active";
   return "none";
 }
 
-/** input/labels.ts resolveSubmitAccessibilityLabel with Paseo's English strings. */
-export function submitAccessibilityLabel(input: { canPressLoading: boolean; behavior: SendBehavior; running: boolean }): string {
-  if (input.canPressLoading) return "Interrupt agent";
-  if (input.behavior === "queue" && input.running) return "Queue message";
-  if (input.running) return input.behavior === "steer" ? "Send and steer" : "Send and interrupt";
+/** The send button only sends or queues — loading never turns it into Stop. */
+export function submitAccessibilityLabel(input: { busy: boolean }): string {
+  if (input.busy) return "Queue message";
   return "Send message";
 }
 
@@ -108,8 +92,12 @@ export function clampHeight(height: number, min: number, max: number): number {
 
 export interface QueuedMessage {
   id: string;
+  /** Stable Paseo receipt id, reused by retries and remounts. */
+  messageId?: string;
   text: string;
   attachments: ComposerAttachment[];
+  /** Held after an explicit Stop until the user resumes the queue. */
+  paused?: boolean;
 }
 
 export function enqueue<T extends { text: string; attachments: readonly unknown[] }>(queue: readonly T[], message: T): T[] {
@@ -123,16 +111,31 @@ export function takeQueued<T extends { id: string }>(queue: readonly T[], id: st
   return { item, rest: item ? queue.filter((entry) => entry.id !== id) : [...queue] };
 }
 
-/** Whether the next queued message should go out now: the agent is idle and nothing is in flight. */
-export function shouldDrainQueue(input: { running: boolean; queued: number; inFlight: boolean; hasAgent: boolean }): boolean {
-  return input.hasAgent && !input.running && input.queued > 0 && !input.inFlight;
+/** Whether the next queued message should go out now: the agent is safely idle and nothing is in flight. */
+export function shouldDrainQueue(input: { busy: boolean; queued: number; inFlight: boolean; hasAgent: boolean }): boolean {
+  return input.hasAgent && !input.busy && input.queued > 0 && !input.inFlight;
 }
 
-export type QueueDrainState = "idle" | "sending" | "awaiting" | "paused" | "stopped";
+export interface AgentActivityLike {
+  status?: string | null;
+  activeTurn?: { turnId?: string | null } | null;
+  pendingPermissions?: readonly unknown[] | null;
+}
 
-/** A user stop stays paused even while the daemon still reports the interrupted turn running. */
-export function queueDrainAfterRunning(state: QueueDrainState, running: boolean): QueueDrainState {
-  return running && (state === "awaiting" || state === "paused") ? "idle" : state;
+/** Running, initializing, an active turn, or a pending permission all keep input queued. */
+export function agentHasActiveWork(agent: AgentActivityLike | null | undefined, running = false): boolean {
+  return running || agent?.status === "running" || agent?.status === "initializing" || Boolean(agent?.activeTurn) || (agent?.pendingPermissions?.length ?? 0) > 0;
+}
+
+/**
+ * Only a known snapshot with no active work may drain the queue. An unknown
+ * snapshot or a failed sync is never treated as idle.
+ */
+export function canDrainAgentQueue(agent: AgentActivityLike | null | undefined, input: { running?: boolean; known?: boolean; syncFailed?: boolean } = {}): boolean {
+  if (input.known === false || input.syncFailed) return false;
+  if (agent === undefined) return !input.running;
+  if (agent === null) return false;
+  return !agentHasActiveWork(agent, input.running);
 }
 
 // ---------------------------------------------------------------- drafts

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { enqueueGroupMessage, enqueueGroupMessageOnce, removeGroupQueuedMessage, requeueGroupMessage, takeGroupQueuedMessage, updateGroupQueuedMessage } from "../client/chat/group-queue";
+import { enqueueGroupMessage, enqueueGroupMessageOnce, pauseGroupQueuedTarget, prioritizeGroupQueuedMessage, readGroupQueuedMessages, removeGroupQueuedMessage, requeueGroupMessage, resumeGroupQueuedTarget, takeGroupQueuedMessage, updateGroupQueuedMessage } from "../client/chat/group-queue";
 
 describe("room queue", () => {
   it("keeps queued messages across pane mounts and removes them when sent", () => {
@@ -35,5 +35,33 @@ describe("room queue", () => {
     expect(enqueueGroupMessageOnce(key, { id: "seed", messageId: "seed", text: "context", attachments: [] })).toBe(true);
     expect(enqueueGroupMessageOnce(key, { id: "seed", messageId: "seed", text: "context", attachments: [] })).toBe(false);
     expect(takeGroupQueuedMessage(key, "seed")?.text).toBe("context");
+  });
+
+  it("prioritizes a queued message while keeping its id, prompts and targets", () => {
+    const key = "room-5:thread-1";
+    enqueueGroupMessage(key, { id: "a", messageId: "ma", text: "first", attachments: [], targets: ["alice"], prompts: { alice: "prompt-a" } });
+    enqueueGroupMessage(key, { id: "b", messageId: "mb", text: "second", attachments: [], targets: ["bob"], prompts: { bob: "prompt-b" } });
+    prioritizeGroupQueuedMessage(key, "b");
+    expect(readGroupQueuedMessages(key)).toEqual([
+      { id: "b", messageId: "mb", text: "second", attachments: [], targets: ["bob"], prompts: { bob: "prompt-b" } },
+      { id: "a", messageId: "ma", text: "first", attachments: [], targets: ["alice"], prompts: { alice: "prompt-a" } },
+    ]);
+  });
+
+  it("pauses and resumes one member without touching other targets", () => {
+    const key = "room-6:thread-1";
+    enqueueGroupMessage(key, { id: "both", messageId: "mboth", text: "both", attachments: [], targets: ["alice", "bob"], prompts: { alice: "pa", bob: "pb" } });
+    enqueueGroupMessage(key, { id: "bob-only", text: "bob only", attachments: [], targets: ["bob"] });
+    pauseGroupQueuedTarget(key, "alice");
+    let items = readGroupQueuedMessages(key);
+    expect(items[0]?.pausedTargets).toEqual(["alice"]);
+    expect(items[1]?.pausedTargets).toBeUndefined();
+    expect(items[0]?.prompts).toEqual({ alice: "pa", bob: "pb" });
+    expect(items[0]?.messageId).toBe("mboth");
+
+    resumeGroupQueuedTarget(key, "alice");
+    items = readGroupQueuedMessages(key);
+    expect(items[0]?.pausedTargets).toBeUndefined();
+    expect(items[0]?.prompts).toEqual({ alice: "pa", bob: "pb" });
   });
 });

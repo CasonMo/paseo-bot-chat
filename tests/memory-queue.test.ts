@@ -51,4 +51,17 @@ describe("shared memory queue", () => {
     queue.hydrate("a", []);
     expect(queue.read("a")).toEqual([]);
   });
+
+  it("maps in place and moves one item to the front without dropping other items", () => {
+    const queue = createMemoryQueue<Item>();
+    queue.enqueue("a", item("1"));
+    queue.enqueue("a", item("2"));
+    queue.enqueue("a", item("3"));
+    queue.map("a", (items) => items.map((entry) => ({ ...entry, text: `${entry.text}!` })));
+    expect(queue.read("a").map((entry) => entry.text)).toEqual(["1!", "2!", "3!"]);
+    queue.prioritize("a", "3");
+    expect(queue.read("a").map((entry) => entry.id)).toEqual(["3", "1", "2"]);
+    queue.prioritize("a", "missing");
+    expect(queue.read("a").map((entry) => entry.id)).toEqual(["3", "1", "2"]);
+  });
 });

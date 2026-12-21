@@ -303,12 +303,12 @@ export default function contribute(server: PluginServerContext) {
   });
   server.handle(groupTaskDeleteRpc, async ({ id }) => ({ ok: await deleteGroupTask(id) }));
   server.handle(groupTaskClearRoomRpc, async ({ roomId }) => ({ ok: await clearRoomTasks(roomId) }));
-  server.handle(chatQueuePutRpc, async ({ key, items }) => {
-    await writeChatQueue(key, items);
+  server.handle(chatQueuePutRpc, async ({ key, items, mutationId }) => {
+    await writeChatQueue(key, items, mutationId);
     return { ok: true };
   });
   server.handle(chatQueueWatchRpc, ({ key }, context) => {
-    const stop = subscribeChatQueue(key, (items) => { void context.push({ items }); });
+    const stop = subscribeChatQueue(key, (items, mutationId) => { void context.push({ items, ...(mutationId ? { mutationId } : {}) }); });
     if (context.signal.aborted) stop();
     else context.signal.addEventListener("abort", stop, { once: true });
     void readChatQueue(key)
