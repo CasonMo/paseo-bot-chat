@@ -3,6 +3,7 @@ import { TEAM_CONTEXT_METADATA } from "../../shared/bot";
 import { applyChanges, botDetails, ChangesSchema, providerInfo, readyProvider, resolveChanges, setupOverview, withDefaultTeam, type AppAccountInfo, type ApplyContext } from "../../shared/changes";
 import { teamOf } from "../../shared/groups";
 import { proposalReply } from "../../shared/proposals";
+import { providerSnapshotEntries } from "../../shared/provider-snapshot";
 import { accounts, status } from "../composio";
 import type { BotsHost } from "../host";
 import { createProposal } from "../proposals";
@@ -14,13 +15,14 @@ import { defineTool } from "./mcp";
 /** What the host knows that the saved settings don't: providers and connected app accounts. */
 async function hostContext(host: BotsHost): Promise<ApplyContext> {
   const snapshot = await host.paseo?.providers.snapshot().catch(() => null);
+  const entries = snapshot ? providerSnapshotEntries(snapshot) : null;
   let apps: AppAccountInfo[] | null = null;
   if ((await status()).configured) {
     // Accounts go by the names the user gave them, or Composio's word ids; their sign-in (an email) only matches.
     const list = await accounts().catch(() => null);
     apps = list ? list.accounts.map((account) => ({ id: account.id, slug: account.slug, names: [account.alias, account.wordId, account.name].filter((name): name is string => !!name) })) : null;
   }
-  return { now: new Date().toISOString(), provider: snapshot ? readyProvider(snapshot.entries) : "", providers: snapshot ? providerInfo(snapshot.entries) : null, accounts: apps };
+  return { now: new Date().toISOString(), provider: entries ? readyProvider(entries) : "", providers: entries ? providerInfo(entries) : null, accounts: apps };
 }
 
 async function readValues(host: BotsHost) {

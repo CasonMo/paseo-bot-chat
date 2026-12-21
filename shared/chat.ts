@@ -1,5 +1,6 @@
 import type { WireAttachment } from "./attachments";
 import { BOT_LABEL, buildAgentConfig, defaultModelId, type Bot, type Library, type PluginServers } from "./bot";
+import { providerSnapshotEntries, type ProviderSnapshotLike } from "./provider-snapshot";
 
 /** Label on chats started by a routine, carrying the routine id. Kept from before the rename so old routine chats stay recognisable. */
 export const ROUTINE_LABEL = "paseo-bot-team.routine";
@@ -59,7 +60,7 @@ export interface ChatApi {
     open(path: string): Promise<WorkspaceHandle>;
     create(options: { title: string; background: true; source: { kind: "directory"; path: string; projectId?: string } }): Promise<WorkspaceHandle>;
   };
-  readonly providers: { snapshot(): Promise<{ entries: { provider: string; models?: { id: string; isDefault?: boolean; isSelectable?: boolean }[] }[] }> };
+  readonly providers: { snapshot(): Promise<ProviderSnapshotLike<{ provider: string; models?: { id: string; isDefault?: boolean; isSelectable?: boolean }[] }>> };
 }
 
 /**
@@ -154,7 +155,7 @@ export async function startBotChat(api: ChatApi, input: StartChatInput): Promise
 
 async function resolveDefaultModel(api: ChatApi, provider: string): Promise<string> {
   const snapshot = await api.providers.snapshot();
-  const entry = snapshot.entries.find((candidate) => candidate.provider === provider);
+  const entry = providerSnapshotEntries(snapshot).find((candidate) => candidate.provider === provider);
   const model = defaultModelId(entry?.models ?? []);
   if (!model) throw new Error(`${provider} has no models available. Pick a model in the bot's settings.`);
   return model;

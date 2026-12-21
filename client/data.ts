@@ -5,6 +5,7 @@ import { useEffect, useMemo } from "react";
 import { BOT_LABEL, botSettings } from "../shared/bot";
 import { groupChatThreadIds } from "../shared/group-chat";
 import { paseoToolsState, type PaseoToolsConfig } from "../shared/paseo-tools";
+import { providerSnapshotEntries } from "../shared/provider-snapshot";
 import { listBotChats, type BotChat } from "./chat-directory";
 import { observeChatActivity } from "./chat-activity";
 
@@ -65,7 +66,7 @@ export function useProviders(host: BotHost) {
     staleTime: 60_000,
     queryFn: async () => {
       const snapshot = await host.api!.providers.snapshot();
-      return snapshot.entries.filter((entry) => entry.enabled);
+      return providerSnapshotEntries(snapshot).filter((entry) => entry.enabled);
     },
   });
 }

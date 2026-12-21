@@ -1,4 +1,5 @@
 import type { AgentContextSource } from "../shared/agent-context";
+import { providerSnapshotEntries } from "../shared/provider-snapshot";
 import { buildRows, type StreamEntry, type StreamRow } from "./chat/stream/model";
 import type { PaseoApi } from "./paseo";
 import { fullTimeline } from "./useChat";
@@ -85,7 +86,7 @@ export function summarizeTimeline(entries: readonly StreamEntry[]): { summary: s
 async function resolveModel(api: PaseoApi, config: SummarizerConfig): Promise<string> {
   if (config.model) return config.model;
   const snapshot = await api.providers.snapshot();
-  const entry = snapshot.entries.find((candidate) => candidate.provider === config.provider);
+  const entry = providerSnapshotEntries(snapshot).find((candidate) => candidate.provider === config.provider);
   const models = entry?.models ?? [];
   const model = models.find((candidate) => candidate.isDefault)?.id ?? models[0]?.id;
   if (!model) throw new Error(`No model is available for ${config.provider}.`);
