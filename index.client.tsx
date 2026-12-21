@@ -1,3 +1,4 @@
+import { queuedDelivery } from "./shared/message-delivery";
 import type { PluginClientContext, PluginScreenProps } from "@getpaseo/plugin/client";
 import { useEffect, type ReactNode } from "react";
 import { View } from "react-native";
@@ -97,7 +98,7 @@ export default function contribute(client: PluginClientContext) {
     context: "agent",
     async onSubmit({ agent, args, paseo }) {
       if (!agent.labels[BOT_LABEL]) throw new Error("/learn works in bot chats.");
-      await paseo.agents.ref(agent.id).send(learnPrompt(args));
+      await paseo.agents.ref(agent.id).send(learnPrompt(args), queuedDelivery());
     },
   });
   client.addTimelineTransformer({

@@ -1,3 +1,4 @@
+import { queuedDelivery } from "../shared/message-delivery";
 import { describe, expect, it } from "vitest";
 import type { ComposerAttachment } from "../shared/attachments";
 import {
@@ -14,8 +15,6 @@ import {
   isDraftEmpty,
   meterTone,
   parseDrafts,
-  parseSendBehavior,
-  resolveActiveSendBehavior,
   resolveEnterKey,
   resolveMaxInputHeight,
   resolvePrimaryAction,
@@ -32,19 +31,10 @@ const image = (id: string, bytes = 4): ComposerAttachment => ({ kind: "image", i
 const note = (id: string): ComposerAttachment => ({ kind: "text", id, name: `${id}.md`, size: 2, text: "hi" });
 
 describe("send behaviour", () => {
-  it("reads Paseo's sendBehavior setting, defaulting to steer", () => {
-    expect(parseSendBehavior(null)).toBe("steer");
-    expect(parseSendBehavior("not json")).toBe("steer");
-    expect(parseSendBehavior(JSON.stringify({ sendBehavior: "queue" }))).toBe("queue");
-    expect(parseSendBehavior(JSON.stringify({ sendBehavior: "interrupt", uiBaseFontSize: 14 }))).toBe("interrupt");
-    expect(parseSendBehavior(JSON.stringify({ sendBehavior: "bogus" }))).toBe("steer");
-  });
-
-  it("always queues human sends, including behind a pending permission", () => {
-    expect(resolveActiveSendBehavior("interrupt", false)).toBe("queue");
-    expect(resolveActiveSendBehavior("steer", true)).toBe("queue");
-    expect(resolveActiveSendBehavior("queue", false)).toBe("queue");
-    expect(resolveActiveSendBehavior("queue", true)).toBe("queue");
+  it("always queues human sends, including commands and image messages", () => {
+    expect(queuedDelivery()).toEqual({ activeTurnBehavior: "queue" });
+    const images = [{ data: "AAAA", mimeType: "image/png" }];
+    expect(queuedDelivery("demo", { images })).toEqual({ activeTurnBehavior: "queue", messageId: "demo", images });
   });
 
   it("labels the submit button without ever offering to interrupt", () => {

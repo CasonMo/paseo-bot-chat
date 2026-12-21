@@ -37,6 +37,7 @@ it("keeps a task topic available for retry when hiding it fails", async () => {
   const setOpenThreadId = vi.fn();
   function Harness() {
     actions = useRoomActions({
+      cleanup: vi.fn(),
       groupChats: [room], commit: async () => true, toast: { error: state.error } as never, menu: {} as never,
       openGroupChatId: room.id, openThreadId: topic.id, setSelection: vi.fn(), setTeamMap: vi.fn(),
       setOpenGroupChatId: vi.fn(), setOpenThreadId, openRoom: vi.fn(), setRenamingRoom: vi.fn(), setEditingRoom: vi.fn(), setRenamingTopic: vi.fn(),
@@ -63,6 +64,7 @@ it("archives and switches away when the preserved topic's task was already delet
   const setOpenThreadId = vi.fn();
   function Harness() {
     actions = useRoomActions({
+      cleanup: vi.fn(),
       groupChats: [room], commit: async () => true, toast: { error: state.error } as never, menu: {} as never,
       openGroupChatId: room.id, openThreadId: topic.id, setSelection: vi.fn(), setTeamMap: vi.fn(),
       setOpenGroupChatId: vi.fn(), setOpenThreadId, openRoom: vi.fn(), setRenamingRoom: vi.fn(), setEditingRoom: vi.fn(), setRenamingTopic: vi.fn(),
@@ -91,6 +93,7 @@ it("restores the original topic attributes when hiding the task fails mid-delete
   });
   function Harness() {
     actions = useRoomActions({
+      cleanup: vi.fn(),
       groupChats: settings.groupChats ?? [], commit, toast: { error: state.error } as never, menu: {} as never,
       openGroupChatId: initial.id, openThreadId: topic.id, setSelection: vi.fn(), setTeamMap: vi.fn(),
       setOpenGroupChatId: vi.fn(), setOpenThreadId, openRoom: vi.fn(), setRenamingRoom: vi.fn(), setEditingRoom: vi.fn(), setRenamingTopic: vi.fn(),
@@ -112,4 +115,31 @@ it("restores the original topic attributes when hiding the task fails mid-delete
   expect(settings.groupChats![0]!.threads.map((thread) => thread.id)).toEqual([source.id]);
   expect(state.archive).toHaveBeenCalledTimes(1);
   expect(setOpenThreadId).toHaveBeenCalledWith(source.id);
+});
+
+it("hands off task cleanup and deduplicated agent IDs only after room deletion commits", async () => {
+  const at = "2026-01-01T00:00:00.000Z";
+  const members = [{ botId: "planner", agentId: "agent-1" }];
+  const threads = ["one", "two"].map((id) => ({ id, title: id, members, createdAt: at, updatedAt: at }));
+  const room = { id: "room-1", name: "Example", groupId: null, members, threads, createdAt: at, updatedAt: at };
+  const cleanup = vi.fn(async () => {});
+  let saved = false;
+  let actions!: ReturnType<typeof useRoomActions>;
+  function Harness() {
+    actions = useRoomActions({
+      cleanup, groupChats: [room], commit: async () => saved, toast: { error: state.error } as never, menu: {} as never,
+      openGroupChatId: room.id, openThreadId: "one", setSelection: vi.fn(), setTeamMap: vi.fn(),
+      setOpenGroupChatId: vi.fn(), setOpenThreadId: vi.fn(), openRoom: vi.fn(),
+      setRenamingRoom: vi.fn(), setEditingRoom: vi.fn(), setRenamingTopic: vi.fn(),
+    });
+    return null;
+  }
+  await act(async () => { root = create(<Harness />); });
+  await act(async () => actions.deleteRoom(room));
+  expect(cleanup).not.toHaveBeenCalled();
+  saved = true;
+  await act(async () => actions.deleteRoom(room));
+  expect(cleanup).toHaveBeenCalledWith([expect.objectContaining({
+    roomId: room.id, kind: "delete_room", agentIds: ["agent-1"], tasks: true,
+  })]);
 });

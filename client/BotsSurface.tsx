@@ -2,25 +2,23 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import type { PluginScreenProps, PluginOpenScreenInput } from "@getpaseo/plugin/client";
 import { useRpc } from "@getpaseo/plugin/client";
 import { Icon, SettingsAction, SettingsCard, useToast } from "@getpaseo/plugin/client/ui";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, type LayoutRectangle, Pressable, Text, View } from "react-native";
-import { applyDefaults, DEFAULT_BOT_DEFAULTS, DEFAULT_BOT_LIST_UI, EMPTY_LIBRARY, modeAppliesToAgent, newGroupId, TEAM_CONTEXT_METADATA, type Bot, type BotGroup, type BotListUi, type GroupChat, type GroupChatThread, type Library } from "../shared/bot";
+import { useQueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ActivityIndicator, Pressable, Text, View } from "react-native";
+import { applyDefaults, DEFAULT_BOT_DEFAULTS, DEFAULT_BOT_LIST_UI, EMPTY_LIBRARY, newGroupId, type Bot, type BotGroup, type BotListUi, type GroupChat, type GroupChatThread } from "../shared/bot";
 import { roomsForTab, saveTeam, teamTabs } from "../shared/groups";
-import { latestThread, roomLead, threadOf, withAdminMember, withRoomMembers } from "../shared/group-chat";
-import { withTaskThreads, type GroupTask } from "../shared/group-tasks";
+import { latestThread, roomLead, withAdminMember, withRoomMembers } from "../shared/group-chat";
+import { SelectedChat } from "./bots/SelectedChat";
+import { useTaskThreads } from "./bots/useTaskThreads";
 import { addImportedBots } from "../shared/library";
-import { startBotChat, syncBotWorkspaceTitle } from "../shared/chat";
-import { agentContextsSaveRpc, ensureBotHomeRpc, groupTaskUpdateRpc, groupTasksRpc, mountRpc, exportBotRpc, importBotRpc, importTeamRpc, legacyImportRpc, setAgentModeRpc, systemPromptRpc } from "../shared/rpc";
+import { agentContextsSaveRpc, groupTasksRpc, exportBotRpc, importBotRpc, importTeamRpc, legacyImportRpc } from "../shared/rpc";
 import { botFromPreset, newAdminBot, newBot } from "../shared/templates";
 import { AvatarTheme } from "./Avatar";
 import { UserAvatarProvider } from "./UserAvatar";
 import { workbenchColors } from "./workbench-theme";
 import { ExportDialog, NewBotDialog, RenameDialog } from "./BotDialogs";
-import { BotSidebar, type ChatMenuContext, type MenuSource, type Selection } from "./BotSidebar";
-import { ChatPane, type OutgoingMessage } from "./ChatPane";
+import { BotSidebar } from "./BotSidebar";
 import { GroupChatPane } from "./GroupChatPane";
-import { useGroupTasks } from "./GroupTasks";
 import { movePendingMessages } from "./chat/pending-store";
 import { GroupChatsDialog } from "./GroupChatsDialog";
 import { ImportAgentsDialog } from "./ImportAgentsDialog";
@@ -28,8 +26,8 @@ import { useBotHost, useHostResolver, useProviders, type LocalHost } from "./dat
 import { takeIntent } from "./intent";
 import { AppI18n, t } from "./i18n";
 import { LibraryView } from "./library/LibraryView";
-import { LibraryNavigation, type LibraryTarget } from "./navigation";
-import { rememberStartedChat, claimAutomaticChat, retryAutomaticChat, parentScreen, teamMapScreen, type BotScreen } from "./screen-navigation";
+import { LibraryNavigation } from "./navigation";
+import { rememberStartedChat, parentScreen, teamMapScreen, type BotScreen } from "./screen-navigation";
 import { SettingsView } from "./SettingsView";
 import { Splash } from "./Splash";
 import { TeamMap } from "./teams/TeamMap";
@@ -38,14 +36,12 @@ import { TeamFileDialog } from "./teams/TeamFileDialog";
 import { ResizeHandle, SlideOver } from "./ui/Columns";
 import { hasTouchScreen } from "./web";
 import { fitColumns, isTouchLayout } from "../shared/layout";
-import { confirmDialog, errorText, nativeTokens } from "./native";
+import { confirmDialog, nativeTokens } from "./native";
 import { measureAnchor, MenuProvider, useMenu, type MenuEntry } from "./ui/Menu";
 import { useTooltipTheme } from "./ui/Tooltip";
 import { homeIndicatorInset, measureHostBottom, useKeyboardHeight } from "./keyboard";
-import { newMessageId } from "./sent-attachments";
 import { BotPanel } from "./panel/BotPanel";
 import { useBotSettings } from "./useBotSettings";
-import { useChat } from "./useChat";
 import { useUnreadCounts } from "./unread";
 import { readAtOf, readKey, withRead } from "../shared/unread";
 import { newUuid } from "../shared/uuid";
@@ -54,11 +50,8 @@ import { mergeBotEdit } from "../shared/bot-edits";
 import { contextSeedText, type AgentContextSource } from "../shared/agent-context";
 import { ensureSeedRoom } from "../shared/context-seed";
 import { useSurfaceVisibility } from "./useSurfaceVisibility";
-import { useDraftStore } from "./chat/composer/drafts";
 import { useDeviceStorage } from "./chat/composer/storage";
-import { composerDraftKey } from "./chat/composer/logic";
-import { beginDraftCreation } from "./chat/composer/draft-creation";
-import { useRoomCleanupRetry } from "./chat/room-cleanup";
+import { useRoomCleanup } from "./chat/room-cleanup";
 import { useBotDrafts } from "./bots/useBotDrafts";
 import { useRoomActions } from "./bots/useRoomActions";
 import { createBotMenus } from "./bots/bot-menus";
@@ -110,7 +103,7 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
   const { drafts, flush, patchBot, updateBot } = useBotDrafts({ latest, commit });
   const toast = useToast();
   const surfaceVisibility = useSurfaceVisibility();
-  useRoomCleanupRetry(surfaceVisibility.visible);
+  const cleanup = useRoomCleanup(surfaceVisibility.visible);
   const menu = useMenu();
   const localHost: LocalHost = { id: host.id, label: host.label };
   const unread = useUnreadCounts(localHost);
@@ -123,14 +116,7 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
   const importBot = useRpc(importBotRpc);
   const importTeam = useRpc(importTeamRpc);
   const importLegacy = useRpc(legacyImportRpc);
-  const updateTask = useRpc(groupTaskUpdateRpc);
   const listTasks = useRpc(groupTasksRpc);
-  const allTasks = useQuery({
-    queryKey: ["paseo-bot-chat", "group-tasks", "all"],
-    queryFn: () => listTasks({}),
-    enabled: settings.status === "ready" && !!settings.values.groupChats?.length,
-    refetchInterval: 4000,
-  });
   const saveContexts = useRpc(agentContextsSaveRpc);
   const importFromLegacy = useLegacyImport({ importLegacy: () => importLegacy({}), commit, toast });
 
@@ -227,51 +213,13 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
   });
   const selectionStateRef = useRef(selection);
   selectionStateRef.current = selection;
-  // The open room's own task query can land before the all-rooms list; prefer
-  // whichever snapshot is fresher so projections never use stale task data.
-  const openRoomTasks = useGroupTasks(openGroupChatId);
-  const projectedTasks = useMemo(() => {
-    const all = allTasks.data?.tasks ?? [];
-    const roomTasks = openRoomTasks.data && Array.isArray(openRoomTasks.data.tasks) ? openRoomTasks.data.tasks : null;
-    if (!openGroupChatId || !roomTasks) return all;
-    if (openRoomTasks.dataUpdatedAt < allTasks.dataUpdatedAt) return all;
-    return [...all.filter((task) => task.roomId !== openGroupChatId), ...roomTasks];
-  }, [allTasks.data, allTasks.dataUpdatedAt, openRoomTasks.data, openRoomTasks.dataUpdatedAt, openGroupChatId]);
-  const groupChats = useMemo(() => withTaskThreads(settingsValues?.groupChats ?? [], projectedTasks), [settingsValues?.groupChats, projectedTasks]);
+  const {
+    groupChats, openGroupChat, openThread, missingTopicLoading, missingTopicError,
+    retryMissingTopic, ensureTaskThread, preserveTaskThreads,
+  } = useTaskThreads({ settingsValues, latest, commit, openGroupChatId, openThreadId });
   const visibleGroupChats = roomsForTab(groupChats, openTab, groups);
-  const openGroupChat = openGroupChatId ? groupChats.find((chat) => chat.id === openGroupChatId) ?? null : null;
-  // An explicitly requested topic must never silently fall back to another one.
-  const openThread = openGroupChat ? (openThreadId ? threadOf(openGroupChat, openThreadId) : latestThread(openGroupChat)) : null;
-  // A task topic can be projected from the ledger after its room query lands;
-  // wait for that query before declaring an explicitly opened topic missing.
-  const missingTopicKey = openGroupChat && openThreadId && !openThread ? `${openGroupChat.id}:${openThreadId}` : null;
-  const [, setTopicSettleRevision] = useState(0);
-  useEffect(() => {
-    if (!missingTopicKey) return;
-    let cancelled = false;
-    const keys = [
-      ["paseo-bot-chat", "group-tasks", "all"] as const,
-      ...(openGroupChatId ? [["paseo-bot-chat", "group-tasks", openGroupChatId] as const] : []),
-    ];
-    const pending = keys
-      .map((queryKey) => queryClient.getQueryCache().find({ queryKey })?.promise)
-      .filter((promise): promise is Promise<unknown> => promise !== undefined);
-    if (pending.length === 0) return;
-    void Promise.allSettled(pending).then(() => {
-      if (!cancelled) setTopicSettleRevision((value) => value + 1);
-    });
-    return () => { cancelled = true; };
-  }, [missingTopicKey, openGroupChatId, queryClient]);
-  const missingTopicLoading = missingTopicKey !== null
-    && (allTasks.isLoading || allTasks.isFetching || openRoomTasks.isLoading || openRoomTasks.isFetching);
-  const missingTopicError = missingTopicKey !== null && !missingTopicLoading && (allTasks.isError || openRoomTasks.isError);
-  const retryMissingTopic = () => {
-    void allTasks.refetch();
-    void openRoomTasks.refetch();
-  };
-
   const roomActions = useRoomActions({
-    groupChats,
+    groupChats, cleanup,
     commit,
     toast,
     menu,
@@ -373,7 +321,6 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
 
   // Hooks must stay above the settings-ready early return: the first render is "loading".
   const adminEnsured = useRef(false);
-  const taskThreadsInFlight = useRef(new Map<string, Promise<string | null>>());
   useEffect(() => {
     if (settings.status !== "ready" || adminEnsured.current) return;
     const existing = settings.values.bots.find((bot) => bot.isAdmin);
@@ -419,58 +366,6 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
     updateUi((current) => ({ ...current, [key]: Math.round(width) }));
   };
   const library = settings.values.library ?? EMPTY_LIBRARY;
-  const ensureTaskThread = (task: GroupTask): Promise<string | null> => {
-    // The ledger's threadId is authoritative: never create a second topic for it.
-    if (task.threadId) return Promise.resolve(task.threadId);
-    const running = taskThreadsInFlight.current.get(task.id);
-    if (running) return running;
-    const work = (async (): Promise<string | null> => {
-      const state = latest.current;
-      const values = state.status === "ready" ? state.values : null;
-      const room = values?.groupChats?.find((entry) => entry.id === task.roomId) ?? null;
-      const assigneeId = task.assigneeBotId;
-      const assignee = assigneeId ? values?.bots.find((bot) => bot.id === assigneeId && !bot.archived) : null;
-      if (!values || !room || !assignee || !room.members.some((member) => member.botId === assignee.id)) {
-        toast.error(t("Assign the task to an active member of this room first."));
-        return null;
-      }
-      const owned = room.threads.find((thread) => thread.taskId === task.id && thread.members.length === 1 && thread.members[0]?.botId === assignee.id);
-      if (owned) {
-        const linked = await updateTask({ id: task.id, threadId: owned.id }).catch(() => null);
-        // The ledger is authoritative: if another writer already linked this
-        // task to a different topic, open that one instead of the stale topic.
-        return linked?.task?.threadId ?? owned.id;
-      }
-      // Let the ledger arbitrate the single authoritative topic before writing
-      // it to settings; a failed or losing update therefore never leaves an
-      // orphan topic behind.
-      const proposed = newUuid();
-      const linked = await updateTask({ id: task.id, threadId: proposed }).catch(() => null);
-      if (!linked) return null;
-      const resolved = linked.task?.threadId ?? proposed;
-      const effective: GroupTask = linked.task && linked.task.threadId === resolved ? linked.task : { ...task, threadId: resolved };
-      const now = new Date().toISOString();
-      const projected = withTaskThreads([room], [effective])[0]?.threads.find((thread) => thread.id === resolved);
-      const thread: GroupChatThread = projected ?? {
-        id: resolved, taskId: task.id, title: t("Task · {{title}}", { title: task.title }).slice(0, 200),
-        members: [{ botId: assignee.id, agentId: null }], createdAt: now, updatedAt: now,
-      };
-      await commit((current) => {
-        const target = current.groupChats?.find((entry) => entry.id === task.roomId);
-        if (!target || target.threads.some((entry) => entry.id === thread.id)) return current;
-        return {
-          ...current,
-          groupChats: (current.groupChats ?? []).map((chat) => (chat.id === task.roomId ? { ...chat, threads: [...chat.threads, thread], updatedAt: now } : chat)),
-        };
-      });
-      return resolved;
-    })();
-    taskThreadsInFlight.current.set(task.id, work);
-    void work.finally(() => {
-      if (taskThreadsInFlight.current.get(task.id) === work) taskThreadsInFlight.current.delete(task.id);
-    });
-    return work;
-  };
   const selectedBot = selection ? allBots.find((bot) => bot.id === selection.botId) : undefined;
   const archivedCount = allBots.filter((bot) => bot.archived).length;
 
@@ -666,15 +561,7 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
       onOpenBotChat={(botId, chatId) => select({ botId, chatId })}
       onOpenThread={(threadId) => openRoom(openGroupChat.id, threadId, openGroupChat.name)}
       onEnsureTaskThread={ensureTaskThread}
-      onPreserveTaskThreads={async (task) => {
-        const room = groupChats.find((entry) => entry.id === task.roomId);
-        if (!room) return false;
-        const topics = withTaskThreads([room], [task])[0]!.threads.filter((thread) => thread.taskId === task.id);
-        return commit((values) => ({
-          ...values,
-          groupChats: (values.groupChats ?? []).map((entry) => entry.id === room.id ? { ...entry, threads: [...entry.threads, ...topics.filter((topic) => !entry.threads.some((thread) => thread.id === topic.id))] } : entry),
-        }));
-      }}
+      onPreserveTaskThreads={preserveTaskThreads}
       onThreads={async (agentIds) =>
         commit((values) => ({
           ...values,
@@ -684,7 +571,7 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
                   ...chat,
                   threads: chat.threads.map((thread) =>
                     thread.id === openThread.id
-                      ? { ...thread, members: thread.members.map((member) => (agentIds[member.botId] ? { ...member, agentId: agentIds[member.botId]! } : member)), updatedAt: new Date().toISOString() }
+                      ? { ...thread, members: thread.members.map((member) => (!member.agentId && agentIds[member.botId] ? { ...member, agentId: agentIds[member.botId]! } : member)), updatedAt: new Date().toISOString() }
                       : thread,
                   ),
                   updatedAt: new Date().toISOString(),
@@ -931,14 +818,16 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
           onClose={() => setEditingRoom(null)}
           onCreate={async (draft) => {
             const now = new Date().toISOString();
+            const removedBotIds = editingRoom.members.map((member) => member.botId)
+              .filter((id) => !draft.memberIds.includes(id));
             const removedTaskIds = new Set<string>();
             try {
               const { tasks } = await listTasks({ roomId: editingRoom.id });
               for (const task of tasks) {
-                if (task.assigneeBotId && !draft.memberIds.includes(task.assigneeBotId)) removedTaskIds.add(task.id);
+                if (task.assigneeBotId && removedBotIds.includes(task.assigneeBotId)) removedTaskIds.add(task.id);
               }
             } catch {
-              // Keep the ledger as-is; the task row still shows its unavailable owner.
+              // The persisted cleanup rechecks the ledger after settings commit.
             }
             const saved = await commit((values) => ({
               ...values,
@@ -950,7 +839,9 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
             }));
             if (saved) {
               setEditingRoom(null);
-              for (const taskId of removedTaskIds) void updateTask({ id: taskId, assigneeBotId: null, threadId: null }).catch(() => {});
+              if (removedBotIds.length) {
+                await cleanup([{ id: newUuid(), kind: "update_room", roomId: editingRoom.id, removedBotIds }]);
+              }
             }
           }}
         />
@@ -1073,161 +964,5 @@ function MobileNavigation({ colors, screen, params, openScreen }: {
       {link("Bots", { screenId: "bots" })}
       {parent && parent.target.screenId !== "bots" ? link(parent.label, parent.target) : null}
     </View>
-  );
-}
-
-interface SelectedChatProps {
-  colors: Colors;
-  bot: Bot;
-  library: Library;
-  selection: Selection;
-  selectionIdentity: string;
-  /** The team tab in view; AdminBot uses it for bots it creates and shows it in its chat. */
-  team: { id: string; name: string } | null;
-  localHost: LocalHost;
-  panelOpen: boolean;
-  layout: PluginScreenProps["layout"];
-  bottomInset: number;
-  typeVersion: number;
-  processExpanded?: boolean;
-  onBack?(): void;
-  onBotMenu(anchor: LayoutRectangle | null, extra?: { title?: string; entries: MenuEntry[] }): void;
-  onTogglePanel(): void;
-  onStarted(chatId: string): void;
-  onOpenChat(chatId: string): void;
-  onOpenBotChat?(botId: string, chatId: string): void;
-}
-
-function SelectedChat({ colors, bot, library, selection, selectionIdentity, team, localHost, panelOpen, layout, bottomInset, typeVersion, processExpanded = false, onBack, onBotMenu, onTogglePanel, onStarted, onOpenChat, onOpenBotChat }: SelectedChatProps) {
-  const host = useBotHost(bot.hostId, localHost);
-  const chat = useChat(host.api, selection.chatId, host.isLocal);
-  const ensureHome = useRpc(ensureBotHomeRpc);
-  const compose = useRpc(systemPromptRpc);
-  const mountServers = useRpc(mountRpc);
-  const setMode = useRpc(setAgentModeRpc);
-  const queryClient = useQueryClient();
-  const toast = useToast();
-  const composerDrafts = useDraftStore();
-  const syncedMode = useRef<string | null>(null);
-  const teamSync = useRef({ version: 0, chain: Promise.resolve() });
-
-  const start = async (message: OutgoingMessage, title?: string) => {
-    if (!host.api) throw new Error(`${host.label} is offline.`);
-    const release = beginDraftCreation(composerDrafts, composerDraftKey(host.key, bot.id, null));
-    try {
-      // The bot's folder holds its memory and skills even when it works elsewhere.
-      const home = await ensureHome({ botId: bot.id });
-      const placement = bot.cwd ? { path: bot.cwd, projectRoot: null } : { path: home.path, projectRoot: home.root };
-      const { systemPrompt } = await compose({ bot, local: host.isLocal, message: message.text });
-      // The plugin's tools and connected apps go through this host's relay, so only bots here get them.
-      const agentId = newUuid();
-      const plugin = host.isLocal ? await mountServers({ botId: bot.id, agentId }) : {};
-      const id = await startBotChat(host.api, {
-        bot,
-        library,
-        ...(host.isLocal ? { agentId } : {}),
-        plugin,
-        placement,
-        prompt: message.text,
-        title,
-        systemPrompt,
-        ...(bot.isAdmin && team ? { metadata: { [TEAM_CONTEXT_METADATA]: team.id } } : {}),
-        images: message.images,
-        attachments: message.attachments,
-        clientMessageId: message.messageId,
-      });
-      await queryClient.invalidateQueries({ queryKey: ["paseo-bot-chat", "chats", host.key, bot.id] });
-      onStarted(id);
-    } finally {
-      release();
-    }
-  };
-
-  // Keep the chat's team context current when the user switches team tabs.
-  useEffect(() => {
-    if (!host.api || !bot.isAdmin || !selection.chatId) return;
-    const api = host.api;
-    const chatId = selection.chatId;
-    const version = ++teamSync.current.version;
-    const teamId = team?.id ?? null;
-    teamSync.current.chain = teamSync.current.chain.then(async () => {
-      if (teamSync.current.version !== version) return;
-      for (let attempt = 0; attempt < 2; attempt++) {
-        try {
-          await api.agents.ref(chatId).setMetadata({ [TEAM_CONTEXT_METADATA]: teamId });
-          return;
-        } catch {
-          if (teamSync.current.version !== version) return;
-          if (attempt === 0) await new Promise((resolve) => setTimeout(resolve, 400));
-        }
-      }
-    }).catch(() => {});
-  }, [bot.isAdmin, host.api, selection.chatId, team?.id]);
-
-  // Keep the bot's workspace named after the bot.
-  useEffect(() => {
-    if (!host.api || bot.cwd || !bot.name.trim()) return;
-    const api = host.api;
-    const timer = setTimeout(() => {
-      void ensureHome({ botId: bot.id })
-        .then((home) => syncBotWorkspaceTitle(api, bot, { path: home.path, projectRoot: home.root }))
-        .catch(() => {});
-    }, 1000);
-    return () => clearTimeout(timer);
-    // Only the name matters here.
-  }, [bot.name, host.api]);
-
-  // Bot settings are the source of truth: move an already-open chat onto its current mode.
-  useEffect(() => {
-    const current = chat.agent?.currentModeId;
-    const desired = bot.modeId;
-    if (!host.isLocal || !selection.chatId || !desired || !modeAppliesToAgent(chat.agent, bot) || current === undefined || current === desired) return;
-    const key = `${selection.chatId}:${desired}`;
-    if (syncedMode.current === key) return;
-    syncedMode.current = key;
-    void setMode({ agentId: selection.chatId, modeId: desired })
-      .then((result) => {
-        if (result.ok) return;
-        syncedMode.current = null;
-        toast.error(t("{{name}} permission mode didn't refresh: {{error}}", { name: bot.name, error: result.error ?? t("Unknown error") }));
-      })
-      .catch((error: unknown) => {
-        syncedMode.current = null;
-        toast.error(t("{{name}} permission mode didn't refresh: {{error}}", { name: bot.name, error: errorText(error) }));
-      });
-  }, [bot.modeId, bot.name, chat.agent?.currentModeId, host.isLocal, selection.chatId, setMode, toast]);
-
-  // "Set up with the bot" opens a new chat that sends its first message straight away.
-  const autoStartedSelection = useRef<string | null>(null);
-  useEffect(() => {
-    if (selection.chatId !== null || !selection.prompt || autoStartedSelection.current === selectionIdentity || !host.api) return;
-    autoStartedSelection.current = selectionIdentity;
-    if (!claimAutomaticChat(selectionIdentity)) return;
-    start({ text: selection.prompt, messageId: newMessageId(), images: [], attachments: [] }, selection.title).catch((error: unknown) => {
-      retryAutomaticChat(selectionIdentity);
-      toast.error(t("Couldn't start: {{error}}", { error: errorText(error) }));
-    });
-  }, [host.api, selection, selectionIdentity]);
-
-  return (
-    <ChatPane
-      colors={colors}
-      bot={bot}
-      host={host}
-      chat={chat}
-      chatId={selection.chatId}
-      panelOpen={panelOpen}
-      layout={layout}
-      bottomInset={bottomInset}
-      typeVersion={typeVersion}
-      teamBadge={bot.isAdmin ? (team ? t("Team: {{name}}", { name: team.name }) : t("No team")) : null}
-      processExpanded={processExpanded}
-      onBack={onBack}
-      onBotMenu={onBotMenu}
-      onTogglePanel={onTogglePanel}
-      onStart={start}
-      onOpenChat={onOpenChat}
-      onOpenBotChat={onOpenBotChat}
-    />
   );
 }

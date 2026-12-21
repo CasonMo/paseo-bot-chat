@@ -1,3 +1,4 @@
+import { queuedDelivery } from "../../../shared/message-delivery";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { openExternalUrl, useAgent, usePaseo } from "@getpaseo/plugin/client";
 import { useToast } from "@getpaseo/plugin/client/ui";
@@ -59,7 +60,7 @@ export function ConnectCard({ colors, signIn, since, agentId, botId }: { colors:
   const carryOn = async () => {
     if (!agentId) return;
     try {
-      await paseo.agents.ref(agentId).send(`${app.name} is connected. Please continue.`);
+      await paseo.agents.ref(agentId).send(`${app.name} is connected. Please continue.`, queuedDelivery());
       setPhase("continued");
     } catch (error) {
       toast.error(t("Couldn't send it: {{error}}", { error: errorText(error) }));

@@ -4,7 +4,7 @@ import { GroupChatPane } from "../client/GroupChatPane";
 import { AppI18n } from "../client/i18n";
 import { buildRows } from "../client/chat/stream/model";
 import { clearGroupQueue, enqueueGroupMessage, readGroupQueuedMessages, takeGroupQueuedMessage } from "../client/chat/group-queue";
-import type { Bot, GroupChat, GroupChatThread } from "../shared/bot";
+import { BOT_LABEL, GROUP_CHAT_LABEL, GROUP_THREAD_LABEL, type Bot, type GroupChat, type GroupChatThread } from "../shared/bot";
 import { makeBot } from "./helpers";
 
 const uiState = vi.hoisted(() => ({
@@ -1041,4 +1041,109 @@ describe("native room scroll anchor", () => {
     expect(uiState.scrollTo).not.toHaveBeenCalled();
     expect(uiState.scrollToEnd).toHaveBeenCalled();
   });
+});
+
+it.each(["stable", "updated"])("binding search survives parent render %s", async (variant) => {
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const list = vi.fn(async () => {
+    await pending;
+    return {
+      entries: [
+        {
+          agent: {
+            id: "demo-agent",
+            archivedAt: null,
+            labels: { [BOT_LABEL]: me.id, [GROUP_THREAD_LABEL]: thread.id, [GROUP_CHAT_LABEL]: chat.id },
+            updatedAt: thread.updatedAt,
+          },
+        },
+      ],
+      pageInfo: { hasMore: false },
+    };
+  });
+  uiState.api = { agents: { list } };
+  const adoption = vi.fn(async (_ids: Record<string, string>) => true);
+  const props = {
+    colors: {} as never,
+    layout: { compact: false, platform: "web" as const },
+    groupChat: chat,
+    thread,
+    bots: [me, tester],
+    library: { skills: [], mcpServers: [] },
+    localHost: { id: "local", label: "Demo" },
+    bottomInset: 0,
+  };
+  const view = () => (
+    <AppI18n>
+      <GroupChatPane {...props} onThreads={variant === "stable" ? adoption : (ids) => adoption(ids)} />
+    </AppI18n>
+  );
+  await act(async () => {
+    root = create(view());
+  });
+  expect(list).toHaveBeenCalledTimes(1);
+  await act(async () => root!.update(view()));
+  await act(async () => {
+    release();
+    await pending;
+  });
+  expect(adoption).toHaveBeenCalledWith({ [me.id]: "demo-agent" });
+});
+
+it.each(["new-binding", "unmount"])("ignore a late lookup after %s", async (variant) => {
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const list = vi.fn(async () => {
+    await pending;
+    return {
+      entries: [
+        {
+          agent: {
+            id: "earlier-agent",
+            archivedAt: null,
+            labels: { [BOT_LABEL]: me.id, [GROUP_THREAD_LABEL]: thread.id, [GROUP_CHAT_LABEL]: chat.id },
+            updatedAt: thread.updatedAt,
+          },
+        },
+      ],
+      pageInfo: { hasMore: false },
+    };
+  });
+  uiState.api = { agents: { list } };
+  const adoption = vi.fn(async (_ids: Record<string, string>) => true);
+  const props = {
+    colors: {} as never,
+    layout: { compact: false, platform: "web" as const },
+    groupChat: chat,
+    bots: [me, tester],
+    library: { skills: [], mcpServers: [] },
+    localHost: { id: "local", label: "Demo" },
+    bottomInset: 0,
+  };
+  const view = (t: GroupChatThread) => (
+    <AppI18n>
+      <GroupChatPane {...props} thread={t} onThreads={(ids) => adoption(ids)} />
+    </AppI18n>
+  );
+  await act(async () => {
+    root = create(view(thread));
+  });
+  expect(list).toHaveBeenCalledTimes(1);
+  if (variant === "unmount") {
+    await act(async () => root!.unmount());
+    root = undefined;
+  } else {
+    const newer = { ...thread, members: [{ botId: me.id, agentId: "ready-agent" }, thread.members[1]!] };
+    await act(async () => root!.update(view(newer)));
+  }
+  await act(async () => {
+    release();
+    await pending;
+  });
+  expect(adoption).not.toHaveBeenCalled();
 });

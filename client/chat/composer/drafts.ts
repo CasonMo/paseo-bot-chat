@@ -1,13 +1,12 @@
 import { useSyncExternalStore } from "react";
 import { appendDraftText, type QueuedMessage } from "./logic";
-import { createMemoryQueue, useMemoryQueue } from "../memory-queue";
+import { createMemoryQueue } from "../memory-queue";
 import { useDeviceStorage } from "./storage";
 import type { DeviceStore } from "../../device-store";
 import { ComposerDraftStore } from "./draft-store";
 import { mutateDraft } from "./draft-mutations";
 import { isDraftAttachmentPending, isDraftCreationPending, subscribeDraftCreation } from "./draft-creation";
-import { isQueuePaused, subscribeQueuePause } from "./queue-pause";
-import { useHostQueue } from "../host-queue";
+import { useHostQueue, type QueueError } from "../host-queue";
 
 // ---------------------------------------------------------------- drafts
 
@@ -86,10 +85,6 @@ export function requeueFront(key: string, message: QueuedMessage): void {
   queue.requeueFront(key, message);
 }
 
-export function useQueue(key: string, onSaveError?: () => void, onReady?: () => void): QueuedMessage[] {
+export function useQueue(key: string, onSaveError?: (reason: QueueError) => void, onReady?: () => void): QueuedMessage[] {
   return useHostQueue(queue, key, onReady, onSaveError);
-}
-
-export function useQueuePaused(key: string): boolean {
-  return useSyncExternalStore(subscribeQueuePause, () => isQueuePaused(key), () => isQueuePaused(key));
 }

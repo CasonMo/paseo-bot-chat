@@ -206,6 +206,8 @@ const zh: Record<string, string> = {
   "Resume": "恢复",
   "Queue paused after Stop. Resume when ready.": "停止后队列已暂停，准备好后恢复。",
   "A queued message failed to send. Retry when ready.": "排队消息发送失败，准备好后重试。",
+  "Couldn't load the queue. Waiting for the host before sending.": "排队消息加载失败，等待主机同步后再发送。",
+  "Queue storage is full. Send or remove items to save your changes.": "排队存储空间已满，请发送或移除部分消息后再保存。",
   "Couldn't save the queued messages. Retrying shortly.": "排队消息保存失败，稍后会自动重试。",
   "Queue paused for {{names}}": "{{names}} 的队列已暂停",
   "Resume {{name}}'s queue": "恢复 {{name}} 的队列",

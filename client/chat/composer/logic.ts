@@ -5,30 +5,6 @@ import type { QuotedMessage } from "../quote";
 
 // ---------------------------------------------------------------- send behaviour
 
-/** The action for messages sent while a bot is working. Default "steer". */
-export type SendBehavior = "interrupt" | "steer" | "queue";
-export const DEFAULT_SEND_BEHAVIOR: SendBehavior = "steer";
-
-/** Parses a saved send preference, falling back to "steer". */
-export function parseSendBehavior(raw: string | null | undefined): SendBehavior {
-  if (!raw) return DEFAULT_SEND_BEHAVIOR;
-  try {
-    const value = (JSON.parse(raw) as { sendBehavior?: unknown } | null)?.sendBehavior;
-    return value === "interrupt" || value === "steer" || value === "queue" ? value : DEFAULT_SEND_BEHAVIOR;
-  } catch {
-    return DEFAULT_SEND_BEHAVIOR;
-  }
-}
-
-/**
- * Human input never interrupts: Paseo treats an omitted activeTurnBehavior as
- * interrupt, and a human steer can replace a live turn on providers that cannot
- * steer. Every human send to an existing agent therefore queues explicitly.
- */
-export function resolveActiveSendBehavior(_behavior: SendBehavior, _hasPendingPermission: boolean): "queue" {
-  return "queue";
-}
-
 export type PrimaryActionKind = "send" | "active" | "none";
 
 /** Which button sits at the right of the toolbar (input.tsx resolvePrimaryActionKind). */

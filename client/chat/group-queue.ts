@@ -1,6 +1,6 @@
 import type { ComposerAttachment } from "../../shared/attachments";
 import type { QuotedMessage } from "./quote";
-import { useHostQueue } from "./host-queue";
+import { useHostQueue, type QueueError } from "./host-queue";
 import { createMemoryQueue } from "./memory-queue";
 
 export interface GroupQueuedMessage {
@@ -78,7 +78,7 @@ export function resumeGroupQueuedTarget(key: string, botId: string): void {
   }));
 }
 
-export function useGroupQueue(key: string, onReady?: () => void, onSaveError?: () => void): GroupQueuedMessage[] {
+export function useGroupQueue(key: string, onReady?: () => void, onSaveError?: (reason: QueueError) => void): GroupQueuedMessage[] {
   return useHostQueue(queue, key, onReady, onSaveError);
 }
 

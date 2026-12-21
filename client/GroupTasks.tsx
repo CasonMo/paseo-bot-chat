@@ -1,12 +1,12 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { useRpc } from "@getpaseo/plugin/client";
 import { Icon, Modal, useToast } from "@getpaseo/plugin/client/ui";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import type { Bot, GroupChat, GroupChatThread } from "../shared/bot";
 import { GROUP_TASK_STATUSES, openTaskCount, type GroupTask, type GroupTaskStatus } from "../shared/group-tasks";
-import { groupTaskCreateRpc, groupTaskDeleteRpc, groupTaskStartRpc, groupTaskUpdateRpc, groupTasksRpc } from "../shared/rpc";
+import { groupTaskCreateRpc, groupTaskDeleteRpc, groupTaskStartRpc, groupTaskUpdateRpc } from "../shared/rpc";
 import { newUuid } from "../shared/uuid";
 import { Avatar } from "./Avatar";
 import { Button, InputField, TextAreaField } from "./panel/controls";
@@ -14,6 +14,9 @@ import { confirmDialog, errorText, nativeTokens } from "./native";
 import { ui } from "./typography";
 import { t } from "./i18n";
 import { useDeviceStorage } from "./chat/composer/storage";
+
+import { taskQueryKey, taskQueryRoot } from "./task-queries";
+export { useGroupTasks } from "./task-queries";
 
 type Colors = PluginTheme["colors"];
 
@@ -34,17 +37,6 @@ function statusColor(colors: Colors, status: GroupTaskStatus): string {
     case "blocked": return tokens.statusDotDanger;
     case "todo": return colors.foregroundMuted;
   }
-}
-
-/** The room's task ledger, polled while the room is open so bot updates appear. */
-export function useGroupTasks(roomId: string | null) {
-  const list = useRpc(groupTasksRpc);
-  return useQuery({
-    queryKey: ["paseo-bot-chat", "group-tasks", roomId],
-    queryFn: () => list(roomId ? { roomId } : {}),
-    enabled: roomId !== null,
-    refetchInterval: roomId ? 4000 : false,
-  });
 }
 
 /** Shared by the header button and the panel: "1 open task" / "{{count}} open tasks". */
@@ -157,9 +149,9 @@ export function TasksPanel({ colors, room, sourceThread, bots, tasks, loading, e
   const source = () => ({ sourceThreadId: sourceThread.id, sourceAgentId: sourceThread.members.find((member) => member.agentId)?.agentId ?? null });
   const refresh = () => {
     onChanged();
-    void queryClient.invalidateQueries({ queryKey: ["paseo-bot-chat", "group-tasks"] });
+    void queryClient.invalidateQueries({ queryKey: taskQueryRoot });
   };
-  const cacheTask = (task: GroupTask) => queryClient.setQueryData<{ tasks: GroupTask[] }>(["paseo-bot-chat", "group-tasks", "all"], (current) => ({ tasks: [...(current?.tasks ?? []).filter((entry) => entry.id !== task.id), task] }));
+  const cacheTask = (task: GroupTask) => queryClient.setQueryData<{ tasks: GroupTask[] }>(taskQueryKey("all"), (current) => ({ tasks: [...(current?.tasks ?? []).filter((entry) => entry.id !== task.id), task] }));
 
   const openTask = async (task: GroupTask) => {
     // The ledger's threadId is authoritative, even when the room projection has

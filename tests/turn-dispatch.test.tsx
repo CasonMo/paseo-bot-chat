@@ -5,7 +5,6 @@ import { Composer } from "../client/chat/Composer";
 import { AppI18n } from "../client/i18n";
 import { clearGroupQueue, enqueueGroupMessage, pauseGroupQueuedTarget, readGroupQueuedMessages, updateGroupQueuedMessage } from "../client/chat/group-queue";
 import { readQueuedMessages } from "../client/chat/composer/drafts";
-import { setQueuePaused } from "../client/chat/composer/queue-pause";
 import { buildRows } from "../client/chat/stream/model";
 import type { Bot } from "../shared/bot";
 import { makeBot } from "./helpers";
@@ -181,7 +180,6 @@ afterEach(async () => {
   if (root) await act(async () => root!.unmount());
   root = undefined;
   clearGroupQueue(`room-${serial}:topic-${serial}`);
-  setQueuePaused(`agent:local:agent-${serial}`, false);
   vi.useRealTimers();
   vi.clearAllMocks();
 });
@@ -939,6 +937,18 @@ describe("group room queue safety", () => {
     expect(room.handleAlice.send).toHaveBeenCalledTimes(1);
     expect(room.handleAlice.send.mock.calls[0]![1]).toMatchObject({ activeTurnBehavior: "queue" });
     expect(readGroupQueuedMessages(room.queueKey)).toHaveLength(0);
+  });
+
+  it("takes a fresh member snapshot on the next Stop after a changed turn", async () => {
+    const room = await mountRoom({ running: ["Alice", "Bob"] });
+    await press("停止 Alice");
+    ui.agents[room.agentAlice] = { status: "running", activeTurn: { turnId: "next" }, pendingPermissions: [] };
+    await press("停止");
+    expect(room.handleAlice.reload).not.toHaveBeenCalled();
+    await press("停止 Alice");
+    await press("停止");
+    expect(room.handleAlice.reload).toHaveBeenCalledTimes(1);
+    expect(room.handleBob.reload).not.toHaveBeenCalled();
   });
 
   it("rolls back the pause it added when the confirmed Stop is stale or fails", async () => {

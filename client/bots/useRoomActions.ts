@@ -3,7 +3,8 @@ import { usePaseo, useRpc } from "@getpaseo/plugin/client";
 import type { useToast } from "@getpaseo/plugin/client/ui";
 import { newGroupThread } from "../../shared/group-chat";
 import type { BotSettingsValues, GroupChat, GroupChatThread } from "../../shared/bot";
-import { groupTaskClearRoomRpc, groupTaskUpdateRpc } from "../../shared/rpc";
+import type { RoomCleanupJob } from "../../shared/room-cleanup";
+import { groupTaskUpdateRpc } from "../../shared/rpc";
 import { newUuid } from "../../shared/uuid";
 import { confirmDialog, errorText } from "../native";
 import { t } from "../i18n";
@@ -15,6 +16,7 @@ type Commit = (mutate: (values: BotSettingsValues) => BotSettingsValues) => Prom
 interface RoomActionsInput {
   groupChats: readonly GroupChat[];
   commit: Commit;
+  cleanup(jobs: RoomCleanupJob[]): Promise<void>;
   toast: ReturnType<typeof useToast>;
   menu: ReturnType<typeof useMenu>;
   openGroupChatId: string | null;
@@ -30,9 +32,8 @@ interface RoomActionsInput {
 }
 
 /** Create, rename and delete rooms and their topics. */
-export function useRoomActions({ groupChats, commit, toast, menu, openGroupChatId, openThreadId, setOpenGroupChatId, setOpenThreadId, openRoom, setRenamingRoom, setEditingRoom, setRenamingTopic }: RoomActionsInput) {
+export function useRoomActions({ groupChats, commit, cleanup, toast, menu, openGroupChatId, openThreadId, setOpenGroupChatId, setOpenThreadId, openRoom, setRenamingRoom, setEditingRoom, setRenamingTopic }: RoomActionsInput) {
   const api = usePaseo();
-  const clearRoomTasks = useRpc(groupTaskClearRoomRpc);
   const updateTask = useRpc(groupTaskUpdateRpc);
   const archiveAgents = async (members: readonly { agentId: string | null }[]) => {
     if (!api) return;
@@ -58,9 +59,12 @@ export function useRoomActions({ groupChats, commit, toast, menu, openGroupChatI
     const confirmed = await confirmDialog({ title: t("Delete room?"), message: t("Delete \"{{name}}\" and its {{count}} topics? Member chats are archived.", { name: chat.name, count: chat.threads.length }), confirmLabel: t("Delete"), cancelLabel: t("Cancel"), destructive: true });
     if (!confirmed) return;
     const saved = await commit((values) => ({ ...values, groupChats: (values.groupChats ?? []).filter((entry) => entry.id !== chat.id) }));
-    if (saved) void clearRoomTasks({ roomId: chat.id }).catch(() => {});
-    if (saved) await archiveAgents(chat.threads.flatMap((thread) => thread.members));
-    if (saved && openGroupChatId === chat.id) {
+    if (!saved) return;
+    const agentIds = new Set(chat.threads.flatMap((thread) =>
+      thread.members.flatMap((member) => member.agentId ? [member.agentId] : []),
+    ));
+    await cleanup([{ id: newUuid(), kind: "delete_room", roomId: chat.id, tasks: true, agentIds: [...agentIds] }]);
+    if (openGroupChatId === chat.id) {
       setOpenGroupChatId(null);
       setOpenThreadId(null);
     }

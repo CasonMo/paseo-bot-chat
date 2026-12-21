@@ -1,3 +1,5 @@
+import { mergeTailEntries } from "./chat/timeline-window";
+import { readFullTimeline } from "../shared/timeline";
 import type { PaseoAgent, PaseoApi } from "./paseo";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRpc } from "@getpaseo/plugin/client";
@@ -44,17 +46,8 @@ const visibleRefreshes = new Map<string, number>();
 
 /** A chat's whole timeline, oldest first, page by page (a transcript needs all of it). */
 export async function fullTimeline(api: PaseoApi, agentId: string): Promise<ChatEntry[]> {
-  const handle = api.agents.ref(agentId);
-  let page = await handle.timeline.refetch({ direction: "tail", projection: "projected", limit: 200 });
-  if (page.error) throw new Error(page.error);
-  let entries = page.entries;
-  for (let pages = 0; pages < 100 && page.hasOlder && page.startCursor; pages++) {
-    page = await handle.timeline.refetch({ direction: "before", cursor: page.startCursor, projection: "projected", limit: 200 });
-    if (page.error) throw new Error(page.error);
-    if (page.entries.length === 0) break;
-    entries = mergeEntries(entries, page.entries);
-  }
-  return entries;
+  const { timeline } = api.agents.ref(agentId);
+  return readFullTimeline<ChatEntry>((request) => timeline.refetch(request));
 }
 
 const noop = () => {};
@@ -62,65 +55,6 @@ const EMPTY: ChatState = { entries: [], agent: null, loading: false, error: null
 
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
-}
-
-function sameEntryContent(a: ChatEntry, b: ChatEntry): boolean {
-  if (a.seqStart !== b.seqStart || a.seqEnd !== b.seqEnd || a.timestamp !== b.timestamp) return false;
-  try {
-    return JSON.stringify(a) === JSON.stringify(b);
-  } catch {
-    return false;
-  }
-}
-
-interface SeqRange {
-  startSeq: number;
-  endSeq: number;
-}
-
-function sourceRangesOf(entry: ChatEntry): readonly SeqRange[] {
-  const ranges = entry.sourceSeqRanges;
-  return ranges && ranges.length > 0 ? ranges : [{ startSeq: entry.seqStart, endSeq: entry.seqEnd }];
-}
-
-/**
- * A merged projection (for example a tool call start and completion around an
- * interleaved user message) covers only its actual `sourceSeqRanges`, never the
- * raw span between them.
- */
-function coveredByIncoming(entry: ChatEntry, incoming: readonly ChatEntry[]): boolean {
-  const ranges = sourceRangesOf(entry);
-  return incoming.some((candidate) => {
-    const cover = sourceRangesOf(candidate);
-    return ranges.every((range) => cover.some((candidateRange) => candidateRange.startSeq <= range.startSeq && range.endSeq <= candidateRange.endSeq));
-  });
-}
-
-/**
- * Merges a fresh tail page into an already loaded window. Overlapping
- * projections replace their old rows (including text/status updates), and rows
- * whose own source ranges are all covered by a newly merged projection are
- * dropped so duplicates disappear without deleting interleaved rows.
- */
-function mergeTailEntries(current: readonly ChatEntry[], incoming: readonly ChatEntry[]): ChatEntry[] {
-  if (incoming.length === 0) return current as ChatEntry[];
-  let changed = false;
-  const bySeq = new Map<number, ChatEntry>();
-  for (const entry of current) bySeq.set(entry.seqStart, entry);
-  for (const [seq, entry] of bySeq) {
-    if (coveredByIncoming(entry, incoming)) {
-      bySeq.delete(seq);
-      changed = true;
-    }
-  }
-  for (const entry of incoming) {
-    const existing = bySeq.get(entry.seqStart);
-    if (existing && sameEntryContent(existing, entry)) continue;
-    bySeq.set(entry.seqStart, entry);
-    changed = true;
-  }
-  if (!changed) return current as ChatEntry[];
-  return [...bySeq.values()].sort((a, b) => a.seqStart - b.seqStart);
 }
 
 /**

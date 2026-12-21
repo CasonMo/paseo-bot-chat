@@ -1,18 +1,17 @@
+import { queueErrorMessage } from "./chat/queue-error";
+import { useRoomDelivery } from "./chat/useRoomDelivery";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { useRpc } from "@getpaseo/plugin/client";
 import { Icon, ScrollView, TextInput, useToast } from "@getpaseo/plugin/client/ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Pressable, Text, View, type ScrollView as NativeScrollView, type TextInput as NativeTextInput } from "react-native";
+import { Pressable, Text, View, type TextInput as NativeTextInput } from "react-native";
 import type { ComposerAttachment } from "../shared/attachments";
-import { newAttachmentId, toWire } from "../shared/attachments";
-import { BOT_LABEL, GROUP_CHAT_LABEL, GROUP_THREAD_LABEL, modeAppliesToAgent, TEAM_CONTEXT_METADATA, type Bot, type GroupChat, type GroupChatThread, type GroupChatThreadMember, type Library } from "../shared/bot";
+import { newAttachmentId } from "../shared/attachments";
+import { modeAppliesToAgent, type Bot, type GroupChat, type GroupChatThread, type Library } from "../shared/bot";
 import { openTaskCount, withTaskThreads, type GroupTask } from "../shared/group-tasks";
-import { startBotChat } from "../shared/chat";
-import { addressedBotIds, GROUP_PEER_MARKER, groupDisplayText, groupPrompt, groupSystemPrompt, mentionQuery, mentionedBotIds, type GroupHistoryMessage } from "../shared/group-chat";
+import { groupPrompt, mentionQuery } from "../shared/group-chat";
 import { setMessageBookmark } from "../shared/bookmarks";
-import { ensureBotHomeRpc, mountRpc, setAgentModeRpc, systemPromptRpc } from "../shared/rpc";
-import { newUuid } from "../shared/uuid";
-import { proposalIdOf } from "../shared/proposals";
+import { setAgentModeRpc } from "../shared/rpc";
 import { Avatar } from "./Avatar";
 import { GroupChatAvatar } from "./GroupChatAvatar";
 import { AttachmentPill, PendingAttachmentPill } from "./AttachmentPill";
@@ -26,74 +25,31 @@ import { TaskStatusPill, TasksButton, TasksPanel, useGroupTasks } from "./GroupT
 import { AttachmentButton } from "./chat/AttachmentButton";
 import { useAttachmentUpload } from "./chat/useAttachmentUpload";
 import { useQueueDrain } from "./chat/useQueueDrain";
-import { quotePrefix, type QuotedMessage } from "./chat/quote";
-import { buildRows, type StreamEntry, type StreamRow } from "./chat/stream/model";
+import { type QuotedMessage } from "./chat/quote";
 import { RowActions, RowContent, RowFrame, type RowContext } from "./chat/stream/rows";
 import { ScrollToBottomButton } from "./chat/stream/ui";
-import { useBotHost, type LocalHost } from "./data";
-import { listThreadAgents } from "./chat-directory";
+import { useBotHost, type BotHost, type LocalHost } from "./data";
 import { CONTENT_MAX_WIDTH, errorText, nativeTokens } from "./native";
-import { newMessageId, rememberSent, sentAttachments } from "./sent-attachments";
+import { newMessageId, sentAttachments } from "./sent-attachments";
 import { stopAgent } from "./stop-agent";
 import { content, ui } from "./typography";
 import { HeaderButton } from "./ui/HeaderButton";
 import { t } from "./i18n";
-import { useChat, type ChatState } from "./useChat";
+import type { ChatState } from "./useChat";
+import { RoomSubscriptions, useRoomAgents } from "./chat/room-agents";
+import { useGroupTimeline, type MemberEntry } from "./chat/group-timeline";
 import { useBotSettings } from "./useBotSettings";
 import { domNode, listenForImagePaste, listenForQueueShortcut } from "./web";
-import { anchorWebList, scrollWebListBy, webListRowOffset, type WebReadingAnchor } from "./web";
+import { ROOM_ROW_TESTID_PREFIX, useRoomScroll } from "./chat/useRoomScroll";
 
 type Colors = PluginTheme["colors"];
 const EMPTY_ATTACHMENTS: ComposerAttachment[] = [];
-const ROOM_ROW_TESTID_PREFIX = "pbc-room-row:";
-
-interface MemberEntry {
-  member: GroupChatThreadMember;
-  bot: Bot;
-}
-
-interface GroupRow {
-  key: string;
-  /** The original Paseo row key, for bookmarks; merged user rows display a synthetic key. */
-  bookmarkKey: string;
-  row: StreamRow;
-  member: MemberEntry | null;
-  /** The member whose chat produced the row, even when it renders as a full-width user message. */
-  owner: MemberEntry;
-  chat: ChatState;
-  /** Tool calls and tool groups: folded by default in the room. */
-  process: boolean;
-}
-
-type DisplayRow = { kind: "row"; item: GroupRow } | { kind: "process"; turnKey: string; name: string; count: number; key: string };
-const displayRowKey = (row: DisplayRow) => (row.kind === "process" ? row.key : row.item.key);
-
-const SHOWN: ReadonlySet<StreamRow["kind"]> = new Set(["assistant", "thought", "todo", "tool", "tool-group", "notification", "relay-stop", "interaction", "handoff", "task-run"]);
 
 /**
  * One room: every member bot gets the user's message in its own thread, and
  * their turns are merged into a single timeline.
  */
-export function GroupChatPane({
-  colors,
-  layout,
-  groupChat,
-  thread,
-  leadId,
-  bots,
-  library,
-  localHost,
-  bottomInset,
-  typeVersion = 0,
-  seed,
-  onSeedSent,
-  onBack,
-  onOpenBotChat,
-  onOpenThread,
-  onEnsureTaskThread,
-  onPreserveTaskThreads,
-  onThreads,
-}: {
+interface GroupChatProps {
   colors: Colors;
   layout: { compact: boolean; platform: "ios" | "android" | "web" };
   groupChat: GroupChat;
@@ -115,8 +71,79 @@ export function GroupChatPane({
   onPreserveTaskThreads?(task: GroupTask): Promise<boolean>;
   /** Saves the agent ids of threads created by the first message. */
   onThreads(agentIds: Record<string, string>): Promise<boolean>;
-}) {
+}
+
+interface StopTarget {
+  entry: MemberEntry;
+  agentId: string;
+  turnId: string | null;
+  permissionIds: string[];
+}
+
+export function GroupChatPane(props: GroupChatProps) {
+  return <SubscribedRoom key={props.thread.id} {...props} />;
+}
+
+function SubscribedRoom(props: GroupChatProps) {
+  const { thread, bots, localHost } = props;
   const host = useBotHost(null, localHost);
+  // The stop operation belongs to the member subscription. A nested dialog
+  // may close or unmount before the host has acknowledged the request.
+  const [stopping, setStopping] = useState(false);
+  const [stopTarget, setStopTarget] = useState<StopTarget | null>(null);
+  const entries = useMemo(
+    () =>
+      thread.members.flatMap((member) => {
+        const bot = bots.find((entry) => entry.id === member.botId);
+        return bot && !bot.archived && (!bot.hostId || bot.hostId === localHost.id) ? [{ member, bot }] : [];
+      }),
+    [thread, bots, localHost.id],
+  );
+  return (
+    <RoomSubscriptions api={host.api} members={entries}>
+      {(chats) => <RoomPane
+        {...props} host={host} entries={entries} chats={chats}
+        stopTarget={stopTarget} setStopTarget={setStopTarget}
+        stopping={stopping} setStopping={setStopping}
+      />}
+    </RoomSubscriptions>
+  );
+}
+
+function RoomPane({
+  colors,
+  layout,
+  groupChat,
+  thread,
+  leadId,
+  bots,
+  library,
+  bottomInset,
+  typeVersion = 0,
+  seed,
+  onSeedSent,
+  onBack,
+  onOpenBotChat,
+  onOpenThread,
+  onEnsureTaskThread,
+  onPreserveTaskThreads,
+  onThreads,
+  host,
+  entries,
+  chats,
+  stopTarget,
+  setStopTarget,
+  stopping,
+  setStopping,
+}: GroupChatProps & {
+  host: BotHost;
+  entries: MemberEntry[];
+  chats: ChatState[];
+  stopTarget: StopTarget | null;
+  setStopTarget(target: StopTarget | null): void;
+  stopping: boolean;
+  setStopping(value: boolean): void;
+}) {
   const api = host.api;
   const { settings: botSettings, commit } = useBotSettings();
   const savedBookmarks = useMemo(
@@ -131,31 +158,24 @@ export function GroupChatPane({
   const toast = useToast();
   const drafts = useDraftStore();
   const draftKey = `group:${host.key}:${groupChat.id}:${thread.id}`;
-  const ensureHome = useRpc(ensureBotHomeRpc);
-  const compose = useRpc(systemPromptRpc);
-  const mountServers = useRpc(mountRpc);
   const setMode = useRpc(setAgentModeRpc);
   const [draft, setDraft] = useState("");
-  const [busy, setBusy] = useState(false);
   const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
   const [quoted, setQuoted] = useState<QuotedMessage | null>(null);
   const queueKey = `${groupChat.id}:${thread.id}`;
   const toastRef = useRef(toast);
   toastRef.current = toast;
   const [queueReady, setQueueReady] = useState(false);
-  const queued = useGroupQueue(queueKey, () => setQueueReady(true), () => toastRef.current.error(t("Couldn't save the queued messages. Retrying shortly.")));
+  const queued = useGroupQueue(queueKey, () => setQueueReady(true), (reason) => toastRef.current.error(queueErrorMessage(reason)));
   // Pause is carried by the queued items themselves; only a Stop confirmed while a new
   // submission is in flight needs a short-lived marker until that submission enqueues its
   // remaining targets. With nothing queued or in flight, Stop leaves later input unblocked.
-  const submittingTargetsRef = useRef<Set<string>>(new Set());
   const pendingStopRef = useRef<Set<string>>(new Set());
   const pausedMembers = useMemo(() => new Set(queued.flatMap((item) => item.pausedTargets ?? [])), [queued]);
   const isPausedNow = (botId: string) => pendingStopRef.current.has(botId) || readGroupQueuedMessages(queueKey).some((item) => item.pausedTargets?.includes(botId));
   const [blockedTargets, setBlockedTargets] = useState<Set<string>>(() => new Set());
   const [sendingQueueId, setSendingQueueId] = useState<string | null>(null);
   const [priorityDialog, setPriorityDialog] = useState<{ itemId: string } | null>(null);
-  const [stopTarget, setStopTarget] = useState<{ entry: MemberEntry; agentId: string; turnId: string | null; permissionIds: string[] } | null>(null);
-  const [stopping, setStopping] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const editingIdRef = useRef<string | null>(null);
   const editState = useRef({ draft, attachments, quoted });
@@ -165,8 +185,6 @@ export function GroupChatPane({
   const seedCleared = useRef<string | null>(null);
   const commitRef = useRef(commit);
   commitRef.current = commit;
-  const onThreadsRef = useRef(onThreads);
-  onThreadsRef.current = onThreads;
   const onOpenBotChatRef = useRef(onOpenBotChat);
   onOpenBotChatRef.current = onOpenBotChat;
   const openBotChat = useCallback((botId: string, chatId: string) => onOpenBotChatRef.current?.(botId, chatId), []);
@@ -219,8 +237,6 @@ export function GroupChatPane({
       }
     };
   }, [drafts, draftKey]);
-  const adopted = useRef(new Set<string>());
-  const reconciled = useRef<string | null>(null);
   const visibleQueued = queued.filter((item) => item.id !== editingId);
   const [approvalBotId, setApprovalBotId] = useState<string | null>(null);
   const [expandedProcess, setExpandedProcess] = useState<Set<string>>(new Set());
@@ -262,36 +278,8 @@ export function GroupChatPane({
     }
   }, [tasksQuery.data, groupChat.id, bots]);
   const syncedMode = useRef<Set<string>>(new Set());
-  const threads = useRef<Record<string, string>>({});
   const inputRef = useRef<NativeTextInput>(null);
-  const scrollRef = useRef<NativeScrollView>(null);
-  const initialFollow = useRef(true);
-  const nearBottom = useRef(true);
-  const readingAnchor = useRef<WebReadingAnchor | null>(null);
-  const userScroll = useRef(false);
-  const gestureDirection = useRef<-1 | 0 | 1>(0);
-  /** Native (iOS/Android) height-delta anchor while older history is loading. */
-  const nativeAnchor = useRef<{ offset: number; remaining: number } | null>(null);
-  /** A render since the last native content-size event actually inserted older rows. */
-  const nativePrepend = useRef(false);
-  /** A render since the last native content-size event changed rows without prepending (append/stream). */
-  const nativeSkipHeight = useRef(false);
-  const previousDisplayRows = useRef<readonly DisplayRow[] | null>(null);
-  const scrollMetrics = useRef({ height: 0, offset: 0, viewport: 0 });
-  const [atBottom, setAtBottom] = useState(true);
-  const nativeScroll = layout.platform !== "web";
-
-  // Stable for the lifetime of the pane: BotsSurface keys it by chat id and member list.
-  const entries = useMemo(
-    () =>
-      thread.members.flatMap((member) => {
-        const bot = bots.find((entry) => entry.id === member.botId);
-        return bot && !bot.archived && (!bot.hostId || bot.hostId === localHost.id) ? [{ member, bot }] : [];
-      }),
-    [thread, bots, localHost.id],
-  );
   const roomLeadId = leadId && entries.some((entry) => entry.bot.id === leadId) ? leadId : (entries[0]?.bot.id ?? null);
-  const chats = entries.map((entry) => useChat(api, entry.member.agentId, true));
 
   const { pending, addFiles, addFilesRef } = useAttachmentUpload({
     botId: entries[0]?.bot.id ?? null,
@@ -299,29 +287,7 @@ export function GroupChatPane({
     onAdd: (attachment) => updateAttachments((current) => [...current, attachment]),
   });
 
-  // A server-started member is labeled with its topic; adopt it if settings missed the id.
-  useEffect(() => {
-    if (!api || reconciled.current === thread.id) return;
-    const missing = thread.members.filter((member) => !member.agentId && entries.some((entry) => entry.bot.id === member.botId));
-    if (!missing.length) return;
-    reconciled.current = thread.id;
-    let cancelled = false;
-    void listThreadAgents(api, thread.id)
-      .then((agents) => {
-        if (cancelled) return;
-        const found: Record<string, string> = {};
-        for (const agent of agents) {
-          const botId = agent.labels?.[BOT_LABEL];
-          if (botId && !found[botId] && missing.some((member) => member.botId === botId)) found[botId] = agent.id;
-        }
-        if (Object.keys(found).length) void onThreads(found).then((ok) => { if (!ok) reconciled.current = null; });
-      })
-      .catch(() => { reconciled.current = null; });
-  }, [api, entries, thread.id, thread.members, onThreads]);
-
-  useEffect(() => {
-    for (const entry of entries) if (entry.member.agentId) threads.current[entry.bot.id] = entry.member.agentId;
-  }, [groupChat.id, thread.id, thread.members]);
+  const { threads, adoptRoomAgent } = useRoomAgents(api, thread.id, entries, onThreads);
 
   // Existing member threads follow the bot's current approval mode.
   useEffect(() => {
@@ -346,106 +312,10 @@ export function GroupChatPane({
     });
   }, [chats, entries, setMode, toast]);
 
-  // Draft typing re-renders this pane; only rebuild the merged timeline when a member
-  // chat actually changed, not on every keystroke.
-  const entryVersions = useRef(new WeakMap<object, number>());
-  const nextEntryVersion = useRef(0);
-  const chatSignature = chats.map((chat, index) => {
-    let version = entryVersions.current.get(chat.entries);
-    if (version === undefined) {
-      version = ++nextEntryVersion.current;
-      entryVersions.current.set(chat.entries, version);
-    }
-    return `${entries[index]?.member.agentId ?? ""}:${version}:${chat.agent?.status ?? ""}`;
-  }).join("|");
-  const rows = useMemo(() => {
-    const merged: GroupRow[] = [];
-    const shownUserMessages = new Set<string>();
-    chats.forEach((chat, index) => {
-      const entry = entries[index];
-      if (!entry?.member.agentId) return;
-      const running = chat.agent?.status === "running" || chat.agent?.status === "initializing";
-      for (const row of buildRows(chat.entries as unknown as StreamEntry[], running)) {
-        if (row.kind === "user") {
-          // A relayed peer message is already shown as that bot's reply.
-          if (row.text.includes(GROUP_PEER_MARKER)) continue;
-          // All recipients share one message id; show one copy with the prompt wrapper removed.
-          const text = groupDisplayText(row.text);
-          const messageKey = row.clientMessageId ?? `${text}|${Math.round(row.timestamp / 5000)}`;
-          if (shownUserMessages.has(messageKey)) continue;
-          shownUserMessages.add(messageKey);
-          merged.push({ key: `user:${messageKey}`, bookmarkKey: row.key, row: { ...row, text }, member: null, owner: entry, chat, process: false });
-        } else if (SHOWN.has(row.kind)) {
-          // A proposal card is the answer, not process: keep it visible.
-          const proposal = row.kind === "tool" && !!proposalIdOf(row);
-          const process = !proposal && (row.kind === "thought" || row.kind === "todo" || row.kind === "tool" || row.kind === "tool-group");
-          merged.push({ key: `${index}:${row.key}`, bookmarkKey: row.key, row, member: entry, owner: entry, chat, process });
-        }
-      }
-    });
-    merged.sort((a, b) => a.row.timestamp - b.row.timestamp || a.key.localeCompare(b.key));
-    return merged;
-  }, [entries, chatSignature]);
+  const { rows, displayRows, history } = useGroupTimeline(entries, chats, expandedProcess);
 
-  // A room handoff can start a member's topic agent on the server; take its id from the card.
-  const adoptRoomAgent = useCallback((botId: string, agentId: string) => {
-    const member = thread.members.find((entry) => entry.botId === botId);
-    if (!member || member.agentId || adopted.current.has(botId)) return;
-    adopted.current.add(botId);
-    void onThreadsRef.current({ [botId]: agentId }).then((ok) => { if (!ok) adopted.current.delete(botId); });
-  }, [thread]);
+  const scroll = useRoomScroll(chats, displayRows, layout.platform !== "web");
 
-  const turnKeyOf = (item: GroupRow) => (item.member ? `${item.member.bot.id}:${item.row.turnId ?? "turn"}` : item.key);
-  const displayRows = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const item of rows) {
-      if (!item.process) continue;
-      const key = turnKeyOf(item);
-      counts.set(key, (counts.get(key) ?? 0) + 1);
-    }
-    const next: DisplayRow[] = [];
-    const seenProcess = new Set<string>();
-    for (const item of rows) {
-      if (!item.process || !item.member) {
-        next.push({ kind: "row", item });
-        continue;
-      }
-      const turnKey = turnKeyOf(item);
-      if (!seenProcess.has(turnKey)) {
-        seenProcess.add(turnKey);
-        next.push({ kind: "process", turnKey, name: item.member.bot.name, count: counts.get(turnKey) ?? 1, key: `process:${turnKey}` });
-      }
-      if (expandedProcess.has(turnKey)) next.push({ kind: "row", item });
-    }
-    return next;
-  }, [rows, expandedProcess]);
-  // Native has no DOM row measurements: remember whether the render that just
-  // happened actually inserted older rows above the current window, so only a
-  // real prepend gets compensated (not appends or other async height changes).
-  if (previousDisplayRows.current !== displayRows) {
-    const previous = previousDisplayRows.current;
-    previousDisplayRows.current = displayRows;
-    if (previous) {
-      const previousKeys = previous.map(displayRowKey);
-      const currentKeys = displayRows.map(displayRowKey);
-      const sameKeys = previousKeys.length === currentKeys.length && previousKeys.every((key, index) => key === currentKeys[index]);
-      if (!sameKeys) {
-        const previousFirst = previousKeys[0];
-        if (previousFirst !== undefined && currentKeys.some((key, index) => index > 0 && key === previousFirst)) {
-          nativePrepend.current = true;
-          nativeSkipHeight.current = false;
-        } else if (nativeAnchor.current) {
-          // An append/streaming update below does not prove older rows moved.
-          nativeSkipHeight.current = true;
-        }
-      } else if (previousKeys.length > 0 && nativeAnchor.current) {
-        // Same rows with changed content (for example a streaming reply growing)
-        // is not a prepend: its height change must not move the reader or spend
-        // the pending prepend budget.
-        nativeSkipHeight.current = true;
-      }
-    }
-  }
   const toggleProcess = useCallback((turnKey: string) =>
     setExpandedProcess((current) => {
       const next = new Set(current);
@@ -454,12 +324,6 @@ export function GroupChatPane({
       return next;
     }), []);
 
-  const history: GroupHistoryMessage[] = useMemo(
-    () => rows
-      .filter((item): item is GroupRow & { row: Extract<StreamRow, { kind: "user" | "assistant" }> } => item.row.kind === "user" || item.row.kind === "assistant")
-      .map((item) => ({ speaker: item.member?.bot.name ?? null, text: item.row.text })),
-    [rows],
-  );
   const runningNames = entries.filter((_, index) => {
     const agent = chats[index]?.agent;
     return agent?.status === "running" || agent?.status === "initializing" || Boolean(agent?.activeTurn);
@@ -483,7 +347,6 @@ export function GroupChatPane({
     .map((entry, index) => ({ entry, chat: chats[index]!, permissions: chats[index]?.agent?.pendingPermissions ?? [] }))
     .filter((group) => group.permissions.length > 0);
   const selectedApproval = approvalGroups.find((group) => group.entry.bot.id === approvalBotId) ?? approvalGroups[0] ?? null;
-  const canSend = !!api && !busy && pending.length === 0 && (draft.trim().length > 0 || attachments.length > 0);
   const query = mentionQuery(draft);
   const mentionOptions =
     query === null
@@ -501,29 +364,6 @@ export function GroupChatPane({
   // Web: pasting a screenshot into the composer attaches it instead of inserting text.
   useEffect(() => listenForImagePaste(domNode(inputRef.current), (files) => void addFilesRef.current(files)), []);
 
-  const startMember = async (entry: MemberEntry, prompt: string, text: string, messageId: string, wire: ReturnType<typeof toWire>) => {
-    const home = await ensureHome({ botId: entry.bot.id });
-    const placement = entry.bot.cwd ? { path: entry.bot.cwd, projectRoot: null } : { path: home.path, projectRoot: home.root };
-    const composed = await compose({ bot: entry.bot, local: true, message: text });
-    const agentId = newUuid();
-    const plugin = await mountServers({ botId: entry.bot.id, agentId, room: { roomId: groupChat.id, threadId: thread.id } });
-    return startBotChat(api!, {
-      bot: entry.bot,
-      library,
-      agentId,
-      plugin,
-      placement,
-      prompt,
-      title: `${groupChat.name} · ${thread.title}`.slice(0, 200),
-      systemPrompt: `${composed.systemPrompt}\n\n${groupSystemPrompt(groupChat, entry.bot, bots)}`,
-      ...(entry.bot.isAdmin && groupChat.groupId ? { metadata: { [TEAM_CONTEXT_METADATA]: groupChat.groupId } } : {}),
-      clientMessageId: messageId,
-      labels: { [GROUP_CHAT_LABEL]: groupChat.id, [GROUP_THREAD_LABEL]: thread.id },
-      ...(wire.images.length ? { images: wire.images } : {}),
-      ...(wire.attachments.length ? { attachments: wire.attachments } : {}),
-    });
-  };
-
   const isBotBusy = (botId: string) => {
     const index = entries.findIndex((entry) => entry.bot.id === botId);
     const entry = entries[index];
@@ -533,122 +373,28 @@ export function GroupChatPane({
     if (!chat || chat.loading || chat.error || chat.agent === null) return true;
     return agentHasActiveWork(chat.agent);
   };
-  const isEntryBusy = (entry: MemberEntry) => isBotBusy(entry.bot.id);
 
-  interface GroupSendResult { ok: boolean; failed: string[]; deferred: string[]; delivered: number; messageId: string; prompts: Record<string, string>; targets: string[]; }
-  const send = async (payload?: { text: string; attachments: ComposerAttachment[]; quote?: QuotedMessage | null; targets?: readonly string[]; messageId?: string; prompts?: Record<string, string> }): Promise<GroupSendResult> => {
-    const files = payload?.attachments ?? attachments;
-    const text = (payload?.text ?? draft).trim();
-    if ((!text && files.length === 0) || !api || busy || (!payload && pending.length > 0)) return { ok: false, failed: [], deferred: [], delivered: 0, messageId: payload?.messageId ?? "", prompts: payload?.prompts ?? {}, targets: [] };
-    const typed = text || t("See the attached files.");
-    const quote = payload ? payload.quote ?? null : quoted;
-    const outgoing = `${quote ? quotePrefix(quote) : ""}${typed}`;
-    const members = entries.map((entry) => ({ botId: entry.bot.id, name: entry.bot.name }));
-    const mentioned = mentionedBotIds(typed, members);
-    const targets = new Set(payload?.targets ?? []);
-    const addressed = targets.size ? new Set(targets) : new Set(addressedBotIds(typed, members, roomLeadId ? [roomLeadId] : []));
-    if (!addressed.size) return { ok: false, failed: [], deferred: [], delivered: 0, messageId: payload?.messageId ?? "", prompts: payload?.prompts ?? {}, targets: [] };
-    if (!payload) {
-      setDraftValue("");
-      setAttachmentsValue([]);
-      setQuotedValue(null);
+  const { send: deliverRoom, busy, submittingTargetsRef } = useRoomDelivery({
+    api, groupChat, threadId: thread.id, threadTitle: thread.title, bots, entries, library,
+    roomLeadId, currentTask, history, threads, onThreads,
+    cannotSend: (id, retry) => !queueReady || isPausedNow(id) || stopTarget?.entry.bot.id === id ||
+      (retry && blockedTargets.has(id)) || isBotBusy(id),
+  });
+  const canSend = !!api && !busy && pending.length === 0 && (draft.trim().length > 0 || attachments.length > 0);
+  const send = async (message: Omit<GroupQueuedMessage, "id">, retry: boolean) => {
+    const result = await deliverRoom(message, retry);
+    const { failed: failedIds, deliveredIds } = result;
+    if (failedIds.length || deliveredIds.length) {
+      setBlockedTargets((current) => {
+        const next = new Set(current);
+        for (const botId of deliveredIds) next.delete(botId);
+        for (const botId of failedIds) next.add(botId);
+        return next;
+      });
     }
-    const audience = entries.filter((entry) => addressed.has(entry.bot.id));
-    const audienceIds = audience.map((entry) => entry.bot.id);
-    const requested = payload?.targets ?? null;
-    const missingTargets = requested ? requested.filter((botId) => !entries.some((entry) => entry.bot.id === botId)) : [];
-    const isSubmit = !payload;
-    if (isSubmit) for (const botId of audienceIds) submittingTargetsRef.current.add(botId);
-    setBusy(true);
-    try {
-      const messageId = payload?.messageId ?? newMessageId();
-      const wire = toWire(files);
-      rememberSent(messageId, outgoing, files);
-      const created: Record<string, string> = {};
-      const failures: string[] = [];
-      const failedIds: string[] = [];
-      const deliveredIds: string[] = [];
-      let delivered = 0;
-      const prompts = payload?.prompts ?? {};
-      if (!audience.length) {
-        if (!payload) {
-          updateDraft((current) => current || text);
-          updateAttachments((current) => current.length ? current : files);
-          updateQuoted((current) => current ?? quote);
-        }
-        return { ok: missingTargets.length > 0, failed: [], deferred: missingTargets, delivered: 0, messageId, prompts, targets: [] };
-      }
-      // A new message joins the tail of each member's existing backlog instead of jumping ahead.
-      const backlogTargets = payload ? null : new Set(readGroupQueuedMessages(queueKey).flatMap((item) => item.targets ?? entries.map((entry) => entry.bot.id)));
-      const deferred = [
-        ...missingTargets,
-        ...audience
-          .filter((entry) => !queueReady || isPausedNow(entry.bot.id) || stopTarget?.entry.bot.id === entry.bot.id || (!!payload && blockedTargets.has(entry.bot.id)) || (backlogTargets?.has(entry.bot.id) ?? false) || isEntryBusy(entry))
-          .map((entry) => entry.bot.id),
-      ];
-      const deferredSet = new Set(deferred);
-      const sending = audience.filter((entry) => !deferredSet.has(entry.bot.id));
-      const recipients = mentioned.length ? entries.filter((entry) => addressed.has(entry.bot.id)).map((entry) => entry.bot.name) : undefined;
-      for (const entry of audience) {
-        if (!prompts[entry.bot.id]) {
-          prompts[entry.bot.id] = groupPrompt({ chat: groupChat, self: entry.bot, bots, history, text: outgoing, recipients, router: !mentioned.length && entry.bot.id === roomLeadId, task: currentTask && history.length === 0 ? { title: currentTask.title, brief: currentTask.brief } : null });
-        }
-      }
-      await Promise.all(
-        sending.map(async (entry) => {
-          try {
-            const prompt = prompts[entry.bot.id]!;
-            const agentId = threads.current[entry.bot.id] ?? entry.member.agentId;
-            if (agentId) {
-              await api.agents.ref(agentId).send(prompt, {
-                messageId,
-                activeTurnBehavior: "queue",
-                ...(wire.images.length ? { images: wire.images } : {}),
-                ...(wire.attachments.length ? { attachments: wire.attachments } : {}),
-              });
-            } else created[entry.bot.id] = await startMember(entry, prompt, outgoing, messageId, wire);
-            delivered += 1;
-            deliveredIds.push(entry.bot.id);
-          } catch (error) {
-            failures.push(`${entry.bot.name}: ${errorText(error)}`);
-            failedIds.push(entry.bot.id);
-          }
-        }),
-      );
-      for (const [botId, agentId] of Object.entries(created)) threads.current[botId] = agentId;
-      if (Object.keys(created).length) {
-        try {
-          if (!(await onThreads(created))) toast.error(t("Room chat was created, but saving members failed. Send another message to retry."));
-        } catch (error) {
-          toast.error(t("Room chat was created, but saving members failed: {{error}}", { error: errorText(error) }));
-        }
-      }
-      if (failedIds.length || deliveredIds.length) {
-        setBlockedTargets((current) => {
-          const next = new Set(current);
-          for (const botId of deliveredIds) next.delete(botId);
-          for (const botId of failedIds) next.add(botId);
-          return next;
-        });
-      }
-      if (failures.length) toast.error(t("Failed to send — {{failures}}", { failures: failures.join(t("list separator semicolon")) }));
-      if (delivered === 0 && deferred.length === 0) {
-        if (!payload) {
-          updateDraft((current) => current || text);
-          updateAttachments((current) => current.length ? current : files);
-          updateQuoted((current) => current ?? quote);
-        }
-        return { ok: false, failed: failedIds, deferred: [], delivered, messageId, prompts, targets: audienceIds };
-      }
-      return { ok: true, failed: failedIds, deferred, delivered, messageId, prompts, targets: audienceIds };
-    } finally {
-      if (isSubmit) for (const botId of audienceIds) submittingTargetsRef.current.delete(botId);
-      setBusy(false);
-    }
+    return result;
   };
 
-  const sendRef = useRef(send);
-  sendRef.current = send;
   useEffect(() => {
     if (!seed || seed.roomId !== groupChat.id || seed.threadId !== thread.id) return;
     if (rows.some((item) => item.row.kind === "user" && (item.row.messageId === seed.id || item.row.clientMessageId === seed.id))) {
@@ -689,7 +435,16 @@ export function GroupChatPane({
     const text = draft;
     const files = attachments;
     const quote = quoted;
-    const result = await send(undefined);
+    if (pending.length) return;
+    setDraftValue("");
+    setAttachmentsValue([]);
+    setQuotedValue(null);
+    const result = await send({ text, attachments: files, quote }, false);
+    if (!result.ok) {
+      updateDraft((current) => current || text);
+      updateAttachments((current) => current.length ? current : files);
+      updateQuoted((current) => current ?? quote);
+    }
     const remaining = [...new Set([...result.deferred, ...result.failed])];
     if (result.ok && remaining.length) {
       const pausedNow = new Set(pendingStopRef.current);
@@ -708,6 +463,8 @@ export function GroupChatPane({
     }
     for (const botId of result.targets) pendingStopRef.current.delete(botId);
   };
+  const sendShortcut = useRef(submit);
+  sendShortcut.current = submit;
   const queuedByKeyDown = useRef(false);
   // Browsers don't fire keypress for Cmd/Ctrl+Enter, so the queue shortcut listens on keydown.
   useEffect(
@@ -718,7 +475,7 @@ export function GroupChatPane({
         () => {
           // keypress may follow keydown; skip that second copy.
           queuedByKeyDown.current = true;
-          void submit();
+          void sendShortcut.current();
           setTimeout(() => { queuedByKeyDown.current = false; }, 0);
         },
       ),
@@ -780,8 +537,10 @@ export function GroupChatPane({
     const target = stopTarget;
     setStopTarget(null);
     if (!target || !api || stopping) return;
-    setStopping(true);
     const botId = target.entry.bot.id;
+    const memberIndex = entries.findIndex((entry) => entry.bot.id === botId);
+    if (memberIndex < 0 || threads.current[botId] !== target.agentId) return;
+    setStopping(true);
     const queuedForMember = readGroupQueuedMessages(queueKey).some((item) => item.targets === undefined || item.targets.includes(botId));
     const inFlightSubmit = submittingTargetsRef.current.has(botId);
     const wasPaused = isPausedNow(botId);
@@ -808,6 +567,9 @@ export function GroupChatPane({
       }
       toastRef.current.error(t("{{name}} failed to stop: {{error}}", { name: target.entry.bot.name, error: errorText(error) }));
     } finally {
+      // Refresh this member even if the confirmed turn changed while the
+      // dialog was open. The next action needs the latest permission snapshot.
+      chats[memberIndex]?.retry();
       setStopping(false);
     }
   };
@@ -828,12 +590,7 @@ export function GroupChatPane({
   const resumeMember = (botId: string) => {
     pendingStopRef.current.delete(botId);
     resumeGroupQueuedTarget(queueKey, botId);
-    setBlockedTargets((current) => {
-      if (!current.has(botId)) return current;
-      const next = new Set(current);
-      next.delete(botId);
-      return next;
-    });
+    retryMember(botId);
   };
 
   const retryMember = (botId: string) => {
@@ -872,14 +629,15 @@ export function GroupChatPane({
       }
       setSendingQueueId(item.id);
       try {
-        const result = await sendRef.current({ text: item.text, attachments: item.attachments, quote: item.quote, targets: item.targets, messageId: item.messageId, prompts: item.prompts ?? {} });
+        const result = await send(item, true);
         const liveNow = readGroupQueuedMessages(queueKey).find((entry) => entry.id === item.id);
         if (!liveNow || liveNow.messageId !== item.messageId) {
           // Removed or given a new identity while the RPC was in flight: never overwrite it.
           return result.failed.length ? "failed" : "waiting";
         }
-        const remaining = [...new Set([...result.deferred, ...result.failed])];
-        if (result.ok && result.delivered > 0 && remaining.length === 0) return "sent";
+        const remaining = [...new Set([...result.deferred, ...result.failed])]
+          .filter((id) => !liveNow.targets || liveNow.targets.includes(id));
+        if (result.delivered > 0 && remaining.length === 0) return "sent";
         // Merge into the live item so a Stop pause or newer targets saved while this RPC
         // was in flight are never overwritten by the stale snapshot.
         if (remaining.length || Object.keys(result.prompts).length) {
@@ -900,116 +658,6 @@ export function GroupChatPane({
       if (result === "sent" && seedId.current === item.id) void onSeedSent?.(item.id);
     },
   });
-
-  const loadOlder = () => {
-    if (chats.some((chat) => chat.loadingOlder)) return;
-    const pending = chats.filter((chat) => chat.hasOlder);
-    if (!pending.length) return;
-    if (nativeScroll && !initialFollow.current && !nearBottom.current) {
-      nativeAnchor.current = { offset: scrollMetrics.current.offset, remaining: pending.length };
-      nativePrepend.current = false;
-      nativeSkipHeight.current = false;
-    }
-    // useChat queues an older read when a sync is busy; the web anchor restores
-    // the row by key and the native anchor compensates the measured prepend.
-    for (const chat of pending) chat.loadOlder();
-  };
-  // A short tail page doesn't scroll, so older history would be unreachable.
-  const fillViewport = () => {
-    const { height, viewport } = scrollMetrics.current;
-    if (height > 0 && height <= viewport + 96) loadOlder();
-  };
-  const captureRoomAnchor = () => {
-    readingAnchor.current = anchorWebList(scrollRef.current, ROOM_ROW_TESTID_PREFIX);
-  };
-  const restoreRoomAnchor = () => {
-    const anchor = readingAnchor.current;
-    if (!anchor || nearBottom.current) return;
-    const offset = webListRowOffset(scrollRef.current, ROOM_ROW_TESTID_PREFIX, anchor.key);
-    if (offset === null) {
-      readingAnchor.current = null;
-      return;
-    }
-    const delta = offset - anchor.offset;
-    if (Math.abs(delta) < 0.5) return;
-    scrollWebListBy(scrollRef.current, delta);
-  };
-  const onScroll = (event: { nativeEvent: { contentOffset: { y: number }; contentSize: { height: number }; layoutMeasurement: { height: number } } }) => {
-    const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
-    const previousOffset = scrollMetrics.current.offset;
-    scrollMetrics.current = { height: contentSize.height, offset: contentOffset.y, viewport: layoutMeasurement.height };
-    const bottom = contentSize.height - contentOffset.y - layoutMeasurement.height < 64;
-    if (!initialFollow.current || bottom) {
-      nearBottom.current = bottom;
-      setAtBottom((current) => (current === bottom ? current : bottom));
-    }
-    if (nearBottom.current) {
-      readingAnchor.current = null;
-      nativeAnchor.current = null;
-      nativePrepend.current = false;
-      nativeSkipHeight.current = false;
-    } else if (nativeAnchor.current) {
-      // The reader may move while the page loads; compensate from where they are now.
-      nativeAnchor.current.offset = contentOffset.y;
-    }
-    if (initialFollow.current || !userScroll.current) return;
-    if (bottom) {
-      readingAnchor.current = null;
-      return;
-    }
-    captureRoomAnchor();
-    const movedUp = contentOffset.y < previousOffset - 0.5;
-    const direction = gestureDirection.current !== 0 ? gestureDirection.current : movedUp ? -1 : 1;
-    if (direction < 0 && contentOffset.y < 96 && contentSize.height > layoutMeasurement.height + 96) {
-      userScroll.current = false;
-      gestureDirection.current = 0;
-      loadOlder();
-    }
-  };
-  const onLayout = (event: { nativeEvent: { layout: { height: number } } }) => {
-    scrollMetrics.current.viewport = event.nativeEvent.layout.height;
-    if (initialFollow.current || nearBottom.current) {
-      readingAnchor.current = null;
-      nativeAnchor.current = null;
-      nativePrepend.current = false;
-      nativeSkipHeight.current = false;
-      scrollRef.current?.scrollToEnd({ animated: false });
-    } else {
-      // Keyboard/rotation layout changes are not prepends.
-      if (nativeScroll && nativeAnchor.current) nativeSkipHeight.current = true;
-      restoreRoomAnchor();
-    }
-    fillViewport();
-  };
-  const onContentSizeChange = (_width: number, height: number) => {
-    const previousHeight = scrollMetrics.current.height;
-    scrollMetrics.current.height = height;
-    if (initialFollow.current || nearBottom.current) {
-      readingAnchor.current = null;
-      nativeAnchor.current = null;
-      nativePrepend.current = false;
-      nativeSkipHeight.current = false;
-      scrollRef.current?.scrollToEnd({ animated: false });
-    } else if (nativeScroll) {
-      const anchor = nativeAnchor.current;
-      const delta = height - previousHeight;
-      const prepended = nativePrepend.current;
-      const skip = nativeSkipHeight.current && !prepended;
-      nativePrepend.current = false;
-      nativeSkipHeight.current = false;
-      if (anchor && delta > 0 && !skip && prepended) {
-        const y = anchor.offset + delta;
-        anchor.offset = y;
-        anchor.remaining = Math.max(0, anchor.remaining - 1);
-        scrollMetrics.current.offset = y;
-        scrollRef.current?.scrollTo({ y, animated: false });
-        if (anchor.remaining <= 0 && !chats.some((chat) => chat.loadingOlder)) nativeAnchor.current = null;
-      }
-    } else {
-      restoreRoomAnchor();
-    }
-    fillViewport();
-  };
 
   // Keep row elements stable while the draft changes; only timeline or bookmark changes rebuild them.
   const renderedRows = useMemo(() => displayRows.map((entry) => {
@@ -1218,20 +866,11 @@ export function GroupChatPane({
       ) : (
         <View
           style={{ flex: 1 }}
-          {...(layout.platform === "web" ? {
-            onWheel: (event?: { deltaY?: number; nativeEvent?: { deltaY?: number } }) => {
-              initialFollow.current = false;
-              userScroll.current = true;
-              const delta = event?.deltaY ?? event?.nativeEvent?.deltaY ?? 0;
-              gestureDirection.current = delta < 0 ? -1 : delta > 0 ? 1 : 0;
-            },
-            onTouchStart: () => { initialFollow.current = false; userScroll.current = true; gestureDirection.current = 0; },
-            onPointerDown: () => { initialFollow.current = false; userScroll.current = true; gestureDirection.current = 0; },
-            // Momentum scroll events continue after pointerup; keep tracking.
-            onPointerUp: () => { gestureDirection.current = 0; },
-          } : {})}
+          {...scroll.webGestures}
         >
-        <ScrollView ref={scrollRef} style={{ flex: 1 }} contentContainerStyle={{ paddingVertical: 10 }} onScroll={onScroll} scrollEventThrottle={16} onScrollBeginDrag={() => { initialFollow.current = false; userScroll.current = true; gestureDirection.current = 0; }} onLayout={onLayout} onContentSizeChange={onContentSizeChange}>
+        <ScrollView ref={scroll.scrollRef} style={{ flex: 1 }} contentContainerStyle={{ paddingVertical: 10 }}
+          onScroll={scroll.onScroll} scrollEventThrottle={16} onScrollBeginDrag={scroll.startDrag}
+          onLayout={scroll.onLayout} onContentSizeChange={scroll.onContentSizeChange}>
           {rows.length === 0 && !loading && failedChats.length === 0 ? (
             <View style={{ alignItems: "center", gap: 12, padding: 32 }}>
               <GroupChatAvatar colors={colors} groupChat={groupChat} bots={bots} size={72} />
@@ -1269,19 +908,8 @@ export function GroupChatPane({
         </ScrollView>
         <ScrollToBottomButton
           colors={colors}
-          visible={!atBottom && rows.length > 0}
-          onPress={() => {
-            initialFollow.current = true;
-            nearBottom.current = true;
-            readingAnchor.current = null;
-            nativeAnchor.current = null;
-            nativePrepend.current = false;
-            nativeSkipHeight.current = false;
-            userScroll.current = false;
-            gestureDirection.current = 0;
-            setAtBottom(true);
-            scrollRef.current?.scrollToEnd({ animated: true });
-          }}
+          visible={!scroll.atBottom && rows.length > 0}
+          onPress={scroll.scrollToBottom}
         />
         </View>
       )}

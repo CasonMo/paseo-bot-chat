@@ -1,5 +1,5 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import { usePaseo, useRpc } from "@getpaseo/plugin/client";
+import { useRpc } from "@getpaseo/plugin/client";
 import { useToast } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
@@ -7,18 +7,17 @@ import { Text, View } from "react-native";
 import type { Bot, BotSettingsValues } from "../../../shared/bot";
 import { changeWarnings, proposalChangesText, type Change } from "../../../shared/changes";
 import type { Proposal, ProposalDecision } from "../../../shared/proposals";
-import { flushRoomCleanups, roomCleanupJobs } from "../../../shared/room-cleanup";
+import { roomCleanupJobs } from "../../../shared/room-cleanup";
 import { upcomingRuns } from "../../../shared/routines";
-import { groupTaskClearRoomRpc, groupTaskUpdateRpc, groupTasksRpc, proposalAcceptRpc, proposalDismissRpc, proposalGetRpc, proposalPrepareRpc } from "../../../shared/rpc";
+import { proposalAcceptRpc, proposalDismissRpc, proposalGetRpc, proposalPrepareRpc } from "../../../shared/rpc";
 import { scanSkillText, skillBody } from "../../../shared/skills";
 import { skillQueryKey } from "../../library/SkillPage";
 import { errorText } from "../../native";
 import { Alert } from "../../panel/controls";
 import { ui } from "../../typography";
 import { useBotSettings } from "../../useBotSettings";
-import { useDeviceStorage } from "../composer/storage";
 import { decideProposal } from "../proposal-decision";
-import { roomCleanupDeps } from "../room-cleanup";
+import { useRoomCleanup } from "../room-cleanup";
 import { PlanCard } from "./PlanCard";
 import { CardButton } from "./ui";
 import { describeScheduleText, t } from "../../i18n";
@@ -41,14 +40,10 @@ export function ProposalCard({ colors, compact, proposalId }: { colors: Colors; 
   const accept = useRpc(proposalAcceptRpc);
   const prepare = useRpc(proposalPrepareRpc);
   const dismiss = useRpc(proposalDismissRpc);
-  const clearRoomTasks = useRpc(groupTaskClearRoomRpc);
-  const listTasks = useRpc(groupTasksRpc);
-  const updateTask = useRpc(groupTaskUpdateRpc);
-  const api = usePaseo();
   const queryClient = useQueryClient();
   const toast = useToast();
   const { settings, latest, commit } = useBotSettings();
-  const storage = useDeviceStorage();
+  const cleanup = useRoomCleanup();
   const decisionLock = useRef(false);
   const [busy, setBusy] = useState<"save" | "dismiss" | null>(null);
   const query = useQuery({
@@ -78,19 +73,7 @@ export function ProposalCard({ colors, compact, proposalId }: { colors: Colors; 
 
   const cleanupAcceptedChanges = async (accepted: Proposal, before: BotSettingsValues) => {
     const jobs = roomCleanupJobs(accepted, before);
-    if (!jobs.length) return;
-    const deps = roomCleanupDeps({
-      clearRoomTasks,
-      listTasks,
-      updateTask,
-      archiveAgent: (agentId) => api ? api.agents.ref(agentId).archive() : Promise.reject(new Error("Host offline")),
-    });
-    try {
-      const failed = await flushRoomCleanups(storage, deps, jobs);
-      if (failed) toast.error(t("Room cleanup didn't finish. Bot Chat will retry it next time it opens."));
-    } catch (error) {
-      toast.error(t("Couldn't save room cleanup: {{error}}", { error: errorText(error) }));
-    }
+    if (jobs.length) await cleanup(jobs);
   };
 
   const decide = async (status: ProposalDecision) => {

@@ -1,11 +1,11 @@
-import { usePaseo, useRpc, useSettings } from "@getpaseo/plugin/client";
+import { usePaseo, useSettings } from "@getpaseo/plugin/client";
 import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { botSettings } from "../shared/bot";
 import { countUnread, EMPTY_UNREAD, type UnreadCounts } from "../shared/unread";
 import { listBotChats, listRoomAgents } from "./chat-directory";
 import { useChatActivity, type LocalHost } from "./data";
-import { groupTasksRpc } from "../shared/rpc";
+import { useAllTasks } from "./task-queries";
 import { withTaskThreads } from "../shared/group-tasks";
 
 /** Unread conversations for the bots and group topics on this host. */
@@ -14,8 +14,7 @@ export function useUnreadCounts(host: LocalHost): UnreadCounts {
   const settings = useSettings(botSettings);
   useChatActivity();
   const values = settings.status === "ready" ? settings.values : null;
-  const listTasks = useRpc(groupTasksRpc);
-  const tasks = useQuery({ queryKey: ["paseo-bot-chat", "group-tasks", "all"], queryFn: () => listTasks({}), enabled: !!values?.groupChats?.length, refetchInterval: 4000 });
+  const tasks = useAllTasks(!!values?.groupChats?.length);
   const bots = values?.bots.filter((bot) => !bot.archived && (!bot.hostId || bot.hostId === host.id)) ?? [];
   const botKey = bots.map((bot) => bot.id).sort().join(",");
   const roomKey = (values?.groupChats ?? []).map((room) => room.id).sort().join(",");

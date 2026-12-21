@@ -1,20 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 import { stopAgent } from "../client/stop-agent";
 import { shouldDrainQueue } from "../client/chat/composer/logic";
-import { isQueuePaused, setQueuePaused, subscribeQueuePause } from "../client/chat/composer/queue-pause";
+import { mergeQueue } from "../client/chat/queue-merge";
 
 describe("stopping a bot through public Paseo APIs", () => {
   it("keeps Stop's queue pause when the composer unmounts and another surface opens it", () => {
-    const changed = vi.fn();
-    const unsubscribe = subscribeQueuePause(changed);
-    setQueuePaused("agent:host:stopped-chat", true);
-    expect(changed).toHaveBeenCalledTimes(1);
-    unsubscribe();
-    expect(isQueuePaused("agent:host:stopped-chat")).toBe(true);
-    expect(isQueuePaused("agent:other-host:stopped-chat")).toBe(false);
-    setQueuePaused("agent:host:stopped-chat", false);
-    expect(isQueuePaused("agent:host:stopped-chat")).toBe(false);
-    expect(changed).toHaveBeenCalledTimes(1);
+    const item = { id: "stopped", text: "next", attachments: [] };
+    const paused = { ...item, paused: true };
+    expect(mergeQueue([paused], [item], [item])).toEqual([paused]);
+    expect(mergeQueue([item], [paused], [paused])).toEqual([item]);
   });
   it("keeps queued messages paused throughout a user stop until explicitly resumed", () => {
     expect(shouldDrainQueue({ busy: true, queued: 2, inFlight: false, hasAgent: true })).toBe(false);
