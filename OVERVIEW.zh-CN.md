@@ -54,7 +54,7 @@ Bot 设置、记忆、日志、技能和 MCP 服务器定义存储在 Paseo 主�
 - 未读已读标记属于该主机设置文档的一部分。
 - Bot 文件夹、记忆、技能与上传文件：`~/.paseo/plugin-data/paseo-bot-chat`。
 - 群任务台账：`~/.paseo/plugin-data/paseo-bot-chat/group-tasks.json`。
-- 群任务派发与来源话题卡片使用本地 Paseo daemon 连接。当 daemon 需要本地凭据时，插件会从所选的 Paseo home 读取它，并只提供给回环或本地套接字连接。待处理请求的标识符及其任务详情和来源引用会保存在设备的 Bot Chat 设置中，以便重试时复用。
+- 群任务派发、来源话题卡片和现有会话的模型同步使用本地 Paseo daemon 连接。插件优先使用 daemon 的 owner socket，需要时回退到本地监听地址并使用本地凭据；凭据只保留在本机，且仅提供给回环或本地套接字连接。待处理请求的标识符及其任务详情和来源引用会保存在设备的 Bot Chat 设置中，以便重试时复用。
 - 排队的私聊和群聊消息：`~/.paseo/plugin-data/paseo-bot-chat/chat-queues.json`。
 - 旧数据导入会在显式的用户操作中读取一次 `~/.paseo/plugin-settings/paseo-bots` 和 `~/.paseo/plugin-data/paseo-bots`，并把 Bot 文件夹和技能复制到 Bot Chat。旧安装不会被修改。
 - 从 GitHub 技能 URL 导入、MCP 服务器、Composio、企微外部聊天和飞书外部聊天是网络路径；凭据保留在主机存储和浏览器登录流程中。企微和飞书的机器人长连接由插件服务端托管。没有任何遥测，也不会暗中调用 Bot Chat 服务。

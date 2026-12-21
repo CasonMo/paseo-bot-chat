@@ -64,7 +64,7 @@ Built-in avatars render offline from artwork and code bundled with the plugin.
 - Unread read markers are part of that host settings document.
 - Bot folders, memory, skills and uploads: `~/.paseo/plugin-data/paseo-bot-chat`.
 - Room task ledger: `~/.paseo/plugin-data/paseo-bot-chat/group-tasks.json`.
-- Room task dispatch and source-topic cards use the local Paseo daemon connection. When the daemon requires its local credential, the plugin reads it from the selected Paseo home and supplies it only to a loopback or local socket connection. Pending request identifiers and their task details and source references are saved in the device's Bot Chat settings so retries can reuse them.
+- Room task dispatch, source-topic cards and existing-chat model sync use the local Paseo daemon connection. The plugin prefers the daemon's owner socket and falls back to the local listen address with its local credential when needed; credentials stay on this host and are supplied only to a loopback or local socket connection. Pending request identifiers and their task details and source references are saved in the device's Bot Chat settings so retries can reuse them.
 - Queued private and room messages: `~/.paseo/plugin-data/paseo-bot-chat/chat-queues.json`.
 - Legacy import reads `~/.paseo/plugin-settings/paseo-bots` and
   `~/.paseo/plugin-data/paseo-bots` once, on an explicit user action, and copies

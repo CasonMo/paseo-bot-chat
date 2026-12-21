@@ -48,10 +48,25 @@ export interface SyncAgentConfigResult {
 
 const failure = (error: NonNullable<SyncAgentConfigResult["error"]>, detail: string | null = null): SyncAgentConfigResult => ({ updated: 0, skipped: 0, failed: 0, error, detail });
 
-function readDaemonListen(home: string): string | null {
+export interface DaemonEndpoint {
+  address: string;
+  localCredentialRequired: boolean;
+}
+
+export function daemonEndpoint(lock: { listen?: unknown; ownerEndpoint?: unknown }): DaemonEndpoint | null {
+  if (typeof lock.ownerEndpoint === "string" && lock.ownerEndpoint) {
+    return { address: lock.ownerEndpoint, localCredentialRequired: false };
+  }
+  if (typeof lock.listen === "string" && lock.listen) {
+    return { address: lock.listen, localCredentialRequired: true };
+  }
+  return null;
+}
+
+function readDaemonEndpoint(home: string): DaemonEndpoint | null {
   try {
-    const lock = JSON.parse(readFileSync(join(home, "paseo.pid"), "utf8")) as { listen?: unknown };
-    return typeof lock.listen === "string" && lock.listen ? lock.listen : null;
+    const lock = JSON.parse(readFileSync(join(home, "paseo.pid"), "utf8")) as { listen?: unknown; ownerEndpoint?: unknown };
+    return daemonEndpoint(lock);
   } catch {
     return null;
   }
@@ -72,13 +87,13 @@ export async function syncBotAgentConfig(bot: Bot): Promise<SyncAgentConfigResul
   if (!bot.provider) return failure("no-provider");
   if (bot.hostId) return failure("remote-host");
   const home = process.env.PASEO_HOME || join(homedir(), ".paseo");
-  const listen = readDaemonListen(home);
-  if (!listen) return failure("daemon-unreachable");
-  const credential = readLocalCredential(home);
-  if (!credential) return failure("credential-missing");
-  const client = createHostClient(listen, {
+  const endpoint = readDaemonEndpoint(home);
+  if (!endpoint) return failure("daemon-unreachable");
+  const credential = endpoint.localCredentialRequired ? readLocalCredential(home) : null;
+  if (endpoint.localCredentialRequired && !credential) return failure("credential-missing");
+  const client = createHostClient(endpoint.address, {
     clientId: "paseo-bot-chat-agent-config",
-    localCredential: () => credential,
+    ...(credential ? { localCredential: () => credential } : {}),
     connectTimeoutMs: 5_000,
     reconnect: { enabled: false },
   });

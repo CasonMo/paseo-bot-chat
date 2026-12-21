@@ -1,5 +1,19 @@
 import { describe, expect, it } from "vitest";
-import { planAgentConfig } from "../server/agent-config";
+import { daemonEndpoint, planAgentConfig } from "../server/agent-config";
+
+describe("daemonEndpoint", () => {
+  it("prefers the owner socket and falls back to a credentialed listen address", () => {
+    expect(daemonEndpoint({ ownerEndpoint: "/tmp/example-owner.sock", listen: "127.0.0.1:6767" })).toEqual({
+      address: "/tmp/example-owner.sock",
+      localCredentialRequired: false,
+    });
+    expect(daemonEndpoint({ listen: "127.0.0.1:6767" })).toEqual({
+      address: "127.0.0.1:6767",
+      localCredentialRequired: true,
+    });
+    expect(daemonEndpoint({})).toBeNull();
+  });
+});
 
 describe("planAgentConfig", () => {
   const bot = { provider: "codex", model: "glm-5", thinkingOptionId: "max" };
