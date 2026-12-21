@@ -69,3 +69,19 @@ it("handles Android Back for a chat when host routing is unavailable", async () 
   expect(handled).toBe(true);
   expect(navigation!.selection).toBeNull();
 });
+
+it("routes a room on desktop so Paseo can restore it after a remount", async () => {
+  const openScreen = vi.fn();
+  let navigation: ReturnType<typeof useBotsNavigation> | undefined;
+  const base = { hostId: "local", layout: { compact: false }, flush: async () => {}, latest: { current: { status: "loading" } as never }, allBots: [], groups: [], listUi: DEFAULT_BOT_LIST_UI, openTab: null, updateUi: vi.fn(), openScreen };
+  function Harness({ screen, params }: { screen: "bots" | "bot-room"; params: Record<string, string> }) {
+    navigation = useBotsNavigation({ ...base, screen, params });
+    return null;
+  }
+  await act(async () => { root = create(<Harness screen="bots" params={{}} />); });
+  await act(async () => navigation!.openRoom("room-1", "topic-1", "Room"));
+  expect(openScreen).toHaveBeenCalledWith({ screenId: "bot-room", params: { roomId: "room-1", threadId: "topic-1", title: "Room" } });
+  await act(async () => root!.update(<Harness screen="bot-room" params={{ roomId: "room-1", threadId: "topic-1", title: "Room" }} />));
+  expect(navigation!.openGroupChatId).toBe("room-1");
+  expect(navigation!.openThreadId).toBe("topic-1");
+});

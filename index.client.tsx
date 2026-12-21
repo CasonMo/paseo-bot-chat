@@ -78,7 +78,7 @@ export default function contribute(client: PluginClientContext) {
     keywords: ["bot", "assistant", "persona"],
     context: "global",
     onSelect({ openScreen }) {
-      openScreen({ screenId: BOTS_SCREEN });
+      openScreen({ screenId: BOTS_SCREEN, params: { resume: "1" } });
     },
   });
   client.addCommandCenterItem({

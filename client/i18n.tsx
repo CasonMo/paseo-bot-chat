@@ -2,6 +2,8 @@ import { defineTranslations, useTranslation, type PluginText } from "@getpaseo/p
 import { Fragment, type ReactNode } from "react";
 import type { RoutineSchedule } from "../shared/bot";
 import { describeCron } from "../shared/routines";
+import { ja } from "./i18n.ja";
+import { ko } from "./i18n.ko";
 
 // English source text is the key: a string without a translation stays English,
 // so new UI lands untranslated instead of broken.
@@ -1344,6 +1346,8 @@ const screenMessages = defineTranslations({
   resources: {
     en: { "Bot Chat": "Bot Chat", "Bots": "Bots", "Chat": "Chat", "Group chat": "Group chat", "Bot settings": "Bot settings", "Skills & Tools": "Skills & Tools", "Team map": "Team map", "Routines": "Routines", "New bot": "New bot", "Open Bot Chat": "Open Bot Chat" },
     "zh-CN": { "Bot Chat": "Bot Chat", "Bots": "Bot", "Chat": "聊天", "Group chat": "群聊", "Bot settings": "Bot 设置", "Skills & Tools": "技能与工具", "Team map": "团队地图", "Routines": "定时任务", "New bot": "新建 Bot", "Open Bot Chat": "打开 Bot Chat" },
+    ja: { "Bot Chat": "Bot Chat", "Bots": "ボット", "Chat": "チャット", "Group chat": "グループチャット", "Bot settings": "ボット設定", "Skills & Tools": "スキルとツール", "Team map": "チームマップ", "Routines": "ルーティン", "New bot": "新しいボット", "Open Bot Chat": "Bot Chat を開く" },
+    ko: { "Bot Chat": "Bot Chat", "Bots": "봇", "Chat": "채팅", "Group chat": "그룹 채팅", "Bot settings": "봇 설정", "Skills & Tools": "스킬 및 도구", "Team map": "팀 맵", "Routines": "루틴", "New bot": "새 봇", "Open Bot Chat": "Bot Chat 열기" },
   },
 });
 
@@ -1351,10 +1355,22 @@ const screenMessages = defineTranslations({
 export function screenTitle(title: string): PluginText {
   return title in screenMessages.resources.en ? screenMessages.message(title as never) : title;
 }
-let locale = "en";
+export type UiLocale = "en" | "zh" | "ja" | "ko";
+
+/** Paseo may pass a language tag such as `zh-CN`, `ja-JP` or `ko-KR`. */
+export function resolveLocale(tag: string): UiLocale {
+  const language = tag.trim().toLowerCase();
+  if (language.startsWith("zh")) return "zh";
+  if (language.startsWith("ja")) return "ja";
+  if (language.startsWith("ko")) return "ko";
+  return "en";
+}
+
+let locale: UiLocale = "en";
+const dictionaries: Record<Exclude<UiLocale, "en">, Record<string, string>> = { zh, ja, ko };
 
 export function t(text: string, values?: Record<string, string | number | boolean>): string {
-  const template = locale.toLocaleLowerCase().startsWith("zh") ? zh[text] ?? text : en[text] ?? text;
+  const template = locale === "en" ? en[text] ?? text : dictionaries[locale][text] ?? en[text] ?? text;
   return values ? template.replace(/\{\{(\w+)\}\}/g, (_, name: string) => String(values[name] ?? "")) : template;
 }
 
@@ -1424,6 +1440,6 @@ export function describeScheduleText(schedule: RoutineSchedule): string {
 /** Follows Paseo's language; remounts the surface so plain t() calls update too. */
 export function AppI18n({ children }: { children: ReactNode }) {
   const { locale: hostLocale } = useTranslation(screenMessages);
-  locale = hostLocale;
+  locale = resolveLocale(hostLocale);
   return <Fragment key={hostLocale}>{children}</Fragment>;
 }

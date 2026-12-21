@@ -33,8 +33,20 @@ vi.mock("@getpaseo/plugin/client", () => ({
     return {};
   },
   useSubscription: () => ({ status: "live" }),
-  useSettings: (definition: typeof botSettings) => host.ready
-    ? { status: "ready", values: definition.schema.parse(host.values ?? {}), revision: "test", save: async (next: unknown) => { host.saved.push(next); return true; }, reload: async () => {}, set: async () => {}, write: async () => {}, reset: async () => {} }
+  useSettings: (definition: { id: string; schema: { parse(input: unknown): unknown } }) => host.ready
+    ? {
+        status: "ready",
+        values: definition.schema.parse(definition.id === "bots" ? host.values ?? {} : {}),
+        revision: "test",
+        save: async (next: unknown) => {
+          if (definition.id === "bots") host.saved.push(next);
+          return true;
+        },
+        reload: async () => {},
+        set: async () => {},
+        write: async () => {},
+        reset: async () => {},
+      }
     : { status: "loading" },
   defineTranslations: (definition: { resources: unknown }) => ({ ...definition, message: (key: string) => key }),
   useTranslation: () => ({ locale: "en", t: (key: string) => key }),

@@ -1,6 +1,6 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import type { PluginScreenProps, PluginOpenScreenInput } from "@getpaseo/plugin/client";
-import { useRpc } from "@getpaseo/plugin/client";
+import { useRpc, useSettings } from "@getpaseo/plugin/client";
 import { Icon, SettingsAction, SettingsCard, useToast } from "@getpaseo/plugin/client/ui";
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -12,6 +12,7 @@ import { SelectedChat } from "./bots/SelectedChat";
 import { useTaskThreads } from "./bots/useTaskThreads";
 import { addImportedBots } from "../shared/library";
 import { agentContextsSaveRpc, groupTasksRpc, exportBotRpc, importBotRpc, importTeamRpc, legacyImportRpc } from "../shared/rpc";
+import { deviceStorage as deviceStorageSettings } from "../shared/device-storage";
 import { botFromPreset, newAdminBot, newBot } from "../shared/templates";
 import { AvatarTheme } from "./Avatar";
 import { UserAvatarProvider } from "./UserAvatar";
@@ -27,7 +28,8 @@ import { takeIntent } from "./intent";
 import { AppI18n, t } from "./i18n";
 import { LibraryView } from "./library/LibraryView";
 import { LibraryNavigation } from "./navigation";
-import { rememberStartedChat, parentScreen, teamMapScreen, type BotScreen } from "./screen-navigation";
+import { rememberStartedChat, parentScreen, startedChat, teamMapScreen, type BotScreen } from "./screen-navigation";
+import { canResumeConversation, conversationScreen, forgetLastConversation, LAST_CONVERSATION_KEY, readStoredConversation, rememberLastConversation, type LastConversation } from "./last-conversation";
 import { SettingsView } from "./SettingsView";
 import { Splash } from "./Splash";
 import { TeamMap } from "./teams/TeamMap";
@@ -109,6 +111,9 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
   const unread = useUnreadCounts(localHost);
   const queryClient = useQueryClient();
   const deviceStorage = useDeviceStorage();
+  const deviceSettings = useSettings(deviceStorageSettings);
+  const deviceSettingsReady = deviceSettings.status === "ready";
+  const deviceConversationRaw = deviceSettingsReady ? deviceSettings.values.items[LAST_CONVERSATION_KEY]?.value ?? null : null;
   const localBotHost = useBotHost(null, localHost);
   const localProviders = useProviders(localBotHost);
   const resolveHost = useHostResolver(localHost);
@@ -217,6 +222,42 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
     groupChats, openGroupChat, openThread, missingTopicLoading, missingTopicError,
     retryMissingTopic, ensureTaskThread, preserveTaskThreads,
   } = useTaskThreads({ settingsValues, latest, commit, openGroupChatId, openThreadId });
+  const selectedBot = selection ? allBots.find((bot) => bot.id === selection.botId) : undefined;
+
+  // Remember the last open room topic or private chat for Paseo's Bot Chat entry.
+  const lastConversationRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!settingsValues || preferencesOpen || libraryView) return;
+    if (selectedBot && panel.open && !openGroupChat) return;
+    let next: LastConversation | null = null;
+    if (openGroupChat && openThread) {
+      next = { kind: "room", hostId: host.id, roomId: openGroupChat.id, threadId: openThread.id, title: openGroupChat.name };
+    } else if (selectedBot && selection) {
+      const chatId = selection.chatId ?? startedChat(host.id, params.draftId);
+      if (chatId) next = { kind: "chat", hostId: host.id, botId: selectedBot.id, chatId, title: selectedBot.name || t("Chat") };
+    }
+    if (!next) return;
+    const key = JSON.stringify(next);
+    if (lastConversationRef.current === key) return;
+    lastConversationRef.current = key;
+    rememberLastConversation(deviceStorage, next);
+  }, [settingsValues, preferencesOpen, libraryView, selectedBot, selection, panel.open, openGroupChat, openThread, params.draftId, host.id, deviceStorage]);
+
+  // The command center passes resume=1; honor it once, after both stores load.
+  const resumeHandledRef = useRef(false);
+  useEffect(() => {
+    if (!openScreen || screen !== "bots" || params.resume !== "1" || resumeHandledRef.current) return;
+    if (!settingsValues || deviceSettings.status === "loading") return;
+    resumeHandledRef.current = true;
+    const saved = readStoredConversation(deviceConversationRaw, host.id);
+    if (saved && canResumeConversation(saved, settingsValues, host.id)) {
+      openScreen(conversationScreen(saved));
+      return;
+    }
+    if (saved) forgetLastConversation(deviceStorage);
+    openScreen({ screenId: "bots" });
+  }, [openScreen, screen, params.resume, settingsValues, deviceSettings.status, deviceConversationRaw, host.id, deviceStorage]);
+
   const visibleGroupChats = roomsForTab(groupChats, openTab, groups);
   const roomActions = useRoomActions({
     groupChats, cleanup,
@@ -366,7 +407,6 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
     updateUi((current) => ({ ...current, [key]: Math.round(width) }));
   };
   const library = settings.values.library ?? EMPTY_LIBRARY;
-  const selectedBot = selection ? allBots.find((bot) => bot.id === selection.botId) : undefined;
   const archivedCount = allBots.filter((bot) => bot.archived).length;
 
   const defaultProvider = () => {

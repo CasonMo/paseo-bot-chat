@@ -75,13 +75,13 @@ export function useBotsNavigation({ hostId, layout, screen, params, openScreen, 
   };
 
   const openRoom = (roomId: string, threadId: string | null, title: string) => {
-    if (routed && (screen !== "bot-room" || openGroupChatId !== roomId || openThreadId !== threadId)) {
+    if (openScreen && (screen !== "bot-room" || openGroupChatId !== roomId || openThreadId !== threadId)) {
       void flush();
       setSelection(null);
       setTeamMap(false);
       setOpenGroupChatId(roomId);
       setOpenThreadId(threadId);
-      openScreen!(roomScreen(roomId, threadId, title));
+      openScreen(roomScreen(roomId, threadId, title));
       return;
     }
     setSelection(null);

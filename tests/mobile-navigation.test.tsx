@@ -4,28 +4,35 @@ import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BotsSurface } from "../client/BotsSurface";
 import { ChatPane } from "../client/ChatPane";
+import { cacheConversation, LAST_CONVERSATION_KEY, parseLastConversation } from "../client/last-conversation";
 import { makeBot } from "./helpers";
 
-const state = vi.hoisted(() => ({
-  ready: true,
-  values: {} as Record<string, unknown>,
-  platform: "ios",
-  window: { width: 390, height: 844 },
-  toast: { error: vi.fn(), show: vi.fn() },
-  rpc: vi.fn(async () => ({ ok: true, task: null })),
-  chat: null as unknown,
-  host: { api: null, key: "local", label: "Test host", isLocal: true, online: true },
-  drafts: { get: () => null, set: () => {}, load: async () => {}, subscribe: () => () => {}, flush: async () => {} },
-  bookmarks: { bookmarks: [], savedRows: new Set<string>(), ready: true, change: vi.fn(async () => {}) },
-  api: {
+const state = vi.hoisted(() => {
+  const createApi = () => ({
     agents: {
       list: async () => ({ entries: [], pageInfo: { hasMore: false }, subscription: { release: async () => {} } }),
       subscribe: () => () => {},
       ref: () => ({ archive: async () => {}, setMetadata: async () => {}, send: async () => {} }),
     },
     providers: { snapshot: async () => ({ entries: [] }) },
-  },
-}));
+  });
+  return {
+    ready: true,
+    values: {} as Record<string, unknown>,
+    deviceItems: {} as Record<string, { value: string; updatedAt: number }>,
+    deviceRevision: 0,
+    platform: "ios",
+    window: { width: 390, height: 844 },
+    toast: { error: vi.fn(), show: vi.fn() },
+    rpc: vi.fn(async () => ({ ok: true, task: null })),
+    chat: null as unknown,
+    host: { api: null, key: "local", label: "Test host", isLocal: true, online: true },
+    drafts: { get: () => null, set: () => {}, load: async () => {}, subscribe: () => () => {}, flush: async () => {} },
+    bookmarks: { bookmarks: [], savedRows: new Set<string>(), ready: true, change: vi.fn(async () => {}) },
+    createApi,
+    api: createApi(),
+  };
+});
 
 vi.mock("@getpaseo/plugin/client", () => ({
   usePaseo: () => state.api,
@@ -40,9 +47,15 @@ vi.mock("@getpaseo/plugin/client", () => ({
     state.ready
       ? {
           status: "ready",
-          values: definition.id === "bots" ? definition.schema.parse(state.values) : definition.schema.parse({}),
-          revision: "test",
-          save: async () => true,
+          values: definition.schema.parse(definition.id === "bots" ? state.values : { items: state.deviceItems }),
+          revision: `test:${definition.id}:${state.deviceRevision}`,
+          save: async (next: unknown) => {
+            if (definition.id !== "bots") {
+              state.deviceItems = (next as { items?: Record<string, { value: string; updatedAt: number }> }).items ?? {};
+              state.deviceRevision += 1;
+            }
+            return true;
+          },
           reload: async () => {},
           reset: async () => {},
           set: async () => {},
@@ -152,7 +165,11 @@ afterEach(async () => {
   state.toast.show.mockReset();
   state.rpc.mockClear();
   state.values = {};
+  state.deviceItems = {};
+  state.deviceRevision += 1;
+  state.api = state.createApi();
   state.chat = null;
+  cacheConversation(null);
 });
 
 function chatState() {
@@ -289,5 +306,57 @@ describe("chat More menu", () => {
     });
     await act(async () => pressableByLabel("Open bot settings").props.onPress());
     expect(openScreen).toHaveBeenCalledWith(expect.objectContaining({ screenId: "bot-settings", params: expect.objectContaining({ botId: bot.id }) }));
+  });
+});
+
+describe("remembering the last conversation", () => {
+  const savePointer = (entry: unknown) => {
+    state.deviceItems = { [LAST_CONVERSATION_KEY]: { value: JSON.stringify(entry), updatedAt: 1 } };
+  };
+  const saved = () => parseLastConversation(state.deviceItems[LAST_CONVERSATION_KEY]?.value);
+
+  it("remembers an open room topic for the next entry", async () => {
+    await renderSurface({ screen: "bot-room", params: { roomId: room.id, threadId: thread.id, title: room.name }, openScreen: vi.fn() });
+    expect(saved()).toEqual({ kind: "room", hostId: "local", roomId: room.id, threadId: thread.id, title: room.name });
+  });
+
+  it("remembers an open private chat", async () => {
+    await renderSurface({ screen: "bot-chat", params: { botId: bot.id, chatId: "chat-1", title: "Chat" }, openScreen: vi.fn() });
+    expect(saved()).toEqual({ kind: "chat", hostId: "local", botId: bot.id, chatId: "chat-1", title: bot.name });
+  });
+
+  it("keeps the previous conversation while a new chat is only a draft", async () => {
+    savePointer({ kind: "room", hostId: "local", roomId: room.id, threadId: thread.id, title: room.name });
+    await renderSurface({ screen: "bot-chat", params: { botId: bot.id, draftId: "draft-1", title: bot.name }, openScreen: vi.fn() });
+    expect(saved()).toEqual({ kind: "room", hostId: "local", roomId: room.id, threadId: thread.id, title: room.name });
+  });
+
+  it("resumes the saved room from the command center", async () => {
+    savePointer({ kind: "room", hostId: "local", roomId: room.id, threadId: thread.id, title: room.name });
+    const openScreen = vi.fn();
+    await renderSurface({ screen: "bots", params: { resume: "1" }, openScreen });
+    expect(openScreen).toHaveBeenCalledWith({ screenId: "bot-room", params: { roomId: room.id, threadId: thread.id, title: room.name } });
+  });
+
+  it("resumes the saved private chat from the command center", async () => {
+    savePointer({ kind: "chat", hostId: "local", botId: bot.id, chatId: "chat-1", title: bot.name });
+    const openScreen = vi.fn();
+    await renderSurface({ screen: "bots", params: { resume: "1" }, openScreen });
+    expect(openScreen).toHaveBeenCalledWith({ screenId: "bot-chat", params: { botId: bot.id, chatId: "chat-1", title: bot.name } });
+  });
+
+  it("falls back to the list and clears a stale saved conversation", async () => {
+    savePointer({ kind: "room", hostId: "local", roomId: "missing-room", threadId: "topic-1", title: "Gone" });
+    const openScreen = vi.fn();
+    await renderSurface({ screen: "bots", params: { resume: "1" }, openScreen });
+    expect(openScreen).toHaveBeenCalledWith({ screenId: "bots" });
+    expect(saved()).toBeNull();
+  });
+
+  it("does not auto-resume when the list is opened directly", async () => {
+    savePointer({ kind: "room", hostId: "local", roomId: room.id, threadId: thread.id, title: room.name });
+    const openScreen = vi.fn();
+    await renderSurface({ screen: "bots", params: {}, openScreen });
+    expect(openScreen).not.toHaveBeenCalled();
   });
 });
