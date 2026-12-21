@@ -19,7 +19,7 @@ interface PrivateQueueInput {
   snapshotKnown: boolean;
   processing: boolean;
   directAwaiting: boolean;
-  deliver(message: Omit<QueuedMessage, "id">): Promise<void>;
+  deliver(message: { text: string; attachments: QueuedMessage["attachments"]; messageId?: string; activeTurnBehavior?: "steer" }): Promise<void>;
   focusInput(): void;
   setSendError(error: string | null): void;
   setDirectAwaiting(value: boolean): void;
@@ -37,7 +37,14 @@ export function usePrivateQueue({
   }, []);
   const [stopping, setStopping] = useState(false);
   const stopLock = useRef(false);
-  const [sendingQueueId, setSendingQueueId] = useState<string | null>(null);
+  const [sendingQueueIds, setSendingQueueIds] = useState<ReadonlySet<string>>(() => new Set());
+  const beginSending = (id: string) => setSendingQueueIds((current) => new Set(current).add(id));
+  const endSending = (id: string) => setSendingQueueIds((current) => {
+    if (!current.has(id)) return current;
+    const next = new Set(current);
+    next.delete(id);
+    return next;
+  });
   const [queueBlocked, setQueueBlocked] = useState(false);
   const [stopDialog, setStopDialog] = useState<{ turnId: string | null; permissionIds: string[] } | null>(null);
   const [priorityDialog, setPriorityDialog] = useState<{ itemId: string; kind: "steer" | "send-now" } | null>(null);
@@ -73,7 +80,7 @@ export function usePrivateQueue({
   useQueueDrain({
     queue,
     canDrain: shouldDrainQueue({
-      busy: !queueReady || !knownIdle || queuePaused || queueBlocked || dialogOpen || processing || directAwaiting,
+      busy: !queueReady || !knownIdle || queuePaused || queueBlocked || dialogOpen || processing || directAwaiting || sendingQueueIds.size > 0,
       queued: queue.length,
       inFlight: false,
       hasAgent: !!host.api && agentId !== null,
@@ -82,7 +89,7 @@ export function usePrivateQueue({
     send: async (next) => {
       const messageId = next.messageId ?? next.id;
       if (!next.messageId) updateQueuedMessage(draftKey, { ...next, messageId });
-      setSendingQueueId(next.id);
+      beginSending(next.id);
       try {
         await deliver({ text: next.text, attachments: next.attachments, messageId });
         const live = readQueuedMessages(draftKey).find((item) => item.id === next.id);
@@ -94,7 +101,7 @@ export function usePrivateQueue({
         }
         return "failed";
       } finally {
-        if (mounted.current) setSendingQueueId((current) => (current === next.id ? null : current));
+        if (mounted.current) endSending(next.id);
       }
     },
     remove: (id) => removeQueuedMessage(draftKey, id),
@@ -105,13 +112,14 @@ export function usePrivateQueue({
 
   const requestSteer = (item: QueuedMessage) => {
     if (!queue.some((entry) => entry.id === item.id)) return;
-    if (sendingQueueId === item.id) return;
+    if (sendingQueueIds.has(item.id)) return;
+    if (!queueReady) return;
     setPriorityDialog({ itemId: item.id, kind: "steer" });
   };
 
   const requestSendNow = (item: QueuedMessage) => {
     if (!queue.some((entry) => entry.id === item.id)) return;
-    if (sendingQueueId === item.id) return;
+    if (sendingQueueIds.has(item.id)) return;
     if (knownIdle) {
       prioritizeQueuedMessage(draftKey, item.id);
       resumeQueue();
@@ -120,12 +128,32 @@ export function usePrivateQueue({
     setPriorityDialog({ itemId: item.id, kind: "send-now" });
   };
 
-  const confirmPriority = () => {
+  const confirmPriority = async () => {
     const dialog = priorityDialog;
     setPriorityDialog(null);
     if (!dialog) return;
-    prioritizeQueuedMessage(draftKey, dialog.itemId);
-    if (dialog.kind === "send-now") resumeQueue();
+    if (dialog.kind === "send-now") {
+      prioritizeQueuedMessage(draftKey, dialog.itemId);
+      resumeQueue();
+      return;
+    }
+    const item = readQueuedMessages(draftKey).find((entry) => entry.id === dialog.itemId);
+    if (!item) return;
+    const messageId = item.messageId ?? item.id;
+    if (!item.messageId) updateQueuedMessage(draftKey, { ...item, messageId });
+    beginSending(item.id);
+    try {
+      await deliver({ text: item.text, attachments: item.attachments, messageId, activeTurnBehavior: "steer" });
+      removeQueuedMessage(draftKey, item.id);
+    } catch (error) {
+      if (mounted.current) {
+        setSendError(error instanceof Error && error.message ? error.message : t("Failed to send message"));
+        setQueueBlocked(true);
+      }
+    } finally {
+      if (mounted.current) endSending(item.id);
+    }
+    focusInput();
   };
 
   // ------------------------------------------------------------ stop
@@ -165,7 +193,7 @@ export function usePrivateQueue({
   };
 
   return {
-    queue, queuePaused, queueBlocked, knownIdle, canStop, dialogOpen, sendingQueueId,
+    queue, queuePaused, queueBlocked, knownIdle, canStop, dialogOpen, sendingQueueIds,
     stopDialog, stopping, requestStop, confirmStop, cancelStop: () => setStopDialog(null),
     priorityDialog, requestSteer, requestSendNow, confirmPriority, cancelPriority: () => setPriorityDialog(null),
     resumeQueue,

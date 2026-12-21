@@ -16,7 +16,7 @@ import { Avatar } from "./Avatar";
 import { GroupChatAvatar } from "./GroupChatAvatar";
 import { AttachmentPill, PendingAttachmentPill } from "./AttachmentPill";
 import { PermissionCard } from "./chat/Permission";
-import { enqueueGroupMessage, enqueueGroupMessageOnce, pauseGroupQueuedTarget, prioritizeGroupQueuedMessage, readGroupQueuedMessages, removeGroupQueuedMessage, resumeGroupQueuedTarget, updateGroupQueuedMessage, useGroupQueue, type GroupQueuedMessage } from "./chat/group-queue";
+import { enqueueGroupMessage, enqueueGroupMessageOnce, pauseGroupQueuedTarget, readGroupQueuedMessages, removeGroupQueuedMessage, resumeGroupQueuedTarget, updateGroupQueuedMessage, useGroupQueue, type GroupQueuedMessage } from "./chat/group-queue";
 import { agentHasActiveWork, shouldDrainQueue } from "./chat/composer/logic";
 import { ActionDialog } from "./chat/ActionDialog";
 import { useDraftStore } from "./chat/composer/drafts";
@@ -174,7 +174,14 @@ function RoomPane({
   const pausedMembers = useMemo(() => new Set(queued.flatMap((item) => item.pausedTargets ?? [])), [queued]);
   const isPausedNow = (botId: string) => pendingStopRef.current.has(botId) || readGroupQueuedMessages(queueKey).some((item) => item.pausedTargets?.includes(botId));
   const [blockedTargets, setBlockedTargets] = useState<Set<string>>(() => new Set());
-  const [sendingQueueId, setSendingQueueId] = useState<string | null>(null);
+  const [sendingQueueIds, setSendingQueueIds] = useState<ReadonlySet<string>>(() => new Set());
+  const beginSending = (id: string) => setSendingQueueIds((current) => new Set(current).add(id));
+  const endSending = (id: string) => setSendingQueueIds((current) => {
+    if (!current.has(id)) return current;
+    const next = new Set(current);
+    next.delete(id);
+    return next;
+  });
   const [priorityDialog, setPriorityDialog] = useState<{ itemId: string } | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const editingIdRef = useRef<string | null>(null);
@@ -381,8 +388,8 @@ function RoomPane({
       (retry && blockedTargets.has(id)) || isBotBusy(id),
   });
   const canSend = !!api && !busy && pending.length === 0 && (draft.trim().length > 0 || attachments.length > 0);
-  const send = async (message: Omit<GroupQueuedMessage, "id">, retry: boolean) => {
-    const result = await deliverRoom(message, retry);
+  const send = async (message: Omit<GroupQueuedMessage, "id">, retry: boolean, behavior: "queue" | "steer" = "queue") => {
+    const result = await deliverRoom(message, retry, behavior);
     const { failed: failedIds, deliveredIds } = result;
     if (failedIds.length || deliveredIds.length) {
       setBlockedTargets((current) => {
@@ -505,7 +512,7 @@ function RoomPane({
   };
   const editQueued = (item: { id: string; text: string; attachments: ComposerAttachment[]; quote?: QuotedMessage | null; targets?: string[] }) => {
     if (!readGroupQueuedMessages(queueKey).some((entry) => entry.id === item.id)) return;
-    if (sendingQueueId === item.id) return;
+    if (sendingQueueIds.has(item.id)) return;
     if (editingIdRef.current) syncEditing();
     editingIdRef.current = item.id;
     setEditingId(item.id);
@@ -576,15 +583,46 @@ function RoomPane({
 
   const requestPrioritize = (item: GroupQueuedMessage) => {
     if (!queued.some((entry) => entry.id === item.id)) return;
-    if (sendingQueueId === item.id) return;
+    if (sendingQueueIds.has(item.id)) return;
+    if (!queueReady) return;
     setPriorityDialog({ itemId: item.id });
   };
 
-  const confirmPriority = () => {
+  const confirmPriority = async () => {
     const dialog = priorityDialog;
     setPriorityDialog(null);
     if (!dialog) return;
-    prioritizeGroupQueuedMessage(queueKey, dialog.itemId);
+    let item = readGroupQueuedMessages(queueKey).find((entry) => entry.id === dialog.itemId);
+    if (!item) return;
+    if (!item.messageId) {
+      item = { ...item, messageId: newMessageId() };
+      updateGroupQueuedMessage(queueKey, item);
+    }
+    const { id: _id, ...payload } = item;
+    const targets = item.targets ?? entries.map((entry) => entry.bot.id);
+    const itemId = item.id;
+    beginSending(itemId);
+    try {
+      const result = await send({ ...payload, targets }, true, "steer");
+      const delivered = new Set(result.deliveredIds);
+      const current = readGroupQueuedMessages(queueKey).find((entry) => entry.id === itemId);
+      if (!current) return;
+      const remaining = (current.targets ?? entries.map((entry) => entry.bot.id)).filter((botId) => !delivered.has(botId));
+      if (remaining.length === 0) {
+        removeGroupQueuedMessage(queueKey, itemId);
+        return;
+      }
+      const { pausedTargets, ...rest } = current;
+      const remainingPaused = pausedTargets?.filter((botId) => remaining.includes(botId));
+      updateGroupQueuedMessage(queueKey, {
+        ...rest,
+        targets: remaining,
+        prompts: { ...current.prompts, ...result.prompts },
+        ...(remainingPaused?.length ? { pausedTargets: remainingPaused } : {}),
+      });
+    } finally {
+      endSending(itemId);
+    }
   };
 
   const resumeMember = (botId: string) => {
@@ -614,7 +652,7 @@ function RoomPane({
   useQueueDrain({
     queue: queued,
     canDrain: shouldDrainQueue({
-      busy: busy || !queueReady || !chatsReady || !!editingId || !!priorityDialog || pickQueued(queued) === null,
+      busy: busy || !queueReady || !chatsReady || !!editingId || !!priorityDialog || sendingQueueIds.size > 0 || pickQueued(queued) === null,
       queued: queued.length,
       inFlight: false,
       hasAgent: !!api,
@@ -627,7 +665,7 @@ function RoomPane({
         item = { ...item, messageId: newMessageId() };
         updateGroupQueuedMessage(queueKey, item);
       }
-      setSendingQueueId(item.id);
+      beginSending(item.id);
       try {
         const result = await send(item, true);
         const liveNow = readGroupQueuedMessages(queueKey).find((entry) => entry.id === item.id);
@@ -647,7 +685,7 @@ function RoomPane({
         if (result.delivered > 0) return "partial";
         return "waiting";
       } finally {
-        setSendingQueueId((current) => (current === item.id ? null : current));
+        endSending(item.id);
       }
     },
     remove: (id) => removeGroupQueuedMessage(queueKey, id),
@@ -1039,10 +1077,10 @@ function RoomPane({
                   <Text numberOfLines={2} style={{ flex: 1, minWidth: 0, fontSize: ui(13), color: colors.foregroundMuted }}>
                     {item.text || t("See the attached files.")}{waiting.length ? ` · ${t("Waiting for {{names}}", { names: waiting.join(t("list separator")) })}` : ""}
                   </Text>
-                  <Pressable accessibilityRole="button" accessibilityLabel={t("Edit queued message")} disabled={sendingQueueId === item.id} onPress={() => editQueued(item)} style={{ padding: 2, opacity: sendingQueueId === item.id ? 0.4 : 1 }}>
+                  <Pressable accessibilityRole="button" accessibilityLabel={t("Edit queued message")} disabled={sendingQueueIds.has(item.id)} onPress={() => editQueued(item)} style={{ padding: 2, opacity: sendingQueueIds.has(item.id) ? 0.4 : 1 }}>
                     <Icon name="Pencil" size={14} color={colors.foregroundMuted} />
                   </Pressable>
-                  <Pressable accessibilityRole="button" accessibilityLabel={t("Steer queued message")} disabled={sendingQueueId === item.id} onPress={() => requestPrioritize(item)} style={{ height: 28, paddingHorizontal: 8, borderRadius: 14, flexDirection: "row", alignItems: "center", gap: 4, backgroundColor: colors.surface2, opacity: sendingQueueId === item.id ? 0.4 : 1 }}>
+                  <Pressable accessibilityRole="button" accessibilityLabel={t("Steer queued message")} disabled={sendingQueueIds.has(item.id) || !queueReady} onPress={() => requestPrioritize(item)} style={{ height: 28, paddingHorizontal: 8, borderRadius: 14, flexDirection: "row", alignItems: "center", gap: 4, backgroundColor: colors.surface2, opacity: sendingQueueIds.has(item.id) || !queueReady ? 0.4 : 1 }}>
                     <Icon name="CornerUpLeft" size={12} color={colors.accent} />
                     <Text style={{ fontSize: ui(11), color: colors.accent }}>{t("Steer")}</Text>
                   </Pressable>
@@ -1128,9 +1166,9 @@ function RoomPane({
       <ActionDialog
         colors={colors}
         open={!!priorityDialog}
-        title={t("Steer after this turn?")}
-        message={t("Steering a live turn can replace it on some providers and clear a pending permission. This version only queues safely: the message moves to the front and sends after the current turn ends.")}
-        confirmLabel={t("Send after this turn")}
+        title={t("Steer this message?")}
+        message={t("The message is sent now. If a turn is running, the bot reads it at its next step; on providers that cannot steer, or when a pending permission is cleared, the current turn may be replaced.")}
+        confirmLabel={t("Steer now")}
         cancelLabel={t("Keep queued")}
         onConfirm={confirmPriority}
         onCancel={() => setPriorityDialog(null)}

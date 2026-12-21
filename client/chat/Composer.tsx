@@ -1,4 +1,4 @@
-import { queuedDelivery } from "../../shared/message-delivery";
+import { queuedDelivery, steerDelivery } from "../../shared/message-delivery";
 import type { PluginTheme } from "@getpaseo/plugin";
 import type { PaseoAgent } from "../paseo";
 import { Icon, Modal, SettingsAction, SettingsCard, SettingsRow, TextInput, useToast } from "@getpaseo/plugin/client/ui";
@@ -222,7 +222,7 @@ function ChatComposer({ colors, bot, host, agentId, running, layout, bottomInset
 
   // ------------------------------------------------------------ sending
 
-  const deliver = async (message: { text: string; attachments: ComposerAttachment[]; messageId?: string }) => {
+  const deliver = async (message: { text: string; attachments: ComposerAttachment[]; messageId?: string; activeTurnBehavior?: "steer" }) => {
     const typed = message.text.trim();
     // /learn only works where the plugin's tools are mounted (bots on this host).
     const outgoing = (agentId && host.isLocal ? expandLearn(typed) : null) ?? (typed || t("See the attached files."));
@@ -236,7 +236,7 @@ function ChatComposer({ colors, bot, host, agentId, running, layout, bottomInset
         const snapshot = await handle.refresh();
         if (!snapshot) throw new Error(t("This chat is no longer available. Start a new chat."));
         if (snapshot.agent.archivedAt) throw new Error(t("This chat is archived. Start a new chat."));
-        await handle.send(outgoing, queuedDelivery(messageId, wire));
+        await handle.send(outgoing, message.activeTurnBehavior === "steer" ? steerDelivery(messageId, wire) : queuedDelivery(messageId, wire));
       } else {
         await onStart({ text: outgoing, messageId, ...wire });
       }
@@ -276,7 +276,7 @@ function ChatComposer({ colors, bot, host, agentId, running, layout, bottomInset
   };
 
   const {
-    queue, queuePaused, queueBlocked, knownIdle, canStop, dialogOpen, sendingQueueId,
+    queue, queuePaused, queueBlocked, knownIdle, canStop, dialogOpen, sendingQueueIds,
     stopDialog, stopping, requestStop, confirmStop, cancelStop, priorityDialog,
     requestSteer, requestSendNow, confirmPriority, cancelPriority, resumeQueue, canSendDirect,
   } = usePrivateQueue({
@@ -306,7 +306,7 @@ function ChatComposer({ colors, bot, host, agentId, running, layout, bottomInset
   const handledByKeyDown = useRef(false);
 
   const editQueued = (item: QueuedMessage) => {
-    if (sendingQueueId === item.id) return;
+    if (sendingQueueIds.has(item.id)) return;
     if (!takeQueuedMessage(draftKey, item.id)) return;
     updateText(item.text);
     updateAttachments(() => item.attachments);
@@ -415,7 +415,7 @@ function ChatComposer({ colors, bot, host, agentId, running, layout, bottomInset
               </View>
             ) : null}
             {queue.map((item) => (
-              <QueuedRow key={item.id} colors={colors} item={item} busy={sendingQueueId === item.id} onEdit={() => editQueued(item)} onSteer={() => requestSteer(item)} onSendNow={() => requestSendNow(item)} />
+              <QueuedRow key={item.id} colors={colors} item={item} busy={sendingQueueIds.has(item.id)} onEdit={() => editQueued(item)} onSteer={() => requestSteer(item)} onSendNow={() => requestSendNow(item)} />
             ))}
           </View>
         ) : null}
@@ -547,11 +547,11 @@ function ChatComposer({ colors, bot, host, agentId, running, layout, bottomInset
       <ActionDialog
         colors={colors}
         open={!!priorityDialog}
-        title={t(priorityDialog?.kind === "send-now" ? "Send after this turn?" : "Steer after this turn?")}
+        title={t(priorityDialog?.kind === "send-now" ? "Send after this turn?" : "Steer this message?")}
         message={t(priorityDialog?.kind === "send-now"
           ? "The bot is still working. Sending now can't safely interrupt the current turn; the message moves to the front and sends after this turn ends."
-          : "Steering a live turn can replace it on some providers and clear a pending permission. This version only queues safely: the message moves to the front and sends after the current turn ends.")}
-        confirmLabel={t("Send after this turn")}
+          : "The message is sent now. If a turn is running, the bot reads it at its next step; on providers that cannot steer, or when a pending permission is cleared, the current turn may be replaced.")}
+        confirmLabel={t(priorityDialog?.kind === "send-now" ? "Send after this turn" : "Steer now")}
         cancelLabel={t("Keep queued")}
         onConfirm={confirmPriority}
         onCancel={cancelPriority}

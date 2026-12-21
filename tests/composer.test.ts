@@ -1,4 +1,4 @@
-import { queuedDelivery } from "../shared/message-delivery";
+import { queuedDelivery, steerDelivery } from "../shared/message-delivery";
 import { describe, expect, it } from "vitest";
 import type { ComposerAttachment } from "../shared/attachments";
 import {
@@ -35,6 +35,12 @@ describe("send behaviour", () => {
     expect(queuedDelivery()).toEqual({ activeTurnBehavior: "queue" });
     const images = [{ data: "AAAA", mimeType: "image/png" }];
     expect(queuedDelivery("demo", { images })).toEqual({ activeTurnBehavior: "queue", messageId: "demo", images });
+  });
+
+  it("keeps steer as an explicitly separate delivery behavior", () => {
+    expect(steerDelivery()).toEqual({ activeTurnBehavior: "steer" });
+    const images = [{ data: "AAAA", mimeType: "image/png" }];
+    expect(steerDelivery("demo", { images })).toEqual({ activeTurnBehavior: "steer", messageId: "demo", images });
   });
 
   it("labels the submit button without ever offering to interrupt", () => {

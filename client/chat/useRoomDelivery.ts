@@ -6,7 +6,7 @@ import { GROUP_CHAT_LABEL, GROUP_THREAD_LABEL, TEAM_CONTEXT_METADATA, type Bot, 
 import { startBotChat } from "../../shared/chat";
 import { addressedBotIds, groupPrompt, groupSystemPrompt, mentionedBotIds, type GroupHistoryMessage } from "../../shared/group-chat";
 import type { GroupTask } from "../../shared/group-tasks";
-import { queuedDelivery } from "../../shared/message-delivery";
+import { queuedDelivery, steerDelivery } from "../../shared/message-delivery";
 import { ensureBotHomeRpc, mountRpc, systemPromptRpc } from "../../shared/rpc";
 import { newUuid } from "../../shared/uuid";
 import { t } from "../i18n";
@@ -68,14 +68,15 @@ export function useRoomDelivery({
     });
   };
 
-  const send = async (payload: Omit<GroupQueuedMessage, "id">, retry: boolean) => {
+  const send = async (payload: Omit<GroupQueuedMessage, "id">, retry: boolean, behavior: "queue" | "steer" = "queue") => {
     const { attachments: files, quote } = payload;
     const text = payload.text.trim();
+    const steering = behavior === "steer";
     const empty = {
       ok: false, failed: [], deferred: [], delivered: 0, deliveredIds: [],
       messageId: payload.messageId ?? "", prompts: payload.prompts ?? {}, targets: [],
     };
-    if (!api || busy || (!text && files.length === 0)) return empty;
+    if (!api || (!steering && busy) || (!text && files.length === 0)) return empty;
     const typed = text || t("See the attached files.");
     const outgoing = `${quote ? quotePrefix(quote) : ""}${typed}`;
     const members = entries.map((entry) => ({ botId: entry.bot.id, name: entry.bot.name }));
@@ -85,8 +86,8 @@ export function useRoomDelivery({
     const audience = entries.filter((entry) => addressed.has(entry.bot.id));
     const audienceIds = audience.map((entry) => entry.bot.id);
     const missingTargets = [...addressed].filter((id) => !audienceIds.includes(id));
-    if (!retry) for (const botId of audienceIds) submittingTargetsRef.current.add(botId);
-    setBusy(true);
+    if (!retry && !steering) for (const botId of audienceIds) submittingTargetsRef.current.add(botId);
+    if (!steering) setBusy(true);
     try {
       const messageId = payload.messageId ?? newMessageId();
       const wire = toWire(files);
@@ -97,13 +98,15 @@ export function useRoomDelivery({
       const deliveredIds: string[] = [];
       const prompts = { ...payload.prompts };
       // A new message joins the tail of each member's existing backlog instead of jumping ahead.
-      const backlogTargets = retry ? null : new Set(readGroupQueuedMessages(queueKey).flatMap((item) => item.targets ?? entries.map((entry) => entry.bot.id)));
-      const deferred = [
-        ...missingTargets,
-        ...audience
-          .filter((entry) => cannotSend(entry.bot.id, retry) || backlogTargets?.has(entry.bot.id))
-          .map((entry) => entry.bot.id),
-      ];
+      const backlogTargets = retry || steering ? null : new Set(readGroupQueuedMessages(queueKey).flatMap((item) => item.targets ?? entries.map((entry) => entry.bot.id)));
+      const deferred = steering
+        ? missingTargets
+        : [
+            ...missingTargets,
+            ...audience
+              .filter((entry) => cannotSend(entry.bot.id, retry) || backlogTargets?.has(entry.bot.id))
+              .map((entry) => entry.bot.id),
+          ];
       const deferredSet = new Set(deferred);
       const sending = audience.filter((entry) => !deferredSet.has(entry.bot.id));
       const recipients = mentioned.length ? audience.map((entry) => entry.bot.name) : undefined;
@@ -120,7 +123,7 @@ export function useRoomDelivery({
             const prompt = prompts[entry.bot.id]!;
             const agentId = threads.current[entry.bot.id] ?? entry.member.agentId;
             if (agentId) {
-              await api.agents.ref(agentId).send(prompt, queuedDelivery(messageId, wire));
+              await api.agents.ref(agentId).send(prompt, steering ? steerDelivery(messageId, wire) : queuedDelivery(messageId, wire));
             } else created[entry.bot.id] = await startMember(entry, prompt, outgoing, messageId, wire);
             deliveredIds.push(entry.bot.id);
           } catch (error) {
@@ -143,8 +146,8 @@ export function useRoomDelivery({
         failed: failedIds, deferred, delivered: deliveredIds.length, deliveredIds, messageId, prompts, targets: audienceIds,
       };
     } finally {
-      if (!retry) for (const botId of audienceIds) submittingTargetsRef.current.delete(botId);
-      setBusy(false);
+      if (!retry && !steering) for (const botId of audienceIds) submittingTargetsRef.current.delete(botId);
+      if (!steering) setBusy(false);
     }
   };
   return { send, busy, submittingTargetsRef };

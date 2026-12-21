@@ -520,7 +520,7 @@ describe("private composer queue safety", () => {
 });
 
 describe("private Steer, Send now and Stop dialogs", () => {
-  it("only prioritizes a Steer after the explicit risk dialog and never sends a human steer", async () => {
+  it("sends a human steer only after the explicit confirmation dialog", async () => {
     const { agentId, draftKey, handle } = await mountComposer();
     await type("first");
     await pressEnter();
@@ -534,19 +534,34 @@ describe("private Steer, Send now and Stop dialogs", () => {
     expect(handle.send).not.toHaveBeenCalled();
     expect(allText()).toContain("替换当前轮次");
     expect(allText()).toContain("权限");
-    expect(allText()).toContain("本轮结束后优先发送");
+    expect(allText()).toContain("立即引导");
     expect(allText()).toContain("保留排队");
     await press("保留排队");
     expect(readQueuedMessages(draftKey).map((entry) => entry.text)).toEqual(["first", "second"]);
 
     await act(async () => { byLabel("引导这条排队消息")[1]!.props.onPress(); });
     await advance(50);
-    await press("本轮结束后优先发送");
-    expect(handle.send).not.toHaveBeenCalled();
-    expect(readQueuedMessages(draftKey).map((entry) => entry.text)).toEqual(["second", "first"]);
-    const steerCalls = handle.send.mock.calls.filter((call: unknown[]) => (call[1] as { activeTurnBehavior?: string } | undefined)?.activeTurnBehavior === "steer");
-    expect(steerCalls).toHaveLength(0);
+    await press("立即引导");
+    expect(handle.send).toHaveBeenCalledTimes(1);
+    expect(handle.send.mock.calls[0]![0]).toContain("second");
+    expect(handle.send.mock.calls[0]![1]).toMatchObject({ activeTurnBehavior: "steer", messageId: expect.any(String) });
+    expect(handle.send.mock.calls[0]![1]).not.toHaveProperty("sourceAgentId");
+    expect(readQueuedMessages(draftKey).map((entry) => entry.text)).toEqual(["first"]);
     expect(ui.agents[agentId]!.status).toBe("running");
+  });
+
+  it("keeps a queued message when a confirmed steer fails", async () => {
+    const { draftKey, handle } = await mountComposer();
+    await type("first");
+    await pressEnter();
+    handle.send.mockRejectedValueOnce(new Error("offline"));
+    await act(async () => { byLabel("引导这条排队消息")[0]!.props.onPress(); });
+    await advance(50);
+    await press("立即引导");
+    expect(handle.send).toHaveBeenCalledTimes(1);
+    expect(handle.send.mock.calls[0]![1]).toMatchObject({ activeTurnBehavior: "steer" });
+    expect(readQueuedMessages(draftKey).map((entry) => entry.text)).toEqual(["first"]);
+    expect(allText()).toContain("offline");
   });
 
   it("makes Send now safe while busy and resumes the queue when idle", async () => {
@@ -727,6 +742,34 @@ describe("private Steer, Send now and Stop dialogs", () => {
     expect(readQueuedMessages(draftKey).map((entry) => entry.text)).toEqual(["second"]);
   });
 
+  it("keeps an in-flight row locked while another row is steered", async () => {
+    const { bot, agentId, draftKey, handle } = await mountComposer();
+    await type("first");
+    await pressEnter();
+    await type("second");
+    await pressEnter();
+    let confirm!: () => void;
+    handle.send.mockImplementationOnce(() => new Promise<void>((resolve) => { confirm = resolve; }));
+    ui.agents[agentId] = { status: "idle", activeTurn: null, pendingPermissions: [] };
+    await rerenderComposer(bot, agentId);
+    await advance(50);
+    expect(handle.send).toHaveBeenCalledTimes(1);
+    expect(readQueuedMessages(draftKey).map((entry) => entry.text)).toEqual(["first", "second"]);
+
+    await press("引导这条排队消息", 1);
+    await press("立即引导");
+    expect(handle.send).toHaveBeenCalledTimes(2);
+    expect(handle.send.mock.calls[1]![1]).toMatchObject({ activeTurnBehavior: "steer" });
+    expect(readQueuedMessages(draftKey).map((entry) => entry.text)).toEqual(["first"]);
+
+    await press("编辑排队消息", 0);
+    expect(input().props.value).toBe("");
+
+    await act(async () => { confirm(); await Promise.resolve(); });
+    await advance(100);
+    expect(readQueuedMessages(draftKey)).toHaveLength(0);
+  });
+
   it("waits for the host queue snapshot before draining a cached queue after remount", async () => {
     const bot = makeBot({ id: `bot-${serial}`, name: "Inbox" });
     const agentId = `agent-${serial}`;
@@ -862,7 +905,7 @@ describe("group room queue safety", () => {
     expect(readGroupQueuedMessages(room.queueKey)).toHaveLength(0);
   });
 
-  it("explains why room Steer only prioritizes and never sends a human steer", async () => {
+  it("sends a room steer only after the explicit confirmation dialog", async () => {
     const room = await mountRoom({ running: ["Alice"] });
     await type("@Alice first");
     await pressEnter();
@@ -877,17 +920,12 @@ describe("group room queue safety", () => {
     expect(readGroupQueuedMessages(room.queueKey).map((item) => item.text)).toEqual(["@Alice first", "@Alice second"]);
     await act(async () => { byLabel("引导这条排队消息")[1]!.props.onPress(); });
     await advance(50);
-    await press("本轮结束后优先发送");
-    expect(room.handleAlice.send).not.toHaveBeenCalled();
-    expect(readGroupQueuedMessages(room.queueKey).map((item) => item.text)).toEqual(["@Alice second", "@Alice first"]);
-
-    ui.agents[room.agentAlice] = { status: "idle", activeTurn: null, pendingPermissions: [] };
-    await room.rerender();
-    await advance(800);
+    await press("立即引导");
     expect(room.handleAlice.send).toHaveBeenCalledTimes(1);
     expect(room.handleAlice.send.mock.calls[0]![0]).toContain("@Alice second");
-    expect(room.handleAlice.send.mock.calls[0]![1]).toMatchObject({ activeTurnBehavior: "queue" });
+    expect(room.handleAlice.send.mock.calls[0]![1]).toMatchObject({ activeTurnBehavior: "steer", messageId: expect.any(String) });
     expect(room.handleAlice.send.mock.calls[0]![1]).not.toHaveProperty("sourceAgentId");
+    expect(readGroupQueuedMessages(room.queueKey).map((item) => item.text)).toEqual(["@Alice first"]);
   });
 
   it("shows Stop for an active member before any reply row exists", async () => {
@@ -1279,6 +1317,35 @@ describe("group room queue safety", () => {
     await act(async () => { confirm(); await Promise.resolve(); });
     await advance(100);
     expect(readGroupQueuedMessages(room.queueKey).map((entry) => entry.text)).toEqual(["@Alice second"]);
+  });
+
+  it("keeps an in-flight room row locked while another row is steered", async () => {
+    const room = await mountRoom({ running: ["Alice"] });
+    await type("@Alice first");
+    await pressEnter();
+    await type("@Alice second");
+    await pressEnter();
+    let confirm!: () => void;
+    room.handleAlice.send.mockImplementationOnce(() => new Promise<void>((resolve) => { confirm = resolve; }));
+    ui.agents[room.agentAlice] = { status: "idle", activeTurn: null, pendingPermissions: [] };
+    await room.rerender();
+    await advance(50);
+    expect(room.handleAlice.send).toHaveBeenCalledTimes(1);
+    expect(readGroupQueuedMessages(room.queueKey).map((entry) => entry.text)).toEqual(["@Alice first", "@Alice second"]);
+
+    await act(async () => { byLabel("引导这条排队消息")[1]!.props.onPress(); });
+    await advance(50);
+    await press("立即引导");
+    expect(room.handleAlice.send).toHaveBeenCalledTimes(2);
+    expect(room.handleAlice.send.mock.calls[1]![1]).toMatchObject({ activeTurnBehavior: "steer" });
+    expect(readGroupQueuedMessages(room.queueKey).map((entry) => entry.text)).toEqual(["@Alice first"]);
+
+    await press("编辑排队消息", 0);
+    expect(input().props.value).toBe("");
+
+    await act(async () => { confirm(); await Promise.resolve(); });
+    await advance(800);
+    expect(readGroupQueuedMessages(room.queueKey)).toHaveLength(0);
   });
 
   it("waits for the host queue snapshot before draining a cached member queue after remount", async () => {

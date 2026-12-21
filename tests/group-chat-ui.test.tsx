@@ -514,7 +514,7 @@ describe("group chat pane", () => {
     expect(text).toContain("第二条排队");
   });
 
-  it("explains why steering only prioritizes and never sends a human steer", async () => {
+  it("sends a room steer only after the explicit confirmation dialog", async () => {
     uiState.running = true;
     const send = vi.fn(async (_prompt: string, _options: unknown) => undefined);
     uiState.api = { agents: { ref: () => ({ send }) } };
@@ -534,6 +534,7 @@ describe("group chat pane", () => {
     await act(async () => {
       root = create(<AppI18n><GroupChatPane {...props} /></AppI18n>);
     });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
     await act(async () => root!.root.findByType("TextInput" as never).props.onChangeText("第一条引导"));
     await act(async () => root!.root.findByType("TextInput" as never).props.onKeyPress({ nativeEvent: { key: "Enter" }, preventDefault: vi.fn() }));
     await act(async () => root!.root.findByType("TextInput" as never).props.onChangeText("第二条保留"));
@@ -545,24 +546,22 @@ describe("group chat pane", () => {
     const text = root!.root.findAllByType("Text" as never).map((node) => node.props.children).flat().join(" ");
     expect(text).toContain("替换当前轮次");
     expect(text).toContain("权限");
-    expect(text).toContain("本轮结束后优先发送");
+    expect(text).toContain("立即引导");
     expect(text).toContain("保留排队");
     const cancel = root!.root.findAll((node) => node.props.accessibilityLabel === "保留排队")[0];
     await act(async () => cancel!.props.onPress());
     expect(readGroupQueuedMessages("room-1:thread-1").map((entry) => entry.text)).toEqual(["第一条引导", "第二条保留"]);
     const steerAgain = root!.root.findAll((node) => node.props.accessibilityLabel === "引导这条排队消息")[1]!;
     await act(async () => steerAgain.props.onPress());
-    const confirm = root!.root.findAll((node) => node.props.accessibilityLabel === "本轮结束后优先发送")[0];
+    const confirm = root!.root.findAll((node) => node.props.accessibilityLabel === "立即引导")[0];
     await act(async () => confirm!.props.onPress());
-    expect(send).not.toHaveBeenCalled();
-    expect(readGroupQueuedMessages("room-1:thread-1").map((entry) => entry.text)).toEqual(["第二条保留", "第一条引导"]);
-    uiState.running = false;
-    await act(async () => { root!.update(<AppI18n><GroupChatPane {...props} /></AppI18n>); });
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 100)); });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
     expect(send).toHaveBeenCalledTimes(1);
     expect(send.mock.calls[0]![0]).toContain("第二条保留");
-    expect(send.mock.calls[0]![1]).toMatchObject({ activeTurnBehavior: "queue" });
+    expect(send.mock.calls[0]![1]).toMatchObject({ activeTurnBehavior: "steer", messageId: "m-1" });
     expect(send.mock.calls[0]![1]).not.toHaveProperty("sourceAgentId");
+    expect(readGroupQueuedMessages("room-1:thread-1").map((entry) => entry.text)).toEqual(["第一条引导"]);
+    uiState.running = false;
   });
 
   it("sends to idle bots and queues only the busy ones", async () => {
