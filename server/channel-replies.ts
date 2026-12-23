@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { join } from "node:path";
 import { z } from "zod";
 import { lastTurn } from "../shared/activity";
@@ -10,6 +11,7 @@ import { findTurnEntries, readRecentWholeTurns, turnMessageIds, type TimelineCur
 const RETENTION_MS = 24 * 3600_000;
 const Route = z.object({
   platform: ChannelPlatformSchema,
+  revision: z.string().uuid().optional(),
   account: z.string(),
   externalChatId: z.string(),
   agentId: z.string(),
@@ -22,6 +24,7 @@ export type ReplyRoute = z.infer<typeof Route>;
 const RecordSchema = Route.extend({
   createdAt: z.number(),
   settled: z.boolean(),
+  submitted: z.boolean().optional(),
   turnId: z.string().optional(),
   outcome: z.enum(["completed", "failed", "canceled"]).optional(),
 });
@@ -33,7 +36,7 @@ const journal = jsonStore<ReplyRecord[]>(
 );
 
 function key(route: ReplyRoute): string {
-  return JSON.stringify([route.recipient ?? route.agentId, route.messageId, route.platform, route.account, route.externalChatId]);
+  return JSON.stringify([route.recipient ?? route.agentId, route.messageId, route.platform, route.account, route.externalChatId, route.revision]);
 }
 
 function belongsTo(entries: TurnEntry[], messageId: string) {
@@ -52,8 +55,9 @@ export class ChannelReplies {
 
   constructor(private readonly host: BotsHost, private readonly send: (route: ReplyRoute, text: string) => Promise<void>) {}
 
-  async start() {
-    for (const entry of await this.prune()) {
+  async start(telegramRevision?: string) {
+    const stale = (route: ReplyRoute) => route.platform === "telegram" && (!telegramRevision || telegramRevision !== route.revision);
+    for (const entry of await this.prune(stale)) {
       if (!entry.settled) this.pending.set(key(entry), entry);
     }
     this.timer = setInterval(() => this.retry(), 30_000);
@@ -83,7 +87,7 @@ export class ChannelReplies {
   }
 
   async forget(platform: ReplyRoute["platform"], account: string) {
-    const matches = (route: ReplyRoute) => route.platform === platform && route.account === account;
+    const matches = (route: ReplyRoute) => route.platform === platform && (platform === "telegram" || route.account === account);
     await this.prune(matches);
     for (const [id, entry] of this.pending) if (matches(entry)) this.remove(id);
   }
@@ -123,19 +127,31 @@ export class ChannelReplies {
 
   /** Reserve before sending. Only the primary recipient owns the inbound
    * reply stream. Other room members reply using the saved channel route. */
-  async reserve(route: ReplyRoute, primary = false): Promise<boolean> {
+  async reserve(route: ReplyRoute, primary = false, valid?: () => boolean): Promise<boolean> {
     const id = key(route);
-    const entry = RecordSchema.parse({ ...route, createdAt: Date.now(), settled: false });
+    const entry = RecordSchema.parse({ ...route, createdAt: Date.now(), settled: false, submitted: route.revision && valid ? false : undefined });
     const created = await journal.update((current) => {
+      if (valid && !valid()) return { result: false };
       const recent = current.filter((record) => record.createdAt > entry.createdAt - RETENTION_MS);
-      if (recent.some((record) => key(record) === id)) return { result: false };
+      const previous = recent.find((record) => key(record) === id);
+      if (previous) {
+        if (previous.submitted !== false || previous.turnId || previous.settled || previous.agentId !== route.agentId || this.waiting.has(id)) return { result: false };
+        return { result: true };
+      }
       return { next: [...recent, entry], result: true };
     });
     if (created) {
-      this.pending.set(id, entry);
+      if (!this.pending.has(id)) this.pending.set(id, entry);
       if (primary) this.waiting.add(id);
     }
     return created;
+  }
+
+  async submitted(route: ReplyRoute): Promise<void> {
+    const entry = this.pending.get(key(route));
+    if (entry?.submitted !== false) return;
+    entry.submitted = true;
+    await this.save(entry);
   }
 
   /** Only inherit the route of one known parent prompt. */
@@ -146,8 +162,8 @@ export class ChannelReplies {
       record.createdAt > Date.now() - RETENTION_MS,
     );
     if (!parent) return;
-    const { platform, account, externalChatId } = parent;
-    await this.reserve({ platform, account, externalChatId, agentId, messageId, memberName, skipExplicit: true });
+    const { platform, account, externalChatId, revision } = parent;
+    await this.reserve({ platform, account, externalChatId, revision, agentId, messageId, memberName, skipExplicit: true });
   }
 
   release(route: ReplyRoute) {
@@ -209,8 +225,8 @@ export class ChannelReplies {
     const entries = exact ?? await this.lookup(entry);
     if (!entries || this.pending.get(key(entry)) !== entry) return false;
     const last = lastTurn(entries.map(({ item }) => item));
-    const text = entry.outcome === "failed" ? "任务执行失败，请在 Paseo 中查看。"
-      : entry.outcome === "canceled" ? "任务已停止。" : last.reply.trim();
+    const text = entry.outcome === "failed" ? t("Task failed. Check Paseo for details.")
+      : entry.outcome === "canceled" ? t("Task stopped.") : last.reply.trim();
     const explicit = entry.skipExplicit && last.tools.includes("bots/send_external_message");
     if (!explicit) {
       if (!text) return false;

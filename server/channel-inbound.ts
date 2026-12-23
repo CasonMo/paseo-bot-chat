@@ -2,6 +2,8 @@
 export interface ChannelInbound {
   /** Platform message id, used for de-duplication. */
   id: string;
+  valid?(): boolean;
+  invalidateMenu?(): void;
   /** Platform conversation id: a WeCom chat id or a Feishu chat id. */
   conversationId: string;
   text: string;
@@ -25,6 +27,8 @@ export interface ChannelMenu {
 
 /** One button clicked in a platform card. */
 export interface ChannelCardAction {
+  revision?: string;
+  valid?(): boolean;
   id: string;
   conversationId: string;
   actionKey: string;

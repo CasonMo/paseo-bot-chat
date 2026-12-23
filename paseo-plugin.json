@@ -1,7 +1,7 @@
 {
   "id": "paseo-bot-chat",
   "name": "Bot Chat",
-  "description": "Personal bots, teams and shared rooms for Paseo. Chat in private or room topics, run and track room tasks, connect WeCom and Feishu, and manage memory, routines, skills and tools.",
+  "description": "Personal bots, teams and shared rooms for Paseo. Chat in private or room topics, run and track room tasks, connect WeCom, Feishu and access-controlled Telegram, and manage memory, routines, skills and tools.",
   "icon": "assets/icon.png",
   "media": [
     "assets/screenshots/identity.png",
@@ -13,15 +13,15 @@
   "translations": {
     "zh-CN": {
       "name": "Bot Chat",
-      "description": "在 Paseo 中管理个人 Bot、团队与协作群聊。支持私聊与群聊话题、派发并跟踪群任务、连接企微和飞书，并集中管理记忆、定时任务、技能与工具。"
+      "description": "在 Paseo 中管理个人 Bot、团队与协作群聊。支持私聊与群聊话题、派发并跟踪群任务、连接企微、飞书和带授权名单的 Telegram，并集中管理记忆、定时任务、技能与工具。"
     },
     "ja": {
       "name": "Bot Chat",
-      "description": "Paseo でパーソナルボット、チーム、共有グループチャットを。プライベートチャットやグループチャットのトピックで会話し、グループタスクを実行・追跡し、WeCom や Feishu と連携して、メモリ、ルーティン、スキル、ツールを管理できます。"
+      "description": "Paseo でパーソナルボット、チーム、共有グループチャットを。プライベートチャットやグループチャットのトピックで会話し、グループタスクを実行・追跡し、WeCom、Feishu、許可リスト付き Telegram と連携して、メモリ、ルーティン、スキル、ツールを管理できます。"
     },
     "ko": {
       "name": "Bot Chat",
-      "description": "Paseo용 개인 봇, 팀, 공유 그룹 채팅. 비공개 채팅이나 그룹 채팅 토픽에서 대화하고, 그룹 작업을 실행·추적하며, WeCom과 Feishu를 연결하고, 메모리, 루틴, 스킬, 도구를 관리하세요."
+      "description": "Paseo용 개인 봇, 팀, 공유 그룹 채팅. 비공개 채팅이나 그룹 채팅 토픽에서 대화하고, 그룹 작업을 실행·추적하며, WeCom, Feishu, 허용 목록 기반 Telegram을 연결하고, 메모리, 루틴, 스킬, 도구를 관리하세요."
     }
   },
   "build": [

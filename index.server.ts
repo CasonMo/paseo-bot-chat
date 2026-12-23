@@ -33,6 +33,7 @@ import { BOT_TOOLS } from "./server/tools";
 import { saveUpload } from "./server/uploads";
 import { botSettings, EMPTY_LIBRARY, type Bot, type GroupChat } from "./shared/bot";
 import { shellCommand } from "./shared/commands";
+import { getLocale, reportInitialLocale } from "./server/i18n";
 import { channelRemoveRpc, channelSaveRpc, channelStatusRpc, channelTestRpc } from "./shared/channels";
 import {
   commandAllowRpc,
@@ -162,14 +163,15 @@ export default function contribute(server: PluginServerContext) {
   // Every handler and hook receives the plugin's Paseo API; features that start chats need it.
   const attach = ({ paseo }: PluginHandlerContext) => host.attach(paseo);
 
-  server.handle(helloRpc, (_input, context) => {
+  server.handle(helloRpc, ({ locale }, context) => {
+    if (locale) reportInitialLocale(locale);
     attach(context);
     return { scheduler: scheduler.running };
   });
-  server.handle(channelStatusRpc, async () => ({ bindings: await channels.statuses() }));
+  server.handle(channelStatusRpc, async () => ({ bindings: await channels.statuses(), locale: getLocale() }));
   server.handle(channelSaveRpc, (input) => channels.save(input));
   server.handle(channelRemoveRpc, ({ targetKind, targetId, platform }) => channels.remove(targetKind, targetId, platform));
-  server.handle(channelTestRpc, ({ targetKind, targetId }) => channels.test(targetKind, targetId));
+  server.handle(channelTestRpc, ({ targetKind, targetId, platform }) => channels.test(targetKind, targetId, platform));
   server.handle(ensureBotHomeRpc, (input, context) => {
     attach(context);
     return ensureBotHome(input);

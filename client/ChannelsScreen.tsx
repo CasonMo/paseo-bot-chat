@@ -4,7 +4,7 @@ import { ChannelsSection } from "./panel/ChannelsSection";
 import { t } from "./i18n";
 import { BackBar, PAGE_STYLE, PageTitle } from "./library/parts";
 
-/** Installation-wide WeCom and Feishu connections. */
+/** Installation-wide WeCom, Feishu, and Telegram connections. */
 export function ChannelsScreen({ colors, bottomInset, onBack }: { colors: PluginSurfaceProps["theme"]["colors"]; bottomInset: number; onBack(): void }) {
   return (
     <View style={{ flex: 1, backgroundColor: colors.surface0 }}>

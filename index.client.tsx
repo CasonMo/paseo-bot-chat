@@ -57,7 +57,7 @@ function registerBotScreen(client: PluginClientContext, definition: typeof BOT_S
 
 export default function contribute(client: PluginClientContext) {
   // Hands the daemon side its Paseo API so bot routines can run.
-  void client.rpc(helloRpc, {}).catch(() => {});
+  void client.rpc(helloRpc, { locale: client.i18n?.locale }).catch(() => {});
   const removeTooltips = installTooltips();
   for (const screen of BOT_SCREENS) {
     registerBotScreen(client, screen);

@@ -42,7 +42,7 @@ export const legacyImportRpc = defineRpc({
 /** Sent by the app on start so the daemon side can run routines. */
 export const helloRpc = defineRpc({
   name: "bots.hello",
-  input: z.object({}),
+  input: z.object({ locale: z.string().min(1).max(35).optional() }),
   output: z.object({ scheduler: z.boolean() }),
 });
 

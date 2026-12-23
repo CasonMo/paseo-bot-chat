@@ -1,15 +1,18 @@
-# External chat (WeCom and Feishu)
+# External chat (WeCom, Feishu, and Telegram)
 
-Bot Chat can host a WeCom intelligent robot or a Feishu app bot directly from
-the plugin server. There is no separate bridge process and no `.env` per agent.
+Bot Chat can host a WeCom intelligent robot, a Feishu app bot, or a Telegram
+bot directly from the plugin server. There is no separate bridge process and no
+`.env` per agent.
+
+The Telegram adapter, external message translations and IPv4 support build on the community contribution in PR #1.
 
 ## Configure
 
-Open **Bot Chat settings → External chat**. Bind **one WeCom intelligent robot
-and one Feishu app for the whole installation**. `/topics` lists every bot's
-private chats and every room topic; a room topic answers through its lead (or
-first active member). Old per-bot and per-room bindings are migrated to the
-global binding on startup.
+Open **Bot Chat settings → External chat**. Bind **one WeCom intelligent robot,
+one Feishu app, and one Telegram bot for the whole installation**. `/topics`
+lists every bot's private chats and every room topic; a room topic answers
+through its lead (or first active member). Old per-bot and per-room bindings are
+migrated to the global binding on startup.
 
 Credentials live in `~/.paseo/plugin-data/paseo-bot-chat/channels.json` with
 mode 0600; they are never written to `bots.json`, exports or settings RPC
@@ -17,7 +20,46 @@ responses.
 
 For Feishu, enable the bot capability and subscribe to events in **long
 connection** mode in the developer console. For WeCom, add the intelligent robot
-to the group and @ it.
+to the group and @ it. For Telegram, create a bot with `@BotFather`, paste its bot token into the global
+binding, and save. Telegram uses Bot API **long polling** (`getUpdates`) with
+no public webhook endpoint; in Telegram groups, address the bot by `@`
+mentioning its username, sending a supported slash command, or replying to a
+message from the bot. Other slash commands and filesystem paths alone do not
+address it. **Test connection** restarts only the selected platform.
+
+## Telegram access
+
+Access is denied by default. Under **Allowed senders**, enter the complete list
+of trusted numeric Telegram user IDs for private chats. For groups, approve each
+sender separately using a negative group ID, a colon and a positive user ID.
+For example, `12345678, -10012345678:12345678` allows one private chat and the
+same sender in one group. Up to 100 entries are supported. Confirm the change
+in Paseo, then send `/help`. A successful connection alone grants no access.
+
+**Only allow trusted people.** They can list private topics, see recent turns,
+start work and receive future notifications. Everyone in an approved group can
+read the bot's replies and topic names, but Telegram group switch confirmations omit history. Prefer private chats. Telegram
+privacy mode may require an explicit command or a reply to the bot in groups.
+
+If an older setup contains several Telegram bindings, polling is disabled for
+Telegram only. Use **Remove Telegram** to confirm clearing all conflicting
+connections, then save one global bot. Changing access also rotates the owner
+label, so chats created under a prior authorization are not automatically shared.
+
+A blank list keeps existing access when reusing the saved token. Replacing the
+token without a list blocks everyone. To revoke all access, remove Telegram.
+Changing either the list or the token clears Telegram selections, subscriptions
+and pending deliveries. This does not cancel work already submitted to Paseo. Select topics again after saving. Buttons are bound to
+the original chat and message, expire after 24 hours or restart, and old menu
+buttons stop working after another message or a replacement menu. A Telegram menu click is acknowledged separately from its result, so an expired popup does not undo a selection.
+
+## External message language
+
+The first Paseo client to connect after startup supplies the default language
+for all channels. Choose **External message language** to pin English, Chinese
+or Brazilian Portuguese for this installation. Other languages fall back to
+English. Later clients cannot silently replace this choice. Model replies are
+not translated.
 
 ## Commands
 
@@ -36,8 +78,9 @@ group:
 | `/help` | Show the command help |
 
 `/chats`, `/bots` and `/topics` render a platform card (WeCom template card,
-Feishu interactive card) when possible. Each page lists four items in the card
-body and has buttons `1`–`4`; `上一页`/`下一页` appear only when that page exists.
+Feishu interactive card, or Telegram inline keyboard) when possible. Each page
+lists four items in the card body and has buttons `1`–`4`; `上一页`/`下一页`
+appear only when that page exists.
 Clicking a number is the same as selecting that item. For 15 minutes after a
 list, a plain reply of `1`–`4` selects from the current page; after the window,
 ordinary numeric messages go to the selected bot. If cards cannot be sent, Bot
@@ -47,10 +90,10 @@ After selecting a topic, normal messages go to that Paseo chat. Send `/topics`
 again to switch. The external side does not create room topics; create the topic
 in Paseo first.
 
-The switch confirmation includes a short excerpt of that topic's latest turn:
+Except in Telegram groups, the switch confirmation includes a short excerpt of that topic's latest turn:
 the user's last message and the bot's final reply. Tool calls, thinking and
 plugin rows are left out, so the user can pick the work back up without reading
-the whole transcript.
+the whole transcript. Recognizable credentials and UI/app blocks are removed before shortening the excerpt. This is not a guarantee that arbitrary personal content is safe to share.
 
 ## Delivery and recovery
 
@@ -58,6 +101,13 @@ Normal messages and card answers wait behind work already in progress. The host
 matches each response to its original prompt, including after a topic switch.
 When a room member forwards that request to another member, a single identified
 parent prompt determines where the named reply goes.
+
+Telegram advances its saved polling offset after handling each update. It waits
+for dispatch, not for the model to finish. On interruption, unconfirmed updates
+can be redelivered while Telegram retains them. Message IDs and submission
+records prevent repeating an already recorded dispatch. Delivery is not an
+exactly-once guarantee. A new authorization revision blocks stale writes and
+replies after the token or approved sender list changes.
 
 The host saves delivery metadata in `channel-replies.json` and reads the reply text
 from the matching turn. It retries pending deliveries for up to 24 hours across
@@ -76,9 +126,9 @@ Agents get the `send_external_message` tool from the `bots` MCP server:
 send_external_message({ "text": "审批已通过：报销单 #1234。" })
 ```
 
-It sends to every WeCom/Feishu conversation that has used the calling chat. It
-does not accept an arbitrary chat id, which prevents a bot from messaging
-unrelated users.
+It sends to every WeCom, Feishu, and Telegram conversation that has used the
+calling chat. It does not accept an arbitrary chat id, which prevents a bot from
+messaging unrelated users.
 
 Pass up to six optional buttons when the user should act:
 
@@ -92,11 +142,13 @@ send_external_message({
 })
 ```
 
-WeCom renders a `button_interaction` template card and Feishu an interactive
-card. A click is delivered back to the bot that sent the card as a new
-`【外部卡片操作】` message with the `action` value; the bot's final reply is
-sent to the external conversation. The plugin has no approval-specific logic:
-any bot can use buttons for its own workflow.
+WeCom renders a `button_interaction` template card, Feishu renders an
+interactive card, and Telegram renders an inline keyboard (`callback_data` uses
+short in-memory tokens within Telegram's 64-byte limit). A click is delivered
+back to the bot that sent the card as a new external card action message with the
+`action` value; the bot's final reply is sent to the external conversation. The
+plugin has no approval-specific logic: any bot can use buttons for its own
+workflow.
 
 ## Card buttons
 
@@ -137,3 +189,6 @@ selected topic, answer normally instead.
   agent’s tool result.
 - Feishu group does not answer: @ the bot, and confirm the app uses long
   connection event mode.
+- Telegram group does not answer: @ mention the bot, send a supported slash command, or
+  reply to a message from the bot; check the allowed sender/group pair, token and connection
+  status in **Bot Chat settings → External chat**.

@@ -1,7 +1,8 @@
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
+import { redactSecrets } from "./activity";
 
-/** Credentials and bindings for talking to Bot Chat from WeCom or Feishu. */
+/** Credentials and bindings for talking to Bot Chat from WeCom, Feishu, or Telegram. */
 
 export const CHANNEL_LABEL = "paseo-bot-chat.channel";
 export const CHANNEL_TARGET_LABEL = "paseo-bot-chat.channel-target";
@@ -10,7 +11,7 @@ export const CHANNEL_CONVERSATION_LABEL = "paseo-bot-chat.channel-conversation";
 export const ChannelTargetKindSchema = z.enum(["bot", "room", "global"]);
 export type ChannelTargetKind = z.infer<typeof ChannelTargetKindSchema>;
 
-export const ChannelPlatformSchema = z.enum(["wecom", "feishu"]);
+export const ChannelPlatformSchema = z.enum(["wecom", "feishu", "telegram"]);
 export type ChannelPlatform = z.infer<typeof ChannelPlatformSchema>;
 
 /** One optional button on an external notification card. */
@@ -32,12 +33,25 @@ export const FeishuChannelConfigSchema = z.object({
 });
 export type FeishuChannelConfig = z.infer<typeof FeishuChannelConfigSchema>;
 
+export const TelegramAccessSchema = z.array(z.string().regex(/^(?:-[1-9][0-9]{0,15}:)?[1-9][0-9]{0,15}$/)).max(100);
+export const ExternalLocaleSchema = z.enum(["en", "zh", "pt"]);
+
+export const TelegramChannelConfigSchema = z.object({
+  token: z.string().min(1).max(4096),
+  account: z.string().min(1).max(200).optional(),
+  access: TelegramAccessSchema.default([]),
+  revision: z.string().uuid().optional(),
+  offset: z.number().int().nonnegative().optional(),
+});
+export type TelegramChannelConfig = z.infer<typeof TelegramChannelConfigSchema>;
+
 /** One external account bound to one bot or one room. */
 export const ChannelBindingSchema = z.object({
   targetKind: ChannelTargetKindSchema,
   targetId: z.string().min(1).max(200),
   wecom: WecomChannelConfigSchema.nullable().default(null),
   feishu: FeishuChannelConfigSchema.nullable().default(null),
+  telegram: TelegramChannelConfigSchema.nullable().default(null),
 });
 export type ChannelBinding = z.infer<typeof ChannelBindingSchema>;
 
@@ -58,13 +72,14 @@ export const ChannelStatusSchema = z.object({
   targetId: z.string(),
   wecom: ChannelPlatformStatusSchema,
   feishu: ChannelPlatformStatusSchema,
+  telegram: ChannelPlatformStatusSchema.extend({ accessCount: z.number().int().optional(), conflict: z.boolean().optional() }),
 });
 export type ChannelStatus = z.infer<typeof ChannelStatusSchema>;
 
 /** A Paseo chat or room topic the external conversation can talk to. */
 export const ChannelTopicSchema = z.object({
   id: z.string().min(1).max(500),
-  label: z.string().max(300),
+  label: z.string().transform((label) => redactSecrets(label).slice(0, 300).replace(/[\uD800-\uDBFF]$/, "")),
   kind: z.enum(["chat", "room", "new"]),
   botId: z.string().nullable().default(null),
   agentId: z.string().nullable().default(null),
@@ -140,13 +155,21 @@ const FeishuInputSchema = z.object({
   appSecret: z.string().max(4096).optional(),
 });
 
+const TelegramInputSchema = z.object({
+  /** Blank keeps the saved token; required the first time. */
+  token: z.string().trim().max(4096).regex(/^[0-9]+:[A-Za-z0-9_-]+$/, "Invalid Telegram token.").optional(),
+  access: TelegramAccessSchema.optional(),
+});
+
 /** `undefined` leaves a platform unchanged; `null` removes it. */
 export const channelSaveRpc = defineRpc({
   name: "bots.channels.save",
   input: TargetInput.extend({
     wecom: WecomInputSchema.nullable().optional(),
     feishu: FeishuInputSchema.nullable().optional(),
-  }),
+    telegram: TelegramInputSchema.nullable().optional(),
+    locale: ExternalLocaleSchema.optional(),
+  }).refine((value) => !value.telegram || (value.targetKind === "global" && value.targetId === "global"), "Telegram requires the global binding."),
   output: ChannelStatusSchema,
 });
 
@@ -159,14 +182,14 @@ export const channelRemoveRpc = defineRpc({
 /** Restarts the bound account and reports its current connection state. */
 export const channelTestRpc = defineRpc({
   name: "bots.channels.test",
-  input: TargetInput,
+  input: TargetInput.extend({ platform: ChannelPlatformSchema }),
   output: ChannelStatusSchema,
 });
 
 export const channelStatusRpc = defineRpc({
   name: "bots.channels.status",
   input: z.object({}),
-  output: z.object({ bindings: z.array(ChannelStatusSchema) }),
+  output: z.object({ bindings: z.array(ChannelStatusSchema), locale: ExternalLocaleSchema.optional() }),
 });
 
 export const EMPTY_CHANNEL_STATUS: ChannelPlatformStatus = {

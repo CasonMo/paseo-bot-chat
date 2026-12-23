@@ -1,6 +1,8 @@
+import { createHmac } from "node:crypto";
+import { t } from "./i18n";
 import { ASKED_BY_LABEL } from "../shared/handoff";
 import { BOT_LABEL, FORMER_GROUP_LABEL, GROUP_CHAT_LABEL, LEGACY_GROUP_LABEL, type Bot, type BotSettingsValues, type GroupChat } from "../shared/bot";
-import { CHANNEL_CONVERSATION_LABEL, CHANNEL_LABEL, CHANNEL_TARGET_LABEL, type ChannelTargetKind, type ChannelTopic } from "../shared/channels";
+import { ChannelTopicSchema, CHANNEL_CONVERSATION_LABEL, CHANNEL_LABEL, CHANNEL_TARGET_LABEL, type ChannelTargetKind, type ChannelTopic } from "../shared/channels";
 import type { ChannelMenu } from "./channel-inbound";
 import type { ChannelConversation } from "./channel-store";
 import { listRoomThreadAgents } from "./chats";
@@ -13,12 +15,17 @@ export function targetKey(kind: ChannelTargetKind, id: string): string {
   return `${kind}:${id}`;
 }
 
+export function conversationLabel(conversation: ChannelConversation): string {
+  if (conversation.platform !== "telegram" || !conversation.revision) return conversation.externalChatId;
+  return createHmac("sha256", conversation.revision).update(conversation.externalChatId).digest("hex");
+}
+
 /** A channel-created chat belongs only to the external conversation that started it. */
 export function ownedByConversation(labels: Record<string, string> | undefined, conversation: ChannelConversation): boolean {
   const channel = labels?.[CHANNEL_LABEL];
   if (!channel) return true;
   if (channel !== conversation.platform) return false;
-  if (labels?.[CHANNEL_CONVERSATION_LABEL] !== conversation.externalChatId) return false;
+  if (labels?.[CHANNEL_CONVERSATION_LABEL] !== conversationLabel(conversation)) return false;
   if (conversation.targetKind === "global") return true;
   if (conversation.targetId && labels?.[CHANNEL_TARGET_LABEL] !== targetKey(conversation.targetKind, conversation.targetId)) return false;
   return true;
@@ -36,27 +43,27 @@ export function pickRoomBot(values: BotSettingsValues, room: GroupChat): Bot | n
 
 export function topicsHelp(): string {
   return [
-    "可用命令：",
-    "/chats — 列出群聊",
-    "/bots — 列出 bot",
-    "/chats 2 或 /bots 2 — 选择范围",
-    "/topics — 列出所选范围内的全部话题",
-    "/topic 2 — 选择第 2 个话题",
-    "/current — 查看当前范围和话题",
-    "/new — 在选中的 bot 下开新私聊",
+    t("Available commands:"),
+    t("/chats — list rooms"),
+    t("/bots — list bots"),
+    t("/chats 2 or /bots 2 — choose a scope"),
+    t("/topics — list all topics in the chosen scope"),
+    t("/topic 2 — choose topic 2"),
+    t("/current — show the current scope and topic"),
+    t("/new — start a new private chat with the selected bot"),
     "",
-    "选好话题后直接发消息；换范围重新 /chats 或 /bots，再 /topic。",
+    t("Once you've picked a topic, just send a message. To change scope, send /chats or /bots again, then /topic."),
   ].join("\n");
 }
 
 export function topicMenu(topics: readonly ChannelTopic[], current: ChannelTopic | null, intro?: string): string {
-  const lines = topics.map((topic, index) => `${index + 1}. ${topic.kind === "room" ? "群聊" : "私聊"} · ${topic.label}`);
+  const lines = topics.map((topic, index) => `${index + 1}. ${topic.kind === "room" ? t("Room") : t("Private chat")} · ${topic.label}`);
   return [
     intro,
-    lines.length ? "可选话题：" : undefined,
+    lines.length ? t("Available topics:") : undefined,
     ...lines,
-    current ? `当前话题：${current.kind === "room" ? "群聊" : "私聊"} · ${current.label}` : "当前：还没有选择话题",
-    lines.length ? "直接回复数字 1、2、3 选择；也可以发 /topic 1。" : "这个范围还没有话题；先在 Paseo 里创建聊天或群聊话题。",
+    current ? `${t("Current topic:")} ${current.kind === "room" ? t("Room") : t("Private chat")} · ${current.label}` : t("Current: no topic selected"),
+    lines.length ? t("Reply with a number such as 1, 2 or 3 to choose, or send /topic 1.") : t("This scope has no topics yet; create a chat or room topic in Paseo first."),
   ]
     .filter((line): line is string => !!line)
     .join("\n");
@@ -65,9 +72,9 @@ export function topicMenu(topics: readonly ChannelTopic[], current: ChannelTopic
 export function scopeMenu(kind: "chat" | "bot", options: readonly { label: string }[], intro?: string): string {
   return [
     intro,
-    kind === "chat" ? "群聊：" : "Bots：",
+    kind === "chat" ? t("Rooms:") : t("Bots:"),
     ...options.map((option, index) => `${index + 1}. ${option.label}`),
-    options.length ? `回复数字或 /${kind === "chat" ? "chats" : "bots"} 数字 选择。` : "没有可选项。",
+    options.length ? t("Reply with a number or /{{command}} <number> to choose.", { command: kind === "chat" ? "chats" : "bots" }) : t("No options available."),
   ].filter((line): line is string => !!line).join("\n");
 }
 
@@ -94,7 +101,7 @@ export async function listBotTopics(host: BotsHost, values: BotSettingsValues, b
         topics.push({
           topic: {
             id: `chat:${agent.id}`,
-            label: agent.title?.trim() || "未命名聊天",
+            label: ChannelTopicSchema.shape.label.parse(agent.title?.trim() || t("Untitled chat")),
             kind: "chat",
             botId,
             agentId: agent.id,
@@ -119,7 +126,7 @@ export async function listBotTopics(host: BotsHost, values: BotSettingsValues, b
       topics.push({
         topic: {
           id: `room:${room.id}:${thread.id}`,
-          label: `${room.name || "未命名群聊"} · ${thread.title || "未命名话题"}`,
+          label: ChannelTopicSchema.shape.label.parse(`${room.name || t("Untitled room")} · ${thread.title || t("Untitled topic")}`),
           kind: "room",
           botId: pickRoomBot(values, room)?.id ?? null,
           agentId: member.agentId ?? discovered.get(thread.id) ?? null,
@@ -153,7 +160,7 @@ export async function listPrivateTopics(host: BotsHost, _values: BotSettingsValu
       if (conversation && !ownedByConversation(labels, conversation)) return [];
       return [{
         id: `chat:${agent.id}`,
-        label: agent.title?.trim() || "未命名聊天",
+        label: ChannelTopicSchema.shape.label.parse(agent.title?.trim() || t("Untitled chat")),
         kind: "chat" as const,
         botId,
         agentId: agent.id,
@@ -168,7 +175,7 @@ export async function listPrivateTopics(host: BotsHost, _values: BotSettingsValu
 }
 
 /** One room's topics, answered by their assignee or the room lead. */
-export async function listRoomTopics(host: BotsHost, values: BotSettingsValues, roomId: string, _conversation?: ChannelConversation): Promise<ChannelTopic[]> {
+export async function listRoomTopics(host: BotsHost, values: BotSettingsValues, roomId: string, conversation?: ChannelConversation): Promise<ChannelTopic[]> {
   const room = (values.groupChats ?? []).find((entry) => entry.id === roomId);
   if (!room) return [];
   const lead = pickRoomBot(values, room);
@@ -182,12 +189,17 @@ export async function listRoomTopics(host: BotsHost, values: BotSettingsValues, 
       agents = listRoomThreadAgents(host, room.id, member.botId, room.threads.map((entry) => entry.id));
       discovered.set(member.botId, agents);
     }
+    const agentId = member.agentId ?? (await agents).get(thread.id) ?? null;
+    if (agentId && conversation?.revision) {
+      const snapshot = await host.requirePaseo().agents.ref(agentId).refresh().catch(() => null);
+      if (!snapshot?.agent || snapshot.agent.archivedAt || !ownedByConversation(snapshot.agent.labels, conversation)) return null;
+    }
     return {
       id: `room:${room.id}:${thread.id}`,
-      label: `${room.name || "未命名群聊"} · ${thread.title || "未命名话题"}`,
+      label: ChannelTopicSchema.shape.label.parse(`${room.name || t("Untitled room")} · ${thread.title || t("Untitled topic")}`),
       kind: "room" as const,
       botId: member.botId,
-      agentId: member.agentId ?? (await agents).get(thread.id) ?? null,
+      agentId,
       roomId: room.id,
       threadId: thread.id,
     };
