@@ -10,6 +10,7 @@ import {
   type JevDebugFallbackReason,
   type JevRouteFailureReason,
 } from "../shared/room-routing";
+import { t } from "./i18n";
 
 export interface JevDebugExternalOrigin {
   platform: "wecom" | "feishu";
@@ -284,21 +285,21 @@ export function confirmJevDebugRecord(
 }
 
 const FALLBACK_LABELS: Record<JevDebugFallbackReason, string> = {
-  cannot_route: "无法判断",
-  "low-confidence": "低置信度",
-  invalid: "无效响应",
-  failure: "失败",
-  timeout: "超时",
-  "target-unavailable": "目标不可用",
-  unavailable: "配置已变更",
+  cannot_route: "cannot route",
+  "low-confidence": "low confidence",
+  invalid: "invalid response",
+  failure: "failure",
+  timeout: "timeout",
+  "target-unavailable": "target unavailable",
+  unavailable: "configuration changed",
 };
 
 const CARD_DETAIL_BUDGET_BYTES = 3200;
 
 export function jevDebugRecipientLabel(view: Pick<JevDebugDecision, "recipientName" | "fallback" | "fallbackReason">): string {
-  const name = view.recipientName || "成员";
-  const reason = view.fallback && view.fallbackReason ? FALLBACK_LABELS[view.fallbackReason] : null;
-  return reason ? `Jev → ${name}（回退：${reason}）` : `Jev → ${name}`;
+  const name = view.recipientName || t("Member");
+  const reason = view.fallback && view.fallbackReason ? t(FALLBACK_LABELS[view.fallbackReason]) : null;
+  return reason ? t("Jev → {{name}} (fallback: {{reason}})", { name, reason }) : t("Jev → {{name}}", { name });
 }
 
 function truncateUtf8(text: string, maxBytes: number): string {
@@ -314,38 +315,39 @@ function truncateUtf8(text: string, maxBytes: number): string {
   return result;
 }
 
-function formatJevDebugDetails(view: JevDebugDecision): string {
+function formatJevDebugDetails(view: JevDebugDecision, platform: JevDebugExternalOrigin["platform"]): string {
   const fixed = [
     jevDebugRecipientLabel(view),
-    `选中：${view.selected ?? "未知"}`,
-    `置信度：${view.confidence === null ? "未知" : String(view.confidence)}`,
-    `耗时：${view.elapsedMs} ms`,
-    `模型：${view.model}`,
-    `是否回退：${view.fallback ? "是" : "否"}`,
-    ...(view.fallback && view.fallbackReason ? [`原因：${FALLBACK_LABELS[view.fallbackReason]}`] : []),
+    t("Selected: {{option}}", { option: view.selected ?? t("Unknown") }),
+    t("Confidence: {{confidence}}", { confidence: view.confidence ?? t("Unknown") }),
+    t("Elapsed: {{ms}} ms", { ms: view.elapsedMs }),
+    t("Model: {{model}}", { model: view.model }),
+    t("Fallback: {{value}}", { value: view.fallback ? t("Yes") : t("No") }),
+    ...(view.fallback && view.fallbackReason ? [t("Reason: {{reason}}", { reason: t(FALLBACK_LABELS[view.fallbackReason]) })] : []),
   ].join("\n");
-  if (!view.candidates.length) return `${fixed}\n候选：无`;
-  const lines = view.candidates.map((candidate) =>
-    `${candidate.option} → ${candidate.name || "成员"}${candidate.dutyConfigured ? "" : "（职责未配置）"}`);
-  let used = Buffer.byteLength(fixed, "utf8");
-  const included: string[] = [];
-  for (const line of lines) {
-    const remaining = lines.length - included.length - 1;
-    const suffixBytes = remaining > 0 ? Buffer.byteLength(`\n…其余 ${remaining} 个候选请在 Bot Chat 查看。`, "utf8") : 0;
-    const lineBytes = Buffer.byteLength(line, "utf8") + 1;
-    if (used + lineBytes + suffixBytes > CARD_DETAIL_BUDGET_BYTES) break;
+  const count = view.candidates.length;
+  const bytes = (text: string) => Buffer.byteLength(platform === "wecom" ? escapeJevDebugMarkdown(text) : text, "utf8");
+  const omitted = (remaining: number) => t("…See {{count}} more in Bot Chat.", { count: remaining });
+  const included = [fixed, count ? t("Candidates ({{count}}):", { count }) : t("Candidates: none")];
+  let used = bytes(included.join("\n"));
+  for (const [index, candidate] of view.candidates.entries()) {
+    const name = candidate.name || t("Member");
+    const line = `${candidate.option} → ${candidate.dutyConfigured ? name : t("{{name}} (duties not configured)", { name })}`;
+    const remaining = count - index - 1;
+    const suffixBytes = remaining > 0 ? bytes(omitted(remaining)) + 1 : 0;
+    const lineBytes = bytes(line) + 1;
+    if (used + lineBytes + suffixBytes > CARD_DETAIL_BUDGET_BYTES) {
+      included.push(omitted(remaining + 1));
+      break;
+    }
     included.push(line);
     used += lineBytes;
   }
-  let text = fixed;
-  if (included.length) text += `\n候选（共 ${view.candidates.length} 个）：\n${included.join("\n")}`;
-  const rest = view.candidates.length - included.length;
-  if (rest > 0) text += `\n…其余 ${rest} 个候选请在 Bot Chat 查看。`;
-  return truncateUtf8(text, CARD_DETAIL_BUDGET_BYTES);
+  return truncateUtf8(included.join("\n"), CARD_DETAIL_BUDGET_BYTES);
 }
 
 export function getJevDebugCardDetails(traceId: string): string | null {
   const record = getJevDebugRecord(traceId);
   if (!record?.view || !record.external) return null;
-  return formatJevDebugDetails(record.view);
+  return formatJevDebugDetails(record.view, record.external.platform);
 }

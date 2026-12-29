@@ -91,7 +91,9 @@ recovery.
 When **Bot Chat settings → Message routing → Show Jev routing debug** is on, a
 Jev-routed WeCom or Feishu message also gets a best-effort summary card in the same
 platform account and conversation: `Jev → recipient` with a safe fallback reason
-when applicable, plus a **查看详情** button. Only the original account, binding,
+when applicable, plus a **Details** button. Cards, details and acknowledgments
+follow the external chat language (English by default, Chinese or Brazilian
+Portuguese). Only the original account, binding,
 topic and a valid in-memory record can open the details; stale, expired,
 cross-session or post-disable clicks are rejected. The card does not change the
 normal reply, journal, idempotency or topic selection. Decisions live only in

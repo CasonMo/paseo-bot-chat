@@ -540,20 +540,16 @@ describe("server Jev routing", () => {
       const fetchGate = new Promise<void>((resolve) => { releaseFetch = resolve; });
       const fetchStartedPromise = new Promise<void>((resolve) => { fetchStarted = resolve; });
       const originalValues = host.values.bind(host);
-      let valueCalls = 0;
+      let sent = false;
       host.values = async () => {
-        valueCalls += 1;
-        if (window === "before-fetch" && valueCalls === 1) {
-          valuesBlocked();
-          await valuesGate;
-        }
-        if (window === "after-fetch" && valueCalls === 2) {
+        if (window === "before-fetch" || (window === "after-fetch" && sent)) {
           valuesBlocked();
           await valuesGate;
         }
         return originalValues();
       };
       const fetchImpl = vi.fn(async () => {
+        sent = true;
         if (window === "during-fetch") {
           fetchStarted();
           await fetchGate;
@@ -793,6 +789,69 @@ const todoInput = {
   reply: "开发完成",
   prompt: "完成之后交测试验证",
 };
+
+describe.each(["route", "todo"] as const)("Jev %s preflight", (kind) => {
+  it.each([
+    "room removed", "thread removed", "task", "room member", "thread member", "empty roster", "order",
+    "agent", "archived", "remote", "role", "duty", "host changed", "host unavailable", "settings unavailable", "removed during host lookup",
+    "unrelated changes",
+  ])("rechecks the snapshot after loading history: %s", async (change) => {
+    await saveJevKey(KEY);
+    await setJevMode("jev");
+    await setJevDebug(true);
+    const values = todoSettings();
+    const room = values.groupChats![0]!;
+    const thread = room.threads[0]!;
+    const member = values.bots[1]!;
+    const host = hostWith(values);
+    const loadHistory = vi.fn(async () => {
+      switch (change) {
+        case "room removed": values.groupChats = []; break;
+        case "thread removed": room.threads = []; break;
+        case "task": thread.taskId = "task-1"; break;
+        case "room member": room.members.splice(1, 1); break;
+        case "thread member": thread.members.splice(1, 1); break;
+        case "empty roster": thread.members = []; break;
+        case "order": thread.members.reverse(); break;
+        case "agent": thread.members[1]!.agentId = "replacement"; break;
+        case "archived": member.archived = true; break;
+        case "remote": member.hostId = "other"; break;
+        case "role": member.title = "New role"; break;
+        case "duty": member.description = "Different duties"; break;
+        case "host changed": host.localServerId = async () => "another"; break;
+        case "host unavailable": host.localServerId = async () => { throw new Error("unavailable"); }; break;
+        case "settings unavailable": host.values = async () => null; break;
+        case "removed during host lookup":
+          host.values = async () => structuredClone(values);
+          host.localServerId = async () => {
+            await Promise.resolve();
+            values.groupChats = [];
+            return null;
+          };
+          break;
+        case "unrelated changes":
+          room.updatedAt = "2026-12-29T12:00:00.000Z";
+          values.bots.push(makeBot({ id: "unrelated" }));
+          host.values = async () => structuredClone(values);
+          await setJevDebug(false);
+          break;
+      }
+      return [{ role: "user" as const, text: "earlier" }];
+    });
+    const fetchImpl = vi.fn(async () => okResponse({ answers: {
+      route: { type: "choice", choice: "option_2", confidence: 0.95 },
+      todo: { type: "choice", choice: "needs_action", confidence: 0.95 },
+      assignee: { type: "choice", choice: "option_1", confidence: 0.95 },
+    } }));
+    const result = kind === "route"
+      ? await routeWithJev(host, routeInput, fetchImpl, { loadHistory })
+      : await evaluateJevTodo(host, todoInput, fetchImpl, { loadHistory });
+    expect(loadHistory).toHaveBeenCalledTimes(1);
+    expect(fetchImpl).toHaveBeenCalledTimes(change === "unrelated changes" ? 1 : 0);
+    expect(result).not.toHaveProperty("traceId");
+    expect(result).toMatchObject(change === "unrelated changes" ? { ok: true, botId: "bot-2" } : { ok: false });
+  });
+});
 
 describe("Jev pending-todo check", () => {
   it("posts the current request, separated final reply and option-labeled history, then assigns one valid member", async () => {

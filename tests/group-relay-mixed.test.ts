@@ -211,7 +211,7 @@ describe("room ask_bot and completion relay chain", () => {
     const lead = f.agentIdOf("bot-lead");
     const token: GroupRelayChain = {
       chain: "human:room-1:old", room: "room-1", source: "agent-worker", turn: "old-turn", target: "bot-lead",
-      depth: 1, returns: 1, visits: { "bot-lead": 1, "bot-worker": 3 }, last: "bot-worker",
+      depth: 1, returns: 1, visits: { "bot-lead": 1, "bot-worker": 7 }, last: "bot-worker",
     };
     const prompt = groupPrompt({ chat: f.values.groupChats![0]!, self: f.built[0]!, bots: f.built, history: [], text: "旧请求", peer: "Worker" });
     f.setTimeline(lead, [{ turnId: "lead-turn-x", item: { type: "user_message", text: prompt, clientMessageId: relayMessageId(token), messageId: "provider-x" } }]);
@@ -650,7 +650,7 @@ describe("room ask_bot and completion relay chain", () => {
 
     const blocked: GroupRelayChain = {
       chain: "human:peer-blocked", room: "room-1", source: f.agentIdOf("bot-review"), turn: "peer-turn", target: "bot-lead",
-      depth: 4, returns: 0, visits: { "bot-review": 3, "bot-x": 3 }, last: "bot-review",
+      depth: 4, returns: 0, visits: { "bot-review": 7, "bot-x": 3 }, last: "bot-review",
     };
     const peerPrompt = groupPrompt({ chat: room, self: f.built[0]!, bots: f.built, history: [], text: "请看", peer: "Reviewer" });
     f.setTimeline(lead, [

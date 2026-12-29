@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ChannelManager } from "../server/channel-manager";
 import type { ChannelCardAction } from "../server/channel-inbound";
 import { BotsHost } from "../server/host";
+import { setLocale } from "../server/i18n";
 import { saveJevKey, setJevDebug, setJevMode, watchJevDebug } from "../server/jev";
 import { clearJevDebug } from "../server/jev-debug";
 import { saveChannelBinding } from "../server/channel-store";
@@ -28,12 +29,14 @@ const previousHome = process.env.PASEO_HOME;
 const originalFetch = globalThis.fetch;
 
 beforeEach(async () => {
+  setLocale("zh");
   home = await mkdtemp(join(tmpdir(), "paseo-bot-chat-channel-jev-debug-"));
   process.env.PASEO_HOME = home;
   clearJevDebug();
 });
 
 afterEach(async () => {
+  setLocale("en");
   vi.restoreAllMocks();
   clearJevDebug();
   globalThis.fetch = originalFetch;
@@ -207,6 +210,47 @@ async function selectTopic(manager: ChannelManager, platform: Platform, index = 
 }
 
 describe.each(PLATFORMS)("Jev routing debug cards over %s", (platform) => {
+  it.each(["en", "pt-BR"])("localizes the card and its authorized, failed and stale actions in %s", async (locale) => {
+    await enableDebug();
+    await seedBinding(platform);
+    setLocale(locale);
+    const portuguese = locale === "pt-BR";
+    const sends: Sent[] = [];
+    const fetchImpl = vi.fn(async () => jevResponse("option_2", 0.2));
+    globalThis.fetch = fetchImpl;
+    const manager = new ChannelManager(makeHost(valuesFor(), sends), {} as never);
+    const cards = installFakeChannel(manager, platform);
+    await selectTopic(manager, platform);
+    await handleIn(manager, inbound("localized", "Check this release"), platform);
+    await vi.waitFor(() => expect(cards).toHaveLength(1));
+    const { card, chatId } = cards[0]!;
+    expect(JSON.stringify(card)).toContain(portuguese ? "Depuração de rotas do Jev" : "Jev routing debug");
+    expect(JSON.stringify(card)).toContain(portuguese ? "Detalhes" : "Details");
+    expect(cardSummary(platform, card)).toBe(portuguese ? "Jev → Alice (alternativa: baixa confiança)" : "Jev → Alice (fallback: low confidence)");
+    const router = manager as unknown as { routeCard: (...args: unknown[]) => Promise<void> };
+    const acks: string[] = [];
+    const action: ChannelCardAction = {
+      id: "localized-card", conversationId: chatId, actionKey: cardButtonKey(platform, card),
+      ack: async (text) => { acks.push(text); },
+    };
+    await router.routeCard(platform, ACCOUNT[platform], bindingFor(), action);
+    expect(action).toMatchObject({ ok: true, toast: portuguese ? "Detalhes exibidos" : "Details shown" });
+    expect(acks[0]).toContain(portuguese ? "Motivo: baixa confiança" : "Reason: low confidence");
+    expect(acks[0]).toContain(portuguese ? "Confiança: 0.2" : "Confidence: 0.2");
+    expect(acks[0]).toContain(platform === "wecom" ? "option\\_2" : "option_2");
+
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const failed = { ...action, ack: async () => { throw new Error("mock"); } };
+    await router.routeCard(platform, ACCOUNT[platform], bindingFor(), failed);
+    expect(failed).toMatchObject({ ok: false, toast: portuguese ? "Falha ao enviar os detalhes" : "Failed to send details" });
+    const stale = { ...action, conversationId: "another-chat" };
+    await router.routeCard(platform, ACCOUNT[platform], bindingFor(), stale);
+    expect(stale).toMatchObject({ ok: false, toast: portuguese ? "Detalhes expirados" : "Details expired" });
+    expect(acks.at(-1)).toBe(portuguese ? "Estes detalhes de roteamento do Jev expiraram." : "These Jev routing details have expired.");
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(sends).toHaveLength(1);
+  });
+
   it("sends a summary card to the same account and chat, and shows details only from that card", async () => {
     await enableDebug();
     await seedBinding(platform);
@@ -237,6 +281,8 @@ describe.each(PLATFORMS)("Jev routing debug cards over %s", (platform) => {
     expect(replies.join("")).toContain("收到。");
 
     const summary = cardSummary(platform, cards[0]!.card);
+    expect(JSON.stringify(cards[0]!.card)).toContain("Jev 路由调试");
+    expect(JSON.stringify(cards[0]!.card)).toContain("查看详情");
     expect(summary).toContain("Jev → Bobby");
     expect(summary).not.toContain(KEY);
     expect(summary).not.toContain(LOCAL_URL);

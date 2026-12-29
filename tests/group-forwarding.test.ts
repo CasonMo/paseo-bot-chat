@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BOT_LABEL, GROUP_CHAT_LABEL, GROUP_THREAD_LABEL } from "../shared/bot";
 import {
   GROUP_MESSAGE_MARKER, GROUP_PEER_MARKER, groupPrompt, parseRelayMessageId,
-  relayMessageId, type GroupRelayChain,
+  relayBlockReason, relayChainStep, relayMessageId, type GroupRelayChain,
 } from "../shared/group-chat";
 import { fakeHost, makeBot } from "./helpers";
 
@@ -129,7 +129,19 @@ async function harness(options: { roomId?: string; bots?: { id: string; name: st
 }
 
 describe("group relay chain", () => {
-  it("delivers the real multi-role delegation chain and stops at a visit limit with visible feedback", async () => {
+  it("allows a member's seventh turn and blocks the next one", () => {
+    const chain: GroupRelayChain = {
+      chain: "human:review", room: "room-1", source: "agent-lead", turn: "lead-turn",
+      target: "bot-review", depth: 1, returns: 0, visits: { "bot-review": 6 }, last: "bot-lead",
+    };
+    expect(relayBlockReason(chain, "bot-review")).toBeNull();
+    const next = relayChainStep(chain, { source: "agent-review", turn: "review-turn", target: "bot-lead", authorBotId: "bot-review" });
+    expect(next.visits["bot-review"]).toBe(7);
+    expect(parseRelayMessageId(relayMessageId(next))).toEqual(next);
+    expect(relayBlockReason(next, "bot-review")).toBe("visits");
+  });
+
+  it("delivers the real multi-role delegation chain and stops at the return limit with visible feedback", async () => {
     const h = await harness({
       bots: [
         { id: "bot-lead", name: "Lead" },
@@ -170,7 +182,7 @@ describe("group relay chain", () => {
     expect(h.sent).toHaveLength(7);
     expect(h.notices.at(-1)).toEqual(expect.objectContaining({
       agentId: tester,
-      item: expect.objectContaining({ kind: "group-relay-stop", data: expect.objectContaining({ reason: "visits", targetName: "Lead" }) }),
+      item: expect.objectContaining({ kind: "group-relay-stop", data: expect.objectContaining({ reason: "returns", targetName: "Lead" }) }),
     }));
   });
 

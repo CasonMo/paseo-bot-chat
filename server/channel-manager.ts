@@ -502,8 +502,8 @@ export class ChannelManager {
   private async handleJevDebugCard(platform: JevDebugExternalOrigin["platform"], account: string, binding: ChannelBinding, action: ChannelCardAction): Promise<void> {
     const reject = async () => {
       action.ok = false;
-      action.toast = "详情已失效";
-      await action.ack("这条 Jev 路由调试详情已失效。").catch(() => console.warn("[paseo-bot-chat] couldn't acknowledge a stale debug card"));
+      action.toast = t("Details expired");
+      await action.ack(t("These Jev routing details have expired.")).catch(() => console.warn("[paseo-bot-chat] couldn't acknowledge a stale debug card"));
     };
     try {
       const traceId = action.actionKey.slice(JEV_DEBUG_ACTION_PREFIX.length);
@@ -535,10 +535,10 @@ export class ChannelManager {
       try {
         await action.ack(platform === "wecom" ? escapeJevDebugMarkdown(details) : details);
         action.ok = true;
-        action.toast = "已显示详情";
+        action.toast = t("Details shown");
       } catch {
         action.ok = false;
-        action.toast = "详情发送失败";
+        action.toast = t("Failed to send details");
         console.warn("[paseo-bot-chat] couldn't show Jev debug details");
       }
     } catch {
@@ -578,11 +578,12 @@ export class ChannelManager {
       const entry = conversation.platform === "wecom" ? this.wecom.get(conversation.account) : this.feishu.get(conversation.account);
       if (!entry) return;
       const summary = jevDebugRecipientLabel(live.view);
-      const buttons = [{ text: "查看详情", key: `${JEV_DEBUG_ACTION_PREFIX}${traceId}` }];
+      const title = t("Jev routing debug");
+      const buttons = [{ text: t("Details"), key: `${JEV_DEBUG_ACTION_PREFIX}${traceId}` }];
       if (conversation.platform === "wecom") {
-        await (entry.channel as WecomChannel).sendCard(conversation.externalChatId, wecomButtonCard("Jev 路由调试", summary, buttons));
+        await (entry.channel as WecomChannel).sendCard(conversation.externalChatId, wecomButtonCard(title, summary, buttons));
       } else {
-        await (entry.channel as FeishuChannel).sendCard(conversation.externalChatId, feishuButtonCard("Jev 路由调试", escapeJevDebugMarkdown(summary), buttons));
+        await (entry.channel as FeishuChannel).sendCard(conversation.externalChatId, feishuButtonCard(title, escapeJevDebugMarkdown(summary), buttons));
       }
     } catch {
       // Debug display is best-effort and never changes delivery, retries or topic selection.

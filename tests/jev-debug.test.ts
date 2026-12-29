@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BotsHost } from "../server/host";
+import { setLocale } from "../server/i18n";
 import {
   confirmJevDebug,
   jevDebugEnabled,
@@ -15,6 +16,7 @@ import {
 import {
   clearJevDebug,
   confirmJevDebugRecord,
+  currentJevDebugEpoch,
   escapeJevDebugMarkdown,
   getJevDebugCardDetails,
   getJevDebugRecord,
@@ -44,6 +46,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  setLocale("en");
   vi.restoreAllMocks();
   clearJevDebug();
   if (previousHome === undefined) delete process.env.PASEO_HOME;
@@ -300,14 +303,11 @@ describe("Jev debug decisions and confirmation", () => {
     }
 
     clearJevDebug();
-    let reads = 0;
-    const firstValues = valuesFor(defaultBots());
-    const latestValues = valuesFor(defaultBots().filter((bot) => bot.id !== "bot-2"));
-    const shrinkingHost = {
-      values: async () => (++reads === 1 ? firstValues : latestValues),
-      localServerId: async () => null,
-    } as unknown as BotsHost;
-    const unavailable = await routeWithJev(shrinkingHost, routeInput, vi.fn(async () => answer("option_2", 0.95)));
+    const shrinkingHost = hostFor(valuesFor(defaultBots()));
+    const unavailable = await routeWithJev(shrinkingHost, routeInput, vi.fn(async () => {
+      shrinkingHost.values = async () => valuesFor(defaultBots().filter((bot) => bot.id !== "bot-2"));
+      return answer("option_2", 0.95);
+    }));
     expect(unavailable).toEqual({ ok: false, reason: "target-unavailable", traceId: expect.any(String) });
     await confirmJevDebug(shrinkingHost, {
       traceId: unavailable.traceId!, roomId: "room-1", threadId: "thread-1",
@@ -367,6 +367,7 @@ describe("Jev debug decisions and confirmation", () => {
   });
 
   it("binds external origin once and exposes details only for confirmed external records", async () => {
+    setLocale("zh");
     await enableDebug();
     const host = hostFor(valuesFor(defaultBots()));
     const external = { platform: "wecom" as const, account: "account-1", externalChatId: "chat-1", targetKind: "room", targetId: "room-1" };
@@ -420,7 +421,7 @@ describe("Jev debug lifecycle, limits and display safety", () => {
     nowSpy.mockRestore();
 
     clearJevDebug();
-    const epoch = (await import("../server/jev-debug")).currentJevDebugEpoch();
+    const epoch = currentJevDebugEpoch();
     const traceIds: string[] = [];
     for (let index = 0; index < JEV_DEBUG_MAX_RECORDS + 1; index += 1) {
       const traceId = newJevDebugTraceId();
@@ -477,6 +478,7 @@ describe("Jev debug lifecycle, limits and display safety", () => {
   });
 
   it("puts key fields before candidates, keeps UTF-8 output bounded and preserves normal underscores and hyphens", async () => {
+    setLocale("zh");
     await enableDebug(LOCAL_URL, MODEL);
     const manyBots = Array.from({ length: 254 }, (_, index) => makeBot({
       id: `bot-${index + 1}`,
@@ -504,6 +506,37 @@ describe("Jev debug lifecycle, limits and display safety", () => {
     expect(details).toContain("其余");
     expect(details).toContain("Bot Chat");
     expect(escapeJevDebugMarkdown(MODEL)).toBe("typesafe/jev\\_custom-1");
+    for (const locale of ["zh", "en", "pt-BR"]) {
+      setLocale(locale);
+      const localized = getJevDebugCardDetails(result.traceId!)!;
+      expect(Buffer.byteLength(escapeJevDebugMarkdown(localized), "utf8")).toBeLessThanOrEqual(3200);
+      expect(localized).toContain("option_254");
+      expect(localized).toContain(MODEL);
+      expect(localized).toContain(locale === "zh" ? "职责未配置" : locale === "en" ? "duties not configured" : "atribuições não configuradas");
+      expect(localized).toMatch(locale === "zh" ? /Bot Chat 查看。$/ : /Bot Chat\.$/);
+    }
+  });
+
+  it("translates missing debug values at display time without changing the stored decision", () => {
+    const traceId = newJevDebugTraceId();
+    recordJevDebugDecision({
+      epoch: currentJevDebugEpoch(), traceId, roomId: "room-1", threadId: "thread-1", model: MODEL, elapsedMs: 7,
+      candidates: [], selected: null, selectedBotId: null, confidence: null, outcome: "timeout", ownerIds: ["bot-1"],
+    });
+    confirmJevDebugRecord(getJevDebugRecord(traceId)!, {
+      clientMessageId: "unknown", recipientBotId: "bot-1", recipientName: "",
+      external: { platform: "feishu", account: "account-1", externalChatId: "chat-1", targetKind: "room", targetId: "room-1" },
+    });
+    const english = getJevDebugCardDetails(traceId);
+    expect(english).toContain("Jev → Member (fallback: timeout)");
+    expect(english).toContain("Selected: Unknown\nConfidence: Unknown");
+    expect(english).toContain("Candidates: none");
+    setLocale("pt-BR");
+    const portuguese = getJevDebugCardDetails(traceId);
+    expect(portuguese).toContain("Jev → Membro (alternativa: tempo esgotado)");
+    expect(portuguese).toContain("Tempo decorrido: 7 ms");
+    expect(portuguese).toContain("Candidatos: nenhum");
+    expect(getJevDebugRecord(traceId)!.view?.fallbackReason).toBe("timeout");
   });
 
   it("keeps 50 long names bounded and never leaks secrets, addresses, text, attachments, raw responses or errors", async () => {

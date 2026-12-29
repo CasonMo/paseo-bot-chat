@@ -338,14 +338,16 @@ export interface JevRouteInput {
   history?: readonly JevHistoryMessage[];
 }
 
+interface JevTopic {
+  values: BotSettingsValues;
+  room: GroupChat;
+  thread: GroupChat["threads"][number];
+  candidates: readonly RoomRouteCandidate[];
+  localServerId: string | null;
+}
+
 export interface JevRouteOptions {
-  loadHistory?: (context: {
-    values: BotSettingsValues;
-    room: GroupChat;
-    thread: GroupChat["threads"][number];
-    candidates: readonly RoomRouteCandidate[];
-    localServerId: string | null;
-  }) => Promise<readonly JevHistoryMessage[]>;
+  loadHistory?: (context: JevTopic) => Promise<readonly JevHistoryMessage[]>;
 }
 
 export interface JevDebugConfirmInput {
@@ -408,6 +410,57 @@ async function settingsStillMatch(snapshot: JevSettings, generation: number): Pr
   return null;
 }
 
+async function readJevTopic(host: BotsHost, input: JevRouteInput | JevTodoInput, phase: "initial" | "preflight"): Promise<JevTopic | JevRouteFailureReason> {
+  try {
+    let localServerId = phase === "preflight" ? await host.localServerId() : null;
+    const values = await host.values();
+    if (!values) return "unavailable";
+    const room = values.groupChats?.find((entry) => entry.id === input.roomId);
+    if (!room) return "room-missing";
+    const thread = room.threads.find((entry) => entry.id === input.threadId);
+    if (!thread) return "thread-missing";
+    if (thread.taskId) return "task-topic";
+    if ("text" in input) {
+      const threadMemberIds = thread.members.length ? new Set(thread.members.map((member) => member.botId)) : null;
+      if (mentionsEveryone(input.text) || mentionedBotIds(input.text, namesOf(values, room, threadMemberIds), { includeEveryone: false }).length) return "named";
+      if (isRoomFollowUp(input.text, !!input.hasQuote)) return "follow-up";
+      if (!input.text.trim() || isInternalJevMessageText(input.text)) return "no-text";
+    }
+    if (phase === "initial") localServerId = await host.localServerId();
+    let candidates = roomCandidates(values, room, thread, localServerId);
+    if ("text" in input) {
+      if (candidates.length === 1 && candidates[0]!.botId === pickRoomBot(values, room)?.id) return "single-candidate";
+    } else {
+      if (!isTodoAuthorAvailable(values, room, thread, input.botId, input.agentId, localServerId)) return "target-unavailable";
+      candidates = candidates.filter((candidate) => candidate.botId !== input.botId);
+    }
+    if (!candidates.length) return "no-candidates";
+    return { values, room, thread, candidates, localServerId };
+  } catch {
+    return "unavailable";
+  }
+}
+
+function jevTopicSnapshot({ room, thread, candidates, localServerId }: JevTopic): string {
+  return JSON.stringify([
+    localServerId, room.id, room.groupId, thread.id,
+    room.members.map((member) => member.botId),
+    thread.members.map(({ botId, agentId }) => [botId, agentId]),
+    candidates,
+  ]);
+}
+
+async function checkBeforeSend(
+  host: BotsHost, input: JevRouteInput | JevTodoInput, snapshot: string, settings: JevSettings, generation: number,
+): Promise<JevRouteFailureReason | null> {
+  const failure = await settingsStillMatch(settings, generation);
+  if (failure) return failure;
+  const current = await readJevTopic(host, input, "preflight");
+  if (typeof current === "string") return current;
+  if (generation !== settingsGeneration) return "unavailable";
+  return jevTopicSnapshot(current) === snapshot ? null : "target-unavailable";
+}
+
 /** Validates the real room, thread, mode and candidates, then asks Jev; any failure falls back to the caller's owner. */
 export async function routeWithJev(
   host: BotsHost,
@@ -425,31 +478,14 @@ export async function routeWithJev(
   }
   if (settings.mode !== "jev") return fail("not-enabled");
   if (!settings.apiKey) return fail("not-configured");
-  let values: BotSettingsValues | null;
-  try {
-    values = await host.values();
-  } catch {
-    return fail("unavailable");
-  }
-  if (!values) return fail("unavailable");
-  const room = (values.groupChats ?? []).find((entry) => entry.id === input.roomId);
-  if (!room) return fail("room-missing");
-  const thread = room.threads.find((entry) => entry.id === input.threadId);
-  if (!thread) return fail("thread-missing");
-  if (thread.taskId) return fail("task-topic");
-  const threadMemberIds = thread.members.length ? new Set(thread.members.map((member) => member.botId)) : null;
-  if (mentionsEveryone(input.text) || mentionedBotIds(input.text, namesOf(values, room, threadMemberIds), { includeEveryone: false }).length > 0) return fail("named");
-  if (isRoomFollowUp(input.text, !!input.hasQuote)) return fail("follow-up");
-  if (!input.text.trim()) return fail("no-text");
-  if (isInternalJevMessageText(input.text)) return fail("no-text");
-  const localServerId = await host.localServerId();
-  const candidates = roomCandidates(values, room, thread, localServerId);
-  if (!candidates.length) return fail("no-candidates");
-  if (candidates.length === 1 && candidates[0]!.botId === pickRoomBot(values, room)?.id) return fail("single-candidate");
+  const topic = await readJevTopic(host, input, "initial");
+  if (typeof topic === "string") return fail(topic);
+  const snapshot = jevTopicSnapshot(topic);
+  const { values, room, candidates } = topic;
   let history: readonly JevHistoryMessage[] = Array.isArray(input.history) ? input.history : [];
   if (!history.length && options?.loadHistory) {
     try {
-      history = await options.loadHistory({ values, room, thread, candidates, localServerId });
+      history = await options.loadHistory(topic);
     } catch {
       history = [];
     }
@@ -458,7 +494,7 @@ export async function routeWithJev(
   if (!built) return fail("no-candidates");
   const endpoint = jevSystemOneEndpoint(settings.baseUrl);
   if (!endpoint) return fail("unavailable");
-  const beforeSend = await settingsStillMatch(settings, generation);
+  const beforeSend = await checkBeforeSend(host, input, snapshot, settings, generation);
   if (beforeSend) return fail(beforeSend);
   const traceId = settings.debug ? newJevDebugTraceId() : undefined;
   const startedAt = Date.now();
@@ -531,15 +567,7 @@ export interface JevTodoInput {
   history?: readonly JevHistoryMessage[];
 }
 
-export interface JevTodoOptions {
-  loadHistory?: (context: {
-    values: BotSettingsValues;
-    room: GroupChat;
-    thread: GroupChat["threads"][number];
-    candidates: readonly RoomRouteCandidate[];
-    localServerId: string | null;
-  }) => Promise<readonly JevHistoryMessage[]>;
-}
+export type JevTodoOptions = JevRouteOptions;
 
 export type JevTodoResult =
   | { ok: true; kind: "assign"; botId: string; confidence: number }
@@ -567,26 +595,14 @@ export async function evaluateJevTodo(
   if (settings.mode !== "jev") return todoFail("not-enabled");
   if (!settings.apiKey) return todoFail("not-configured");
   if (isInternalJevMessageText(input.prompt) || isInternalJevMessageText(input.reply)) return todoFail("no-text");
-  let values: BotSettingsValues | null;
-  try {
-    values = await host.values();
-  } catch {
-    return todoFail("unavailable");
-  }
-  if (!values) return todoFail("unavailable");
-  const room = (values.groupChats ?? []).find((entry) => entry.id === input.roomId);
-  if (!room) return todoFail("room-missing");
-  const thread = room.threads.find((entry) => entry.id === input.threadId);
-  if (!thread) return todoFail("thread-missing");
-  if (thread.taskId) return todoFail("task-topic");
-  const localServerId = await host.localServerId();
-  if (!isTodoAuthorAvailable(values, room, thread, input.botId, input.agentId, localServerId)) return todoFail("target-unavailable");
-  const candidates = roomCandidates(values, room, thread, localServerId).filter((candidate) => candidate.botId !== input.botId);
-  if (!candidates.length) return todoFail("no-candidates");
+  const topic = await readJevTopic(host, input, "initial");
+  if (typeof topic === "string") return todoFail(topic);
+  const snapshot = jevTopicSnapshot(topic);
+  const { candidates } = topic;
   let history: readonly JevHistoryMessage[] = Array.isArray(input.history) ? input.history : [];
   if (!history.length && options?.loadHistory) {
     try {
-      history = await options.loadHistory({ values, room, thread, candidates, localServerId });
+      history = await options.loadHistory(topic);
     } catch {
       history = [];
     }
@@ -595,23 +611,7 @@ export async function evaluateJevTodo(
   if (!built) return todoFail("no-text");
   const endpoint = jevSystemOneEndpoint(settings.baseUrl);
   if (!endpoint) return todoFail("unavailable");
-  let beforeValues: BotSettingsValues | null;
-  try {
-    beforeValues = await host.values();
-  } catch {
-    return todoFail("unavailable");
-  }
-  if (!beforeValues) return todoFail("unavailable");
-  const beforeRoom = (beforeValues.groupChats ?? []).find((entry) => entry.id === input.roomId);
-  const beforeThread = beforeRoom?.threads.find((entry) => entry.id === input.threadId);
-  if (!beforeRoom) return todoFail("room-missing");
-  if (!beforeThread) return todoFail("thread-missing");
-  if (beforeThread.taskId) return todoFail("task-topic");
-  const beforeServerId = await host.localServerId();
-  if (!isTodoAuthorAvailable(beforeValues, beforeRoom, beforeThread, input.botId, input.agentId, beforeServerId)) {
-    return todoFail("target-unavailable");
-  }
-  const beforeSend = await settingsStillMatch(settings, generation);
+  const beforeSend = await checkBeforeSend(host, input, snapshot, settings, generation);
   if (beforeSend) return todoFail(beforeSend);
   const response = await postJev(endpoint, settings.apiKey, built.body, fetchImpl);
   if (!response.ok) return todoFail(response.reason);

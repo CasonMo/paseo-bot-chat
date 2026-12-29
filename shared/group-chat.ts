@@ -13,7 +13,7 @@ export const GROUP_RELAY_MAX_DEPTH = 6;
 /** Replies back to the immediate requester allowed along one chain branch. */
 export const GROUP_RELAY_MAX_RETURNS = 2;
 /** Times one bot may author a turn in a chain branch. */
-export const GROUP_RELAY_MAX_VISITS = 3;
+export const GROUP_RELAY_MAX_VISITS = 7;
 
 /**
  * The bounded relay chain carried by the message id of each relayed prompt.
