@@ -1,11 +1,6 @@
+import { t } from "./i18n";
 import { generateReqId, TemplateCardType, WSClient, type TemplateCard, type WsFrame } from "@wecom/aibot-node-sdk";
 import { parseChannelCommand, type ChannelState } from "../shared/channels";
-import {
-  WECOM_IMAGE_DOWNLOAD_FAILED_PLACEHOLDER,
-  WECOM_IMAGE_PLACEHOLDER,
-  WECOM_MIXED_FAILED_HINT,
-  WECOM_MIXED_IMAGE_DOWNLOAD_FAILED_PLACEHOLDER,
-} from "../shared/route-history";
 import type { ChannelCardAction, ChannelInbound, ChannelMenu } from "./channel-inbound";
 
 interface WecomInboundBody {
@@ -129,7 +124,7 @@ export class WecomChannel {
       ack: async () => {
         if (command.kind !== "none") return;
         try {
-          await client.replyStream(frame, streamId, "已收到，正在处理…", false);
+          await client.replyStream(frame, streamId, t("Received, working on it…"), false);
           const timer = setTimeout(() => { void this.watchdog(streamId); }, STREAM_WATCHDOG_MS);
           timer.unref?.();
           this.streams.set(streamId, { client, frame, streamId, chatid, timer });
@@ -138,7 +133,7 @@ export class WecomChannel {
         }
       },
       reply: async (value: string) => {
-        const finalText = value.trim().slice(0, 6000) || "已处理完成。";
+        const finalText = value.trim().slice(0, 6000) || t("Processed.");
         if (await this.finishStream(streamId, finalText)) return;
         await this.sendText(chatid, finalText);
       },
@@ -158,10 +153,10 @@ export class WecomChannel {
         images = [await downloadWecomImage(client, url, body?.image?.aeskey)];
       } catch (error) {
         console.warn("[paseo-bot-chat] couldn't download a WeCom image", error);
-        text = WECOM_IMAGE_DOWNLOAD_FAILED_PLACEHOLDER;
+        text = t("(received an image, but the download failed)");
       }
     } else {
-      text = WECOM_IMAGE_DOWNLOAD_FAILED_PLACEHOLDER;
+      text = t("(received an image, but the download failed)");
     }
     this.dispatch(client, frame, body, text, images, "");
   }
@@ -183,9 +178,9 @@ export class WecomChannel {
     }
     const userText = texts.join("\n").trim();
     let text = userText;
-    if (!text && images.length) text = WECOM_IMAGE_PLACEHOLDER;
-    if (!text && failed) text = WECOM_MIXED_IMAGE_DOWNLOAD_FAILED_PLACEHOLDER;
-    if (text && failed) text += `\n${WECOM_MIXED_FAILED_HINT}`;
+    if (!text && images.length) text = t("(image)");
+    if (!text && failed) text = t("(image download failed)");
+    if (text && failed) text += `\n${t("(some images failed to download)")}`;
     this.dispatch(client, frame, body, text, images, userText);
   }
 
@@ -205,14 +200,14 @@ export class WecomChannel {
 
   private async watchdog(streamId: string): Promise<void> {
     if (!this.streams.has(streamId)) return;
-    await this.finishStream(streamId, "处理时间较长，完成后我会继续发消息。");
+    await this.finishStream(streamId, t("This may take a while; I'll keep you posted when it's done."));
   }
 
   /** Finishes open streams before a plugin reload disconnects the socket. */
   async shutdown(): Promise<void> {
     const ids = [...this.streams.keys()];
     await Promise.race([
-      Promise.allSettled(ids.map((id) => this.finishStream(id, "插件重启中，稍后继续。"))),
+      Promise.allSettled(ids.map((id) => this.finishStream(id, t("The plugin is restarting; I'll continue shortly.")))),
       new Promise((resolve) => setTimeout(resolve, 1500)),
     ]);
     this.stop();
@@ -284,12 +279,12 @@ export function wecomMenuCard(menu: ChannelMenu): TemplateCard {
     card_type: TemplateCardType.ButtonInteraction,
     task_id: taskId,
     main_title: { title: menu.title, desc: `Bot Chat · ${menu.page + 1}/${totalPages}` },
-    sub_title_text: "点数字选择；上一页/下一页翻页",
+    sub_title_text: t("Tap a number to choose; use Previous/Next to page."),
     horizontal_content_list: items.map((label, index) => ({ keyname: String(index + 1), value: label.slice(0, 26) })),
     button_list: [
       ...items.map((_, index) => ({ text: String(index + 1), key: `item:${start + index}`, style: 1 })),
-      ...(menu.page > 0 ? [{ text: "上一页", key: `page:${menu.page - 1}`, style: 2 }] : []),
-      ...((menu.page + 1) * menu.pageSize < menu.items.length ? [{ text: "下一页", key: `page:${menu.page + 1}`, style: 2 }] : []),
+      ...(menu.page > 0 ? [{ text: t("Previous"), key: `page:${menu.page - 1}`, style: 2 }] : []),
+      ...((menu.page + 1) * menu.pageSize < menu.items.length ? [{ text: t("Next"), key: `page:${menu.page + 1}`, style: 2 }] : []),
     ],
   };
 }

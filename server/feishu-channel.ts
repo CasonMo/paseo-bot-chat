@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import type { Client as LarkClient, WSClient as LarkSocket } from "@larksuiteoapi/node-sdk";
 import type { ChannelState } from "../shared/channels";
 import type { ChannelCardAction, ChannelInbound, ChannelMenu } from "./channel-inbound";
@@ -91,7 +92,7 @@ export class FeishuChannel {
           ack: async (text) => { await this.sendText(conversationId, text); },
         };
         await this.onCardAction?.(action);
-        const fallbackToast = action.ok === false ? "操作失败" : value?.action === "page" ? "已翻页" : "已切换";
+        const fallbackToast = action.ok === false ? t("Action failed") : value?.action === "page" ? t("Page changed") : t("Switched");
         return { toast: { type: action.ok === false ? "error" : "success", content: action.toast ?? fallbackToast } };
       },
     } as never);
@@ -192,7 +193,7 @@ export class FeishuChannel {
       ...(typeof message.parent_id === "string" && message.parent_id.trim() ? { quoteId: message.parent_id } : {}),
       ack: async () => {},
       reply: async (value: string) => {
-        const finalText = value.trim().slice(0, 12_000) || "已完成。";
+        const finalText = value.trim().slice(0, 12_000) || t("Finished.");
         const content = JSON.stringify({ text: finalText });
         const api = this.api;
         if (!api) throw new Error("Feishu is not connected.");
@@ -241,7 +242,7 @@ export function feishuMenuCard(menu: ChannelMenu): Record<string, unknown> {
     config: { wide_screen_mode: true },
     header: { title: { tag: "plain_text", content: menu.title }, template: "blue" },
     elements: [
-      { tag: "div", text: { tag: "lark_md", content: `${items.map((label, index) => `${index + 1}、${label}`).join("\n")}\n\n第 ${menu.page + 1}/${totalPages} 页` } },
+      { tag: "div", text: { tag: "lark_md", content: `${items.map((label, index) => `${index + 1}、${label}`).join("\n")}\n\n${t("Page {{page}} of {{total}}", { page: menu.page + 1, total: totalPages })}` } },
       {
         tag: "action",
         layout: "flow",
@@ -252,8 +253,8 @@ export function feishuMenuCard(menu: ChannelMenu): Record<string, unknown> {
             type: "default",
             value: { action: "item", index: start + index },
           })),
-          ...(menu.page > 0 ? [{ tag: "button", text: { tag: "plain_text", content: "上一页" }, type: "default", value: { action: "page", page: menu.page - 1 } }] : []),
-          ...((menu.page + 1) * menu.pageSize < menu.items.length ? [{ tag: "button", text: { tag: "plain_text", content: "下一页" }, type: "default", value: { action: "page", page: menu.page + 1 } }] : []),
+          ...(menu.page > 0 ? [{ tag: "button", text: { tag: "plain_text", content: t("Previous") }, type: "default", value: { action: "page", page: menu.page - 1 } }] : []),
+          ...((menu.page + 1) * menu.pageSize < menu.items.length ? [{ tag: "button", text: { tag: "plain_text", content: t("Next") }, type: "default", value: { action: "page", page: menu.page + 1 } }] : []),
         ],
       },
     ],

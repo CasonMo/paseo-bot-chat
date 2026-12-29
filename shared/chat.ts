@@ -63,16 +63,21 @@ export interface ChatApi {
   readonly providers: { snapshot(): Promise<ProviderSnapshotLike<{ provider: string; models?: { id: string; isDefault?: boolean; isSelectable?: boolean }[] }>> };
 }
 
+function checkConnection(valid?: () => boolean) {
+  if (valid && !valid()) throw new Error("External connection changed.");
+}
+
 /**
  * The Bots project: one Paseo project for the plugin, one workspace per bot.
  * Paseo registers a project the first time a folder is opened; that opening
  * also creates a workspace for the project folder itself, which is archived so
  * the project only lists bot workspaces.
  */
-async function botsProjectId(api: ChatApi, root: string): Promise<string> {
+async function botsProjectId(api: ChatApi, root: string, valid?: () => boolean): Promise<string> {
   const { projects } = await api.projects.list();
   const existing = projects.find((project) => normalize(project.projectRootPath) === normalize(root));
   if (existing) return existing.projectId;
+  checkConnection(valid);
   const rootWorkspace = await api.workspaces.open(root);
   const snapshot = rootWorkspace.current() ?? (await rootWorkspace.refresh());
   if (!snapshot) throw new Error("Paseo didn't register the Bots project.");
@@ -81,7 +86,7 @@ async function botsProjectId(api: ChatApi, root: string): Promise<string> {
 }
 
 /** Finds the bot's workspace (by its folder) or creates it, and keeps its title in step with the bot's name. */
-async function ensureBotWorkspace(api: ChatApi, bot: Bot, placement: BotPlacement) {
+async function ensureBotWorkspace(api: ChatApi, bot: Bot, placement: BotPlacement, valid?: () => boolean) {
   const { entries } = await api.workspaces.list({ filter: { includeBackground: true } });
   const mine = entries.find(
     (workspace) =>
@@ -90,12 +95,14 @@ async function ensureBotWorkspace(api: ChatApi, bot: Bot, placement: BotPlacemen
       // A custom folder can have other workspaces; only the one named after the bot is the bot's.
       (placement.projectRoot !== null || workspace.title === bot.name),
   );
+  checkConnection(valid);
   if (mine) {
     const handle = api.workspaces.ref(mine);
     if (mine.title !== bot.name) await handle.setTitle(bot.name);
     return handle;
   }
-  const projectId = placement.projectRoot ? await botsProjectId(api, placement.projectRoot) : undefined;
+  const projectId = placement.projectRoot ? await botsProjectId(api, placement.projectRoot, valid) : undefined;
+  checkConnection(valid);
   return api.workspaces.create({
     title: bot.name,
     background: true,
@@ -112,6 +119,7 @@ export async function syncBotWorkspaceTitle(api: ChatApi, bot: Bot, placement: B
 }
 
 export interface StartChatInput {
+  valid?(): boolean;
   bot: Bot;
   /** Resolves the bot's MCP servers. */
   library: Library;
@@ -138,7 +146,8 @@ export interface StartChatInput {
 export async function startBotChat(api: ChatApi, input: StartChatInput): Promise<string> {
   const { bot } = input;
   const model = bot.model ?? (await resolveDefaultModel(api, bot.provider));
-  const workspace = await ensureBotWorkspace(api, bot, input.placement);
+  const workspace = await ensureBotWorkspace(api, bot, input.placement, input.valid);
+  checkConnection(input.valid);
   const agent = await workspace.agents.create({
     ...(input.agentId ? { agentId: input.agentId } : {}),
     config: buildAgentConfig(bot, input.library, model, input.systemPrompt, input.plugin),

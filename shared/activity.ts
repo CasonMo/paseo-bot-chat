@@ -23,7 +23,9 @@ export function redactSecrets(text: string): string {
     .replace(/\bgh[pousr]_[A-Za-z0-9]{20,}/g, "[redacted]")
     .replace(/\bxox[abprs]-[A-Za-z0-9-]{10,}/g, "[redacted]")
     .replace(/\bAKIA[0-9A-Z]{16}\b/g, "[redacted]")
-    .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{20,}/g, "$1 [redacted]");
+    .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{20,}/g, "$1 [redacted]")
+    .replace(/(\/bot)\d+:[A-Za-z0-9_-]+/gi, "$1[redacted]")
+    .replace(/(?<![A-Za-z0-9])\d{4,}:[A-Za-z0-9_-]{6,}/g, "[redacted]");
 }
 
 /** "mcp__bots__ask_bot" and "bots.ask_bot" read as "bots/ask_bot"; built-in tools keep their names. */

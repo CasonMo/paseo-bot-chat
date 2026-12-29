@@ -60,7 +60,7 @@ export async function listRoomThreadAgents(host: BotsHost, roomId: string, botId
  * prompt, its folder, and the plugin's tools and connected apps. Routines and
  * requests from other bots start chats with it.
  */
-export async function startChat(host: BotsHost, relay: Relay, bot: Bot, input: { prompt: string; title: string; labels: Record<string, string>; metadata?: Record<string, string>; agentId?: string; systemPromptSuffix?: string; images?: { data: string; mimeType: string }[]; clientMessageId?: string }): Promise<string> {
+export async function startChat(host: BotsHost, relay: Relay, bot: Bot, input: { valid?(): boolean; prompt: string; title: string; labels: Record<string, string>; metadata?: Record<string, string>; agentId?: string; systemPromptSuffix?: string; images?: { data: string; mimeType: string }[]; clientMessageId?: string }): Promise<string> {
   const paseo = host.requirePaseo();
   if (bot.hostId) throw new Error(`${bot.name} runs on another host, so its chats can't be started from here.`);
   const library = await host.library();
@@ -82,5 +82,6 @@ export async function startChat(host: BotsHost, relay: Relay, bot: Bot, input: {
     metadata: input.metadata,
     images: input.images,
     clientMessageId: input.clientMessageId,
+    valid: input.valid,
   });
 }

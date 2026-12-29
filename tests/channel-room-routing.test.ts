@@ -5,8 +5,9 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ChannelManager } from "../server/channel-manager";
 import { BotsHost } from "../server/host";
-import { saveJevKey, setJevMode } from "../server/jev";
-import { readChannelConversation } from "../server/channel-store";
+import { saveJevKey, setJevDebug, setJevMode } from "../server/jev";
+import { listChannelBindings, readChannelConversation, saveChannelBinding } from "../server/channel-store";
+import type { ChannelReplies } from "../server/channel-replies";
 import { contextSeedText } from "../shared/agent-context";
 import { BOT_LABEL, GROUP_CHAT_LABEL, GROUP_THREAD_LABEL, type BotSettingsValues, type GroupChat } from "../shared/bot";
 import { groupPrompt } from "../shared/group-chat";
@@ -172,6 +173,39 @@ async function selectTopic(manager: ChannelManager, platform: Platform = "wecom"
   await handleIn(manager, inbound(`menu-1-${platform}-${roomId}`, "/话题"), platform, roomId);
   await handleIn(manager, inbound(`menu-2-${platform}-${roomId}`, `/话题 ${index}`), platform, roomId);
 }
+
+it("keeps Telegram on its revision-bound room route and resumes an unsubmitted reservation without Jev", async () => {
+  await enableJev();
+  await setJevDebug(true);
+  const fetchImpl = vi.fn(async () => jevResponse("option_2", 0.95));
+  globalThis.fetch = fetchImpl;
+  await saveChannelBinding({ targetKind: "global", targetId: "global", telegram: { token: "<token>", access: ["11"] } });
+  const binding = (await listChannelBindings())[0]!;
+  const sends: Sent[] = [];
+  const manager = new ChannelManager(makeHost(valuesFor(), sends), {} as never);
+  const router = manager as unknown as { route: (...args: unknown[]) => Promise<void>; replies: ChannelReplies };
+  const accepted = vi.spyOn(router.replies, "accepted");
+  const route = (id: string, text: string, valid = true) => router.route("telegram", "demo", binding, {
+    ...inbound(id, text), conversationId: "11", valid: () => valid,
+  });
+  await route("1", "/chats");
+  await route("2", "/chats 1");
+  const reservation = {
+    platform: "telegram" as const, account: "demo", externalChatId: "11", revision: binding.telegram!.revision,
+    agentId: "thread-1-agent-1", recipient: "room:bot-1",
+    messageId: "channel-telegram-" + createHash("sha256").update(JSON.stringify(["demo", "11", "3"])).digest("hex"),
+  };
+  expect(await router.replies.reserve(reservation, true, () => true)).toBe(true);
+  router.replies.release(reservation);
+  await route("3", "Check the release");
+  await route("3", "Check the release");
+  await route("4", "Revoked", false);
+  expect(sends.map((entry) => entry.agentId)).toEqual(["thread-1-agent-1"]);
+  expect(sends[0]!.messageId).toBe(reservation.messageId);
+  expect(accepted).not.toHaveBeenCalled();
+  expect(fetchImpl).not.toHaveBeenCalled();
+  await manager.stop();
+});
 
 describe.each(PLATFORMS)("room message routing over %s", (platform) => {
   it("keeps AdminBot on the room owner without calling Jev even with a saved key", async () => {
@@ -552,13 +586,13 @@ describe.each(PLATFORMS)("room message routing over %s", (platform) => {
   it("keeps a retryable path without clearing the topic when both the Jev pick and owner are unavailable", async () => {
     await enableJev();
     const agents = defaultAgents();
-    agents["thread-1-agent-1"] = { ...agents["thread-1-agent-1"]!, archivedAt: NOW };
-    agents["thread-1-agent-2"] = { ...agents["thread-1-agent-2"]!, archivedAt: NOW };
     const sends: Sent[] = [];
     const fetchImpl = vi.fn(async () => jevResponse("option_2", 0.95));
     globalThis.fetch = fetchImpl as never;
     const manager = new ChannelManager(makeHost(valuesFor(), sends, agents), {} as never);
     await selectTopic(manager, platform);
+    agents["thread-1-agent-1"] = { ...agents["thread-1-agent-1"]!, archivedAt: NOW };
+    agents["thread-1-agent-2"] = { ...agents["thread-1-agent-2"]!, archivedAt: NOW };
     const before = await readChannelConversation(conversationKey(platform));
     await expect(handle(manager, inbound("both-archived", "帮我看下发布"), platform)).rejects.toThrow();
     expect(sends).toEqual([]);
@@ -794,7 +828,6 @@ describe.each(PLATFORMS)("room message routing over %s", (platform) => {
     const [alice] = values.bots;
     const prompt = (text: string) => groupPrompt({ chat: room, self: alice, bots: values.bots, history: [], text });
     const agents = defaultAgents();
-    agents["thread-1-agent-1"] = { ...agents["thread-1-agent-1"]!, refreshError: new Error("BLOCK-RAW-ERROR") };
     const timelines: Record<string, TimelineEntry[]> = {
       "thread-1-agent-1": [{ timestamp: "2026-01-01T00:00:01.000Z", item: { type: "user_message", text: prompt("BLOCK-UNREADABLE"), clientMessageId: "old-fail" } }],
       "thread-1-agent-2": [{ timestamp: "2026-01-01T00:00:02.000Z", item: { type: "user_message", text: prompt("VALID-HISTORY"), clientMessageId: "old-valid" } }],
@@ -810,6 +843,7 @@ describe.each(PLATFORMS)("room message routing over %s", (platform) => {
     globalThis.fetch = fetchImpl as never;
     const manager = new ChannelManager(makeHost(values, sends, agents, timelines), {} as never);
     await selectTopic(manager, platform);
+    agents["thread-1-agent-1"] = { ...agents["thread-1-agent-1"]!, refreshError: new Error("BLOCK-RAW-ERROR") };
     await handle(manager, inbound("partial-history", "当前问题"), platform);
     expect(fetchImpl).toHaveBeenCalledTimes(1);
     expect(sends.map((entry) => entry.agentId)).toEqual(["thread-1-agent-2"]);

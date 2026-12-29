@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChannelInbound } from "../server/channel-inbound";
+import { setLocale } from "../server/i18n";
 import { WecomChannel } from "../server/wecom-channel";
 
 const sdk = vi.hoisted(() => ({
@@ -31,6 +32,7 @@ let channel: WecomChannel | undefined;
 const messages: ChannelInbound[] = [];
 
 beforeEach(() => {
+  setLocale("zh");
   sdk.handlers.clear();
   sdk.failUrls.clear();
   messages.length = 0;
@@ -40,6 +42,7 @@ beforeEach(() => {
 afterEach(() => {
   channel?.stop();
   channel = undefined;
+  setLocale("en");
   vi.restoreAllMocks();
 });
 

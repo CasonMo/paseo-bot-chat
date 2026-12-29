@@ -1,6 +1,6 @@
 {
   "name": "paseo-bot-chat",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "private": true,
   "files": [
     "paseo-plugin.json",
@@ -34,7 +34,7 @@
     "vitest": "^4.1.11",
     "zod": "^4.4.3"
   },
-  "description": "Personal bots, teams and shared rooms for Paseo. Chat in private or room topics, run and track room tasks, connect WeCom and Feishu, and manage memory, routines, skills and tools.",
+  "description": "Personal bots, teams and shared rooms for Paseo. Chat in private or room topics, run and track room tasks, connect WeCom, Feishu and Telegram, and manage memory, routines, skills and tools.",
   "license": "MIT",
   "homepage": "https://github.com/CasonMo/paseo-bot-chat#readme",
   "repository": {
@@ -61,7 +61,7 @@
   },
   "packages": {
     "": {
-      "version": "0.11.0"
+      "version": "0.12.0"
     }
   }
 }
