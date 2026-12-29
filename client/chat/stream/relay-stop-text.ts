@@ -15,7 +15,7 @@ export function relayStopMessage(reason: GroupRelayStopReason, targetName: strin
     case "returns":
       return t("Relay to {{name}} stopped: too many replies back to the requester.", { name });
     case "depth":
-      return t("Relay to {{name}} stopped: this chain is too deep.", { name });
+      return t("Relay to {{name}} stopped: this chain reached its depth limit. Adjust it in Bot Chat settings → Group chats, or send a new message to start a new chain.", { name });
     case "takeover":
       return t("This reply may need a teammate to take over, but no safe handoff target is available. Please check who should continue.");
   }

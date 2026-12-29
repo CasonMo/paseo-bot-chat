@@ -327,7 +327,7 @@ describe("Telegram ChannelsSection UI", () => {
       root!.unmount();
       root = create(
         <AppI18n>
-          <SettingsView colors={{ surface0: "#fff", accent: "#00f" } as never} ui={DEFAULT_BOT_LIST_UI} bottomInset={0} onChange={vi.fn()} onBack={vi.fn()} />
+          <SettingsView colors={{ surface0: "#fff", accent: "#00f" } as never} ui={DEFAULT_BOT_LIST_UI} bottomInset={0} onChange={vi.fn()} onSaveRelayMaxDepth={async () => true} onBack={vi.fn()} />
         </AppI18n>,
       );
     });
@@ -340,7 +340,7 @@ describe("Telegram ChannelsSection UI", () => {
     await act(async () => {
       root!.update(
         <AppI18n>
-          <SettingsView colors={{ surface0: "#fff", accent: "#00f" } as never} ui={DEFAULT_BOT_LIST_UI} bottomInset={0} onChange={vi.fn()} onBack={vi.fn()} />
+          <SettingsView colors={{ surface0: "#fff", accent: "#00f" } as never} ui={DEFAULT_BOT_LIST_UI} bottomInset={0} onChange={vi.fn()} onSaveRelayMaxDepth={async () => true} onBack={vi.fn()} />
         </AppI18n>,
       );
     });

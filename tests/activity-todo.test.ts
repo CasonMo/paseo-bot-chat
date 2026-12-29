@@ -7,7 +7,7 @@ import { BotsHost } from "../server/host";
 import { saveJevKey, setJevMode } from "../server/jev";
 import { MemoryJournal } from "../server/journal";
 import { BOT_LABEL, GROUP_CHAT_LABEL, GROUP_THREAD_LABEL, type BotSettingsValues, type GroupChat } from "../shared/bot";
-import { groupPrompt, relayChainStep, relayMessageId } from "../shared/group-chat";
+import { groupPrompt, parseRelayMessageId, relayChainStep, relayMessageId } from "../shared/group-chat";
 import { GROUP_HANDOFF_METADATA, groupHandoffMetadataJson } from "../shared/handoff";
 import { interactionReplyText, type Interaction } from "../shared/interaction";
 import { makeBot, NOW } from "./helpers";
@@ -140,6 +140,31 @@ function todoAnswer(todo: "done" | "waiting_user" | "needs_action", todoConfiden
 const settle = (ms = 60) => new Promise((resolve) => setTimeout(resolve, ms));
 
 describe("turn.after Jev pending-todo dispatch", () => {
+  it.each([undefined, 0])("honors the configured depth of %s for automatic assignments", async (limit) => {
+    await saveJevKey(KEY);
+    await setJevMode("jev");
+    const harness = makeHarness();
+    harness.values.relayMaxDepth = limit;
+    globalThis.fetch = vi.fn(async () => todoAnswer("needs_action", 0.9, "option_1", 0.9)) as never;
+    const chain = {
+      chain: "human:deep-todo", room: "room-1", source: agents[finisher.id], turn: "prior-turn",
+      target: dev.id, depth: 6, returns: 0, visits: { [finisher.id]: 1 }, last: finisher.id,
+    };
+    const prompt = groupPrompt({ chat: harness.values.groupChats![0]!, self: dev, bots, history: [], text: "实现后还要测试", peer: finisher.name });
+    setPeerTurn(harness, agents[dev.id], "turn-deep-todo", {
+      agentId: agents[dev.id], prompt, messageId: relayMessageId(chain), options: {},
+    }, "实现完成，等待测试");
+    await endTurn(harness, agents[dev.id], "turn-deep-todo");
+    if (limit === 0) {
+      await vi.waitFor(() => expect(harness.sends).toHaveLength(1));
+      expect(parseRelayMessageId(harness.sends[0]!.messageId)).toMatchObject({ chain: chain.chain, depth: 7 });
+      expect(harness.notices).toHaveLength(0);
+    } else {
+      await vi.waitFor(() => expect(harness.notices).toHaveLength(1));
+      expect(harness.sends).toHaveLength(0);
+    }
+  });
+
   it("relays develop → test → review → finisher and stops when done, without leaking ids or keys", async () => {
     await saveJevKey(KEY);
     await setJevMode("jev");
@@ -241,6 +266,7 @@ describe("turn.after Jev pending-todo dispatch", () => {
     await saveJevKey(KEY);
     await setJevMode("jev");
     const harness = makeHarness();
+    harness.values.relayMaxDepth = 0;
     let calls = 0;
     const fetchImpl = vi.fn(async () => {
       const call = ++calls;

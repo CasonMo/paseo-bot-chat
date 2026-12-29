@@ -141,6 +141,43 @@ async function fixture(bots: { id: string; name: string }[]) {
 }
 
 describe("room ask_bot and completion relay chain", () => {
+  it("checks the saved depth before a room ask and preserves a deeper completion receipt", async () => {
+    const f = await fixture([
+      { id: "bot-lead", name: "Lead" },
+      { id: "bot-worker", name: "Worker" },
+      { id: "bot-review", name: "Reviewer" },
+    ]);
+    const lead = f.agentIdOf("bot-lead");
+    const worker = f.agentIdOf("bot-worker");
+    const chain: GroupRelayChain = {
+      chain: "human:deep-ask", room: "room-1", source: f.agentIdOf("bot-review"), turn: "prior-turn", target: "bot-lead",
+      depth: 6, returns: 0, visits: { "bot-review": 1 }, last: "bot-review",
+    };
+    const text = groupPrompt({ chat: f.values.groupChats![0]!, self: f.built[0]!, bots: f.built, history: [], text: "请检查", peer: "Reviewer" });
+    f.setTimeline(lead, [{ turnId: "lead-ask", item: { type: "user_message", text, clientMessageId: relayMessageId(chain) } }]);
+    const ask = () => f.askBot.run({ bot: "worker", message: "请检查", wait: false }, f.caller);
+    expect(await f.askBot.available!(f.caller)).toBe(false);
+    await expect(ask()).rejects.toThrow(/relay chain limit \(depth\)/);
+    expect(f.sent).toHaveLength(0);
+
+    f.values.relayMaxDepth = 8;
+    await ask();
+    const sent = f.sent[0]!;
+    expect(parseRelayMessageId(sent.messageId)).toMatchObject({ chain: chain.chain, depth: 7, target: "bot-worker" });
+    f.values.relayMaxDepth = 2;
+    f.setTimeline(worker, [
+      { turnId: "worker-completion", item: { type: "user_message", text: sent.text, clientMessageId: sent.messageId } },
+      { turnId: "worker-completion", item: { type: "assistant_message", text: "已检查" } },
+    ]);
+    await f.notifications.finished({
+      agent: { id: worker, metadata: f.agents.get(worker)!.metadata },
+      turnId: "worker-completion", outcome: { kind: "completed" },
+    }, f.paseo);
+    expect(f.sent).toHaveLength(2);
+    expect(parseRelayMessageId(f.sent[1]!.messageId)).toMatchObject({ chain: chain.chain, depth: 7, target: "bot-lead", returns: 1 });
+    await f.notifications.stop();
+  });
+
   it("propagates the chain through ask_bot, completion updates and explicit mentions", async () => {
     const f = await fixture([
       { id: "bot-lead", name: "Lead" },

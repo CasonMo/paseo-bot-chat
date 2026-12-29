@@ -726,7 +726,15 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
   ) : null;
 
   const botSettingsScreen = preferencesOpen ? (
-    <SettingsView colors={colors} ui={listUi} bottomInset={bottomInset} onChange={(patch) => updateUi((current) => ({ ...current, ...patch }))} onBack={() => setPreferencesOpen(false)} />
+    <SettingsView
+      colors={colors}
+      ui={listUi}
+      relayMaxDepth={settings.values.relayMaxDepth}
+      bottomInset={bottomInset}
+      onChange={(patch) => updateUi((current) => ({ ...current, ...patch }))}
+      onSaveRelayMaxDepth={(relayMaxDepth) => commit((values) => ({ ...values, relayMaxDepth }))}
+      onBack={() => setPreferencesOpen(false)}
+    />
   ) : null;
 
   /** On phones the conversation header owns the list entry; other pages keep the nav row. */

@@ -4,7 +4,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { BotsSurface } from "../client/BotsSurface";
 import { BotSidebar } from "../client/BotSidebar";
-import { botSettings } from "../shared/bot";
+import { SettingsView } from "../client/SettingsView";
+import { botSettings, DEFAULT_BOT_LIST_UI } from "../shared/bot";
 
 const host = vi.hoisted(() => ({
   ready: false,
@@ -151,5 +152,46 @@ describe("bot surface settings loading", () => {
     host.ready = true;
     await act(async () => { root!.update(screen()); });
     expect(root!.root.findAll((node) => node.props.accessibilityLabel === "Skills & Tools").length).toBeGreaterThan(0);
+  });
+});
+
+describe("relay chain depth settings", () => {
+  it("shows the default and saves only explicit valid or unlimited limits", async () => {
+    const save = vi.fn(async () => true);
+    const screen = (relayMaxDepth?: number) => (
+      <SettingsView
+        colors={{ surface0: "#ffffff", surface1: "#eeeeee", surface2: "#dddddd", foreground: "#111111", foregroundMuted: "#666666", accent: "#0000ff", border: "#cccccc" } as never}
+        ui={DEFAULT_BOT_LIST_UI}
+        relayMaxDepth={relayMaxDepth}
+        bottomInset={0}
+        onChange={vi.fn()}
+        onSaveRelayMaxDepth={save}
+        onBack={vi.fn()}
+      />
+    );
+    await act(async () => { root = create(screen()); });
+    const section = () => root!.root.findByProps({ title: "Group chats" });
+    const field = () => section().findByType("SettingsInput" as never);
+    const action = () => section().findByType("SettingsAction" as never);
+    expect(field().props.initialValue).toBe("6");
+    expect(action().props.disabled).toBe(true);
+
+    for (const invalid of ["", "-1", "1.5", "1e2", "9007199254740992"]) {
+      await act(async () => { field().props.onChangeText(invalid); });
+      expect(action().props.disabled).toBe(true);
+      await act(async () => { action().props.onPress(); });
+    }
+    expect(save).not.toHaveBeenCalled();
+
+    for (const limit of [12, 0]) {
+      await act(async () => { field().props.onChangeText(String(limit)); });
+      expect(action().props.disabled).toBe(false);
+      await act(async () => { action().props.onPress(); });
+      expect(save).toHaveBeenLastCalledWith(limit);
+      await act(async () => { root!.update(screen(limit)); });
+      expect(field().props.initialValue).toBe(String(limit));
+      expect(action().props.disabled).toBe(true);
+    }
+    expect(action().props.label).toBe("No relay depth limit");
   });
 });

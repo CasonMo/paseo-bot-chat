@@ -242,7 +242,7 @@ async function relayMentions(input: {
     const targetThread = thread.members.some((entry) => entry.botId === targetId) ? thread : sourceThread;
     const member = targetThread?.members.find((entry) => entry.botId === targetId);
     if (!target || !targetThread || !member || (!member.agentId && !relay)) continue;
-    const block = relayBlockReasonAny(chains, targetId);
+    const block = relayBlockReasonAny(chains, targetId, values.relayMaxDepth);
     if (block) {
       blocked.push({ targetName: target.name, reason: block });
       continue;
@@ -320,7 +320,7 @@ function trustedTodoDispatcher(
 }
 
 /** Keeps automatic follow-up handoffs acyclic and stops ping-pong after one return to the requester. */
-function todoDispatchBlocked(chains: readonly GroupRelayChain[], targetId: string, mode: "assign" | "fallback"): boolean {
+function todoDispatchBlocked(chains: readonly GroupRelayChain[], targetId: string, mode: "assign" | "fallback", maxDepth?: number): boolean {
   if (!chains.length) return true;
   for (const chain of chains) {
     const visits = chain.visits[targetId] ?? 0;
@@ -331,7 +331,7 @@ function todoDispatchBlocked(chains: readonly GroupRelayChain[], targetId: strin
     } else if (visits > 0) {
       return true;
     }
-    if (relayBlockReasonAny([chain], targetId)) return true;
+    if (relayBlockReasonAny([chain], targetId, maxDepth)) return true;
   }
   return false;
 }
@@ -508,7 +508,7 @@ async function sendTodoRelay(input: {
   const target = values.bots.find((entry) => entry.id === targetId && !entry.archived);
   const member = thread.members.find((entry) => entry.botId === targetId);
   if (!target || !member) return false;
-  if (todoDispatchBlocked(chains, targetId, mode)) return false;
+  if (todoDispatchBlocked(chains, targetId, mode, values.relayMaxDepth)) return false;
   const askCount = countAskBotCalls(entries as unknown as Array<{ item?: { type?: string; name?: unknown; status?: unknown } }>);
   if (!reserveTurnDelivery(deliveryTurnKey, askCount)) return false;
   const source = values.bots.find((entry) => entry.id === botId);

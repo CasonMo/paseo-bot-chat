@@ -139,6 +139,8 @@ describe("group relay chain", () => {
     expect(next.visits["bot-review"]).toBe(7);
     expect(parseRelayMessageId(relayMessageId(next))).toEqual(next);
     expect(relayBlockReason(next, "bot-review")).toBe("visits");
+    expect(relayBlockReason(next, "bot-review", 0)).toBe("visits");
+    expect(relayBlockReason({ ...next, returns: 2, visits: {} }, "bot-review", 0)).toBe("returns");
   });
 
   it("delivers the real multi-role delegation chain and stops at the return limit with visible feedback", async () => {
@@ -226,26 +228,43 @@ describe("group relay chain", () => {
     expect(abc.notices.length).toBe(1);
   });
 
-  it("stops delegations when the chain depth limit is reached and reports it", async () => {
-    const others = Array.from({ length: 7 }, (_, index) => ({ id: `bot-n${index + 1}`, name: `N${index + 1}` }));
+  it.each([
+    { limit: undefined, sentSteps: 6 },
+    { limit: 2, sentSteps: 2 },
+    { limit: 8, sentSteps: 8 },
+    { limit: 0, sentSteps: 9 },
+  ])("relays $sentSteps delegation steps with a depth setting of $limit", async ({ limit, sentSteps }) => {
+    const others = Array.from({ length: 10 }, (_, index) => ({ id: `bot-n${index + 1}`, name: `N${index + 1}` }));
     const h = await harness({ roomId: "room-depth", bots: [{ id: "bot-lead", name: "Lead" }, ...others] });
+    h.values.relayMaxDepth = limit;
     const lead = h.agentIdOf("bot-lead");
     h.deliver(lead, "t1", "@N1 请跟进");
     await h.end(lead, "t1");
-    for (let index = 1; index <= 6; index++) {
+    for (let index = 1; index <= (limit === 0 ? sentSteps - 1 : sentSteps); index++) {
       const current = h.agentIdOf(`bot-n${index}`);
-      h.deliverSent(current, `t-${index + 1}`, index < 6 ? `@N${index + 1} 继续` : "@N7 继续");
+      h.deliverSent(current, `t-${index + 1}`, `@N${index + 1} 继续`);
       await h.end(current, `t-${index + 1}`);
     }
-    expect(h.sent).toHaveLength(6);
+    const chains = h.sent.map(({ messageId }) => parseRelayMessageId(messageId)!);
+    expect(chains.map(({ depth }) => depth)).toEqual(Array.from({ length: sentSteps }, (_, index) => index + 1));
+    expect(new Set(chains.map(({ chain }) => chain)).size).toBe(1);
+    if (limit === 0) {
+      expect(h.notices).toHaveLength(0);
+      h.values.relayMaxDepth = 2;
+      const latest = h.agentIdOf(`bot-n${sentSteps}`);
+      h.deliverSent(latest, "turn-after-limit-change", `@N${sentSteps + 1} 继续`);
+      await h.end(latest, "turn-after-limit-change");
+      expect(h.sent).toHaveLength(sentSteps);
+    }
     expect(h.notices.at(-1)).toEqual(expect.objectContaining({
-      item: expect.objectContaining({ data: expect.objectContaining({ reason: "depth", targetName: "N7" }) }),
+      item: expect.objectContaining({ data: expect.objectContaining({ reason: "depth", targetName: `N${sentSteps + 1}` }) }),
     }));
   });
 
   it("caps one reply's fan-out and reports it", async () => {
     const others = Array.from({ length: 5 }, (_, index) => ({ id: `bot-b${index + 1}`, name: `B${index + 1}` }));
     const h = await harness({ roomId: "room-fanout-one", bots: [{ id: "bot-lead", name: "Lead" }, ...others] });
+    h.values.relayMaxDepth = 0;
     const lead = h.agentIdOf("bot-lead");
     h.deliver(lead, "t1", "@B1 @B2 @B3 @B4 @B5 都看");
     await h.end(lead, "t1");

@@ -130,7 +130,7 @@ function metaLock(agentId: string): string {
   return `handoff-meta:${agentId}`;
 }
 
-/** Fixed-size identity for a relayed message id (which can be several KB at maximum chain depth). */
+/** Fixed-size identity for a relayed message id (which grows with the number of participating bots). */
 export function handoffDeliveryHash(deliveryId: string): string {
   return createHash("sha256").update(deliveryId).digest("hex");
 }

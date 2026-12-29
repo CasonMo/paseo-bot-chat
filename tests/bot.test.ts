@@ -147,6 +147,17 @@ describe("settings schema", () => {
     const bots = BOT_TEMPLATES.map((template) => bot({ id: template.id, name: template.name, title: template.title, soul: template.soul }));
     expect(botSettings.schema.parse({ bots }).bots).toHaveLength(BOT_TEMPLATES.length);
   });
+
+  it("persists custom and unlimited relay depth and rejects invalid input", () => {
+    expect(botSettings.schema.parse({}).relayMaxDepth).toBeUndefined();
+    for (const relayMaxDepth of [0, 2, 12]) {
+      const saved = JSON.stringify(botSettings.schema.parse({ relayMaxDepth }));
+      expect(botSettings.schema.parse(JSON.parse(saved)).relayMaxDepth).toBe(relayMaxDepth);
+    }
+    for (const relayMaxDepth of [null, "0", -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+      expect(botSettings.schema.safeParse({ relayMaxDepth }).success).toBe(false);
+    }
+  });
 });
 
 describe("migrateV2", () => {

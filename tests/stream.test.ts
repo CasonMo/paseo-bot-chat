@@ -28,6 +28,12 @@ describe("relay stop messages", () => {
     expect(fanout).toContain("at most 3 members");
     expect(fanout).not.toMatch(/mention/i);
   });
+
+  it("points depth stops to the group chats setting and a new chain", () => {
+    const depth = relayStopMessage("depth", "Ben");
+    expect(depth).toContain("Bot Chat settings → Group chats");
+    expect(depth).toContain("send a new message to start a new chain");
+  });
 });
 
 let seq = 0;
