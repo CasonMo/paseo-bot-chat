@@ -1,7 +1,7 @@
 {
   "id": "paseo-bot-chat",
   "name": "Bot Chat",
-  "description": "Paseo bots for chats and rooms with tasks and suggested replies. AdminBot or Jev routing (default https://api.typesafe.ai/v1/systemone; host jev.json). Connect WeCom, Feishu and allowlisted Telegram.",
+  "description": "Build your own team of AI assistants in Paseo and work together through chat.",
   "icon": "assets/icon.png",
   "media": [
     "assets/screenshots/identity.png",
@@ -13,15 +13,15 @@
   "translations": {
     "zh-CN": {
       "name": "Bot Chat",
-      "description": "在 Paseo 中与 Bot 私聊、群聊，跟踪任务并使用推荐回复。可选 AdminBot 或 Jev 路由（默认地址 https://api.typesafe.ai/v1/systemone；主机配置 jev.json）。支持企微（WeCom）、飞书（Feishu）和带授权名单的 Telegram。"
+      "description": "在 Paseo 里组建你的 AI 团队，通过对话与各有所长的助手一起完成工作。"
     },
     "ja": {
       "name": "Bot Chat",
-      "description": "Paseo のボットと個別・グループでチャット。タスク管理と返信候補に対応。振り分けは AdminBot または Jev（既定の接続先 https://api.typesafe.ai/v1/systemone、ホストの設定ファイル jev.json）。WeCom、Feishu、許可リスト付き Telegram と連携できます。"
+      "description": "Paseo で自分だけの AI アシスタントチームを作り、チャットで一緒に仕事を進めましょう。"
     },
     "ko": {
       "name": "Bot Chat",
-      "description": "Paseo 봇과의 개인·그룹 채팅, 작업 관리와 추천 답장을 지원합니다. AdminBot 또는 Jev 라우팅(기본 주소 https://api.typesafe.ai/v1/systemone, 호스트 설정 파일 jev.json)을 선택하고 WeCom, Feishu, 허용 목록 기반 Telegram을 연결하세요."
+      "description": "Paseo에서 나만의 AI 비서 팀을 꾸리고 대화를 통해 함께 일하세요."
     }
   },
   "build": [

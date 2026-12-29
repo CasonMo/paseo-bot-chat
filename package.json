@@ -34,7 +34,7 @@
     "vitest": "^4.1.11",
     "zod": "^4.4.3"
   },
-  "description": "Personal bots, teams and shared rooms for Paseo. Chat privately or in room topics, route messages with AdminBot or Jev, track tasks, use optional suggested replies, connect WeCom, Feishu and access-controlled Telegram, and manage memory, routines, skills and tools.",
+  "description": "Build your own team of AI assistants in Paseo and work together through chat.",
   "license": "MIT",
   "homepage": "https://github.com/CasonMo/paseo-bot-chat#readme",
   "repository": {

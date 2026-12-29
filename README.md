@@ -4,9 +4,9 @@
 
 # Bot Chat
 
-Bot Chat gives Paseo personal bots, teams and shared rooms. Chat privately or in room topics, choose AdminBot or Jev routing, use optional suggested replies, track room tasks, connect WeCom, Feishu and access-controlled Telegram, and manage each bot’s memory, routines, skills and tools.
+Build your own team of AI assistants in Paseo and work together through chat.
 
-Bot Chat 为 Paseo 带来个人 Bot、团队与协作群聊。你可以私聊或在群聊话题中协作，选择 AdminBot 或 Jev 路由、使用可选的推荐回复、派发并跟踪群任务、连接企微、飞书和带授权名单的 Telegram，并管理每个 Bot 的记忆、定时任务、技能与工具。
+在 Paseo 里组建你的 AI 团队，通过对话与各有所长的助手一起完成工作。
 
 Install Bot Chat from the [Paseo](https://paseo.sh) plugin registry or this checkout.
 

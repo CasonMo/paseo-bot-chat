@@ -1,4 +1,4 @@
-Bot Chat is a Paseo plugin for personal bots, teams and shared rooms. Each bot has its own standing instructions, provider and model, memory, routines, skills, tools and private chats. Group rooms put several bots in one timeline with independent topics, room tasks and task topics. Human input waits in durable, cross-device queues: normal sends finish the current turn first, while an explicit Steer joins it.
+Build your own team of AI assistants in Paseo and work together through chat.
 
 ## What a bot has
 

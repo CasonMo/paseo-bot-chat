@@ -2376,16 +2376,16 @@ describe("Telegram external chat", () => {
     expect(guide).not.toMatch(/only WeCom\/Feishu|WeCom and Feishu\)/i);
   });
 
-  it("C45 release docs and manifest describe all three platforms consistently", async () => {
+  it("C45 keeps channel details in the docs and describes the AI team in every manifest locale", async () => {
     const readme = await readFile(join(process.cwd(), "README.md"), "utf8");
     const overview = await readFile(join(process.cwd(), "OVERVIEW.md"), "utf8");
     const guide = await readFile(join(process.cwd(), "docs", "EXTERNAL_CHAT.md"), "utf8");
     const manifest = JSON.parse(await readFile(join(process.cwd(), "paseo-plugin.json"), "utf8")) as {
       description: string;
-      translations?: { "zh-CN"?: { description?: string } };
+      translations: Record<"zh-CN" | "ja" | "ko", { description: string }>;
     };
 
-    for (const doc of [readme, overview, guide, manifest.description]) {
+    for (const doc of [readme, overview, guide]) {
       expect(doc).toContain("WeCom");
       expect(doc).toContain("Feishu");
       expect(doc).toContain("Telegram");
@@ -2393,6 +2393,13 @@ describe("Telegram external chat", () => {
       expect(doc).not.toMatch(/every WeCom\/Feishu conversation/i);
       expect(doc).not.toMatch(/WeCom\/Feishu chat/i);
     }
-    expect(manifest.translations?.["zh-CN"]?.description).toContain("Telegram");
+    const { translations } = manifest;
+    for (const { description } of [manifest, translations["zh-CN"], translations.ja, translations.ko]) {
+      expect(description).toContain("Paseo");
+      expect(description).toContain("AI");
+      expect(description).toMatch(/team|团队|チーム|팀/i);
+      expect(description).toMatch(/chat|对话|チャット|대화/i);
+      expect(description).not.toMatch(/https?:\/\/|www\.|\.(?:json|ya?ml|toml)\b|Jev|AdminBot|WeCom|Feishu|Telegram|企微|企业微信|飞书/i);
+    }
   });
 });
