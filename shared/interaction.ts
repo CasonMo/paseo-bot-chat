@@ -80,6 +80,14 @@ export const InteractionSchema = z.object({
 }).refine((value) => jsonUtf8Bytes(value) <= INTERACTION_DATA_BYTES, "This card exceeds the chat's storage limit.");
 export type Interaction = z.infer<typeof InteractionSchema>;
 export const INTERACTION_CARD = { kind: "interaction", version: 1 } as const;
+export const INTERACTION_REPLY_MESSAGE_PREFIX = "bots-card-";
+
+/** Exact internal receipt packet produced by interactionReplyText. */
+export function isInteractionReplyText(text: string): boolean {
+  const trimmed = text.trim();
+  return /^I (?:answered|dismissed) your interactive card\. Here is my response:\n\n\{/u.test(trimmed)
+    && /"cardId":\s*"i-[a-f0-9]{24}"/.test(trimmed);
+}
 
 const Address = { id: InteractionIdSchema, agentId: z.string().min(1).max(200) };
 export const interactionGetRpc = defineRpc({ name: "bots.interactions.get", input: z.object({ ...Address, restore: z.boolean().optional() }), output: z.object({ interaction: InteractionSchema.nullable() }) });
@@ -177,7 +185,7 @@ export function interactionSearchText(card: Interaction): string {
 
 /** Presentation only: the exact stored message remains the source for provider delivery and copy. */
 export function interactionReplySummary(card: Interaction, text: string, messageIds: readonly string[]): string | null {
-  if (!card.response || card.status === "pending" || !messageIds.length || messageIds.some((id) => id !== `bots-card-${card.id}`)) return null;
+  if (!card.response || card.status === "pending" || !messageIds.length || messageIds.some((id) => id !== `${INTERACTION_REPLY_MESSAGE_PREFIX}${card.id}`)) return null;
   let response: InteractionResponse;
   try { response = validateInteractionResponse(card.spec, card.response); } catch { return null; }
   if (text !== interactionReplyText(card, response)) return null;

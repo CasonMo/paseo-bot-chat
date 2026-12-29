@@ -55,7 +55,7 @@ export type ToolStreamRow = RowBase & {
 export type ProcessStreamRow = RowBase & { kind: "process"; rows: StreamRow[] };
 
 export type StreamRow =
-  | (RowBase & { kind: "user"; text: string; messageId?: string; clientMessageId?: string; cardReply?: string })
+  | (RowBase & { kind: "user"; text: string; messageId?: string; clientMessageId?: string; cardReply?: string; internal?: boolean; hasImages?: boolean })
   | (RowBase & { kind: "assistant"; text: string; phase: "streaming" | "complete" })
   | (RowBase & { kind: "thought"; text: string; loading: boolean })
   | ToolStreamRow
@@ -172,6 +172,7 @@ export function buildRows(entries: readonly StreamEntry[], running: boolean): St
           ...(cardReply === null ? {} : { cardReply }),
           ...(typeof item.messageId === "string" ? { messageId: item.messageId } : {}),
           ...(typeof item.clientMessageId === "string" ? { clientMessageId: item.clientMessageId } : {}),
+          ...(Array.isArray(item.images) && item.images.length > 0 ? { hasImages: true } : {}),
         });
         break;
       }
@@ -189,7 +190,7 @@ export function buildRows(entries: readonly StreamEntry[], running: boolean): St
         // message bubble they represent.
         const agentMessage = (item as { agentMessage?: { text?: unknown } }).agentMessage;
         if (agentMessage && typeof agentMessage.text === "string") {
-          rows.push({ ...base, kind: "user", text: agentMessage.text });
+          rows.push({ ...base, kind: "user", text: agentMessage.text, internal: true });
           break;
         }
         const name = String(item.name ?? "");

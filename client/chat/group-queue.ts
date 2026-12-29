@@ -7,6 +7,8 @@ export interface GroupQueuedMessage {
   id: string;
   /** Shared with the portion sent immediately so the room shows one user message. */
   messageId?: string;
+  recommendationTurnKey?: string;
+  suggestion?: boolean;
   text: string;
   attachments: ComposerAttachment[];
   quote?: QuotedMessage | null;
@@ -68,8 +70,9 @@ export function pauseGroupQueuedTarget(key: string, botId: string): void {
 }
 
 /** Lets one stopped member's queued messages run again. */
-export function resumeGroupQueuedTarget(key: string, botId: string): void {
+export function resumeGroupQueuedTarget(key: string, botId: string, matches?: (item: GroupQueuedMessage) => boolean): void {
   queue.map(key, (items) => items.map((item) => {
+    if (matches && !matches(item)) return item;
     if (!item.pausedTargets?.includes(botId)) return item;
     const pausedTargets = item.pausedTargets.filter((entry) => entry !== botId);
     if (pausedTargets.length) return { ...item, pausedTargets };

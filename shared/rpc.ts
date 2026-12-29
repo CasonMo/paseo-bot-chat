@@ -487,9 +487,11 @@ const QueueAttachmentSchema = z.discriminatedUnion("kind", [
 export const ChatQueueItemSchema = z.object({
   id: z.string().min(1).max(200),
   messageId: z.string().max(200).optional(),
+  recommendationTurnKey: z.string().min(1).max(4096).optional(),
+  suggestion: z.boolean().optional(),
   text: z.string().max(200_000),
   attachments: z.array(QueueAttachmentSchema).max(20),
-  quote: z.object({ text: z.string().max(100_000), role: z.enum(["user", "assistant"]) }).nullable().optional(),
+  quote: z.object({ text: z.string().max(100_000), role: z.enum(["user", "assistant"]), botId: z.string().min(1).max(200).optional() }).nullable().optional(),
   targets: z.array(z.string().min(1).max(200)).max(100).optional(),
   /** The rendered per-member prompt, reused so a retried delivery keeps the same request fingerprint. */
   prompts: z.record(z.string().min(1).max(200), z.string().max(200_000)).optional(),

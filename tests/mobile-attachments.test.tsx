@@ -248,3 +248,24 @@ describe.each(["room", "private"] as const)("%s mobile attachments", (kind) => {
     expect(state.upload).not.toHaveBeenCalled();
   });
 });
+
+it.each([["room", "ios"], ["private", "ios"], ["room", "android"], ["private", "android"]] as const)(
+  "keeps the compact %s composer on the native height policy on %s",
+  async (kind, platform) => {
+    await mount(kind, platform);
+    const input = () => root.root.findByType("TextInput" as never);
+    expect(input().props.scrollEnabled).toBe(true);
+    expect(typeof input().props.onLayout).toBe("function");
+    const style = () => {
+      const value = input().props.style as (Record<string, unknown> | null)[];
+      return value.filter((entry): entry is Record<string, unknown> => !!entry);
+    };
+    expect(style()).toEqual(expect.arrayContaining([expect.objectContaining({ minHeight: 30, maxHeight: 160 })]));
+    expect(style().some((entry) => Object.prototype.hasOwnProperty.call(entry, "height"))).toBe(false);
+
+    await act(async () => input().props.onChangeText("a long draft that would grow on web"));
+    expect(input().props.scrollEnabled).toBe(true);
+    expect(style()).toEqual(expect.arrayContaining([expect.objectContaining({ minHeight: 30, maxHeight: 160 })]));
+    expect(style().some((entry) => Object.prototype.hasOwnProperty.call(entry, "height"))).toBe(false);
+  },
+);

@@ -27,6 +27,8 @@ describe("room queue restore through the real RPC schemas and host store", () =>
     const original: ChatQueueItem = {
       ...base("saved-id"),
       messageId: "saved-receipt",
+      recommendationTurnKey: JSON.stringify(["agent-1", "turn-1"]),
+      suggestion: true,
       targets: ["planner", "reviewer"],
       prompts: { planner: "original planner prompt", reviewer: "original reviewer prompt" },
       pausedTargets: ["planner"],
@@ -46,14 +48,16 @@ describe("room queue restore through the real RPC schemas and host store", () =>
   });
 
   it("restores a private paused item and a legacy item without inventing new fields", async () => {
-    const paused: ChatQueueItem = { ...base("queued-1"), messageId: "receipt-1", paused: true };
+    const paused: ChatQueueItem = { ...base("queued-1"), messageId: "receipt-1", paused: true, recommendationTurnKey: JSON.stringify(["agent-2", "turn-1"]) };
     const legacy: ChatQueueItem = base("legacy-1");
-    const put = chatQueuePutRpc.input.parse({ key: "agent:local:agent-1", items: [paused, legacy] });
+    const typed: ChatQueueItem = { ...paused, id: "queued-2", messageId: "receipt-2", suggestion: false };
+    const put = chatQueuePutRpc.input.parse({ key: "agent:local:agent-1", items: [paused, legacy, typed] });
     await writeChatQueue(put.key, put.items);
     const snapshot = chatQueueWatchRpc.event.parse({ items: await readChatQueue(put.key) });
-    expect(snapshot.items).toEqual([paused, legacy]);
+    expect(snapshot.items).toEqual([paused, legacy, typed]);
     expect("messageId" in snapshot.items[1]!).toBe(false);
     expect("paused" in snapshot.items[1]!).toBe(false);
+    expect("recommendationTurnKey" in snapshot.items[1]!).toBe(false);
   });
 
   it("echoes an optional mutation id to watchers while remaining valid without one", async () => {

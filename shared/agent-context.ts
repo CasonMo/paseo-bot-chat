@@ -21,6 +21,11 @@ export type AgentContextSource = z.infer<typeof AgentContextSourceSchema>;
 
 export const MAX_SEED_CHARS = 90_000;
 
+/** Exact structured context-seed format produced by contextSeedText, anchored at the start of a message body. */
+export function isContextSeedText(text: string): boolean {
+  return /^(?:[^\n]{1,500}\n\n)?\[Source: Paseo agent [^\]\n]{1,200}\]\nFull timeline:\n[\s\S]*\n\nRecent timeline:/u.test(text);
+}
+
 function clip(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max)}…` : text;
 }

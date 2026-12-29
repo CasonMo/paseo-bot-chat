@@ -54,6 +54,7 @@ vi.mock("react-native", () => ({
   Pressable: "Pressable",
   Platform: { OS: "ios", select: (options: Record<string, unknown>) => options.ios ?? options.default },
   Dimensions: { get: () => ({ width: 390, height: 844 }) },
+  useWindowDimensions: () => ({ width: 390, height: 844 }),
   Keyboard: { addListener: () => ({ remove() {} }) },
   Animated: {
     Value: class { interpolate() { return {}; } setValue() {} },
@@ -106,6 +107,7 @@ vi.mock("../client/web", () => ({
   pickFileHandles: vi.fn(async () => []),
   decodeUtf8: () => "",
   domNode: () => null,
+  createTextMeasurer: () => null,
   listenForImagePaste: () => () => {},
   listenForQueueShortcut: () => () => {},
   listenForFind: () => () => {},

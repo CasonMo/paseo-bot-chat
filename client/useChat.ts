@@ -27,20 +27,20 @@ export interface ChatState {
   hasOlder: boolean;
   loadingOlder: boolean;
   retrying: boolean;
-  /** Loads the previous page of history (Paseo pages 40 projected items). */
+  /** Loads the previous page of history (20 projected items). */
   loadOlder(): void;
   retry(): void;
 }
 
-/** Paseo's TIMELINE_FETCH_PAGE_SIZE (timeline/timeline-fetch-policy.ts). */
-const TIMELINE_PAGE_SIZE = 40;
+/** Requested timeline page size; half Paseo's default 40-item page to keep windows smaller. */
+const TIMELINE_PAGE_SIZE = 20;
 /** Pages fetched per turn before yielding so a long catch-up never blocks the client. */
 const SYNC_PAGES_PER_BATCH = 25;
 /** Large history pages fetched per turn before yielding while rebuilding a window. */
 const REBUILD_PAGES_PER_BATCH = 8;
 /** Rebuilding after a replacement reads bigger pages and keeps only the recent window. */
-const RESTORE_PAGE_SIZE = 200;
-const RESTORE_WINDOW_LIMIT = 400;
+const RESTORE_PAGE_SIZE = 100;
+const RESTORE_WINDOW_LIMIT = 200;
 /** Coalesce visibility/focus refreshes; a room mounts one useChat per member. */
 const visibleRefreshes = new Map<string, number>();
 
@@ -113,7 +113,7 @@ export function useChat(api: PaseoApi | null, agentId: string | null, restoreCar
     // A tail refresh keeps the loaded window when the same epoch still connects
     // to it. When a rebuild is unavoidable (new epoch, gap, shrunken timeline),
     // fetch as many entries as the reader had loaded, in sequential pages, so a
-    // 40-item tail never trims a 1200-row window the reader is scrolled into.
+    // 20-item tail never trims a 1200-row window the reader is scrolled into.
     // Include the first visible prompt on daemons without whole-turn pagination.
     const rebuildWindow = async (tail: TimelinePage, target?: number): Promise<TimelinePage | null> => {
       let result = tail;

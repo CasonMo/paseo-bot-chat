@@ -320,7 +320,7 @@ describe("memory journal, daily log and search_chats", () => {
     expect(sent.every((item) => item.options.messageId.startsWith("bots-relay:v1:"))).toBe(true);
     expect(new Set(sent.map((item) => item.options.messageId)).size).toBe(4);
     expect(notices).toHaveLength(1);
-    expect(notices[0]).toEqual(expect.objectContaining({ kind: "group-relay-stop", data: expect.objectContaining({ reason: "visits" }) }));
+    expect(notices[0]).toEqual(expect.objectContaining({ kind: "group-relay-stop", data: expect.objectContaining({ reason: "returns" }) }));
   });
 
   it("starts a member that hasn't run in the topic yet when a reply @mentions it", async () => {

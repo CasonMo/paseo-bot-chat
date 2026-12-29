@@ -76,6 +76,13 @@ export function buildMenu(kind: ChannelMenu["kind"], title: string, items: reado
   return { kind, title, items, page: Math.min(Math.max(0, page), totalPages - 1), pageSize: MENU_PAGE_SIZE };
 }
 
+function storedRoomHandler(conversation: ChannelConversation | undefined, roomId: string, thread: GroupChat["threads"][number], values: BotSettingsValues): ChannelTopic | undefined {
+  return [
+    ...(conversation?.selected?.kind === "room" && conversation.selected.roomId === roomId && conversation.selected.threadId === thread.id ? [conversation.selected] : []),
+    ...(conversation?.topics ?? []).filter((entry) => entry.kind === "room" && entry.roomId === roomId && entry.threadId === thread.id),
+  ].find((entry) => !!entry.botId && thread.members.some((member) => member.botId === entry.botId) && values.bots.some((bot) => bot.id === entry.botId && !bot.archived));
+}
+
 /** Chats and room topics this bot can be reached in, newest first. With roomId, only that room's topics. */
 export async function listBotTopics(host: BotsHost, values: BotSettingsValues, botId: string, roomId?: string, conversation?: ChannelConversation): Promise<ChannelTopic[]> {
   const paseo = host.requirePaseo();
@@ -116,13 +123,16 @@ export async function listBotTopics(host: BotsHost, values: BotSettingsValues, b
     for (const thread of room.threads) {
       const member = thread.members.find((entry) => entry.botId === botId);
       if (!member) continue;
+      const stored = thread.taskId ? undefined : storedRoomHandler(conversation, room.id, thread, values);
+      const handlerId = stored?.botId ?? pickRoomBot(values, room)?.id ?? null;
+      const handler = thread.members.find((entry) => entry.botId === handlerId);
       topics.push({
         topic: {
           id: `room:${room.id}:${thread.id}`,
           label: `${room.name || "未命名群聊"} · ${thread.title || "未命名话题"}`,
           kind: "room",
-          botId: pickRoomBot(values, room)?.id ?? null,
-          agentId: member.agentId ?? discovered.get(thread.id) ?? null,
+          botId: handlerId,
+          agentId: stored?.agentId ?? handler?.agentId ?? member.agentId ?? discovered.get(thread.id) ?? null,
           roomId: room.id,
           threadId: thread.id,
         },
@@ -167,27 +177,34 @@ export async function listPrivateTopics(host: BotsHost, _values: BotSettingsValu
   }
 }
 
-/** One room's topics, answered by their assignee or the room lead. */
-export async function listRoomTopics(host: BotsHost, values: BotSettingsValues, roomId: string, _conversation?: ChannelConversation): Promise<ChannelTopic[]> {
+/** One room's topics, answered by their assignee, stored handler, or the room lead. */
+export async function listRoomTopics(host: BotsHost, values: BotSettingsValues, roomId: string, conversation?: ChannelConversation): Promise<ChannelTopic[]> {
   const room = (values.groupChats ?? []).find((entry) => entry.id === roomId);
   if (!room) return [];
   const lead = pickRoomBot(values, room);
   if (!lead) return [];
   const discovered = new Map<string, Promise<Map<string, string>>>();
   const topics = await Promise.all(room.threads.map(async (thread): Promise<ChannelTopic | null> => {
-    const member = thread.taskId ? thread.members.find((entry) => values.bots.some((bot) => bot.id === entry.botId && !bot.archived)) : thread.members.find((entry) => entry.botId === lead.id);
+    const stored = thread.taskId ? undefined : storedRoomHandler(conversation, room.id, thread, values);
+    const member = thread.taskId
+      ? thread.members.find((entry) => values.bots.some((bot) => bot.id === entry.botId && !bot.archived))
+      : thread.members.find((entry) => entry.botId === (stored?.botId ?? lead.id));
     if (!member) return null;
-    let agents = discovered.get(member.botId);
-    if (!agents) {
-      agents = listRoomThreadAgents(host, room.id, member.botId, room.threads.map((entry) => entry.id));
-      discovered.set(member.botId, agents);
+    let agentId = member.agentId ?? null;
+    if (!agentId) {
+      let agents = discovered.get(member.botId);
+      if (!agents) {
+        agents = listRoomThreadAgents(host, room.id, member.botId, room.threads.map((entry) => entry.id));
+        discovered.set(member.botId, agents);
+      }
+      agentId = (await agents).get(thread.id) ?? stored?.agentId ?? null;
     }
     return {
       id: `room:${room.id}:${thread.id}`,
       label: `${room.name || "未命名群聊"} · ${thread.title || "未命名话题"}`,
       kind: "room" as const,
       botId: member.botId,
-      agentId: member.agentId ?? (await agents).get(thread.id) ?? null,
+      agentId,
       roomId: room.id,
       threadId: thread.id,
     };

@@ -64,7 +64,7 @@ export function GroupChatsDialog({
         <View style={{ height: 16 }} />
         <View style={{ gap: 4, marginBottom: 8 }}>
           <Text style={{ fontSize: ui(14), color: colors.foreground }}>{t("Members")}</Text>
-          <Text style={{ fontSize: ui(12), color: colors.foregroundMuted }}>{t("Messages go to the bots you @-mention; without an @ they go to the lead bot, and @everyone reaches all. Only bots on this host.")}</Text>
+          <Text style={{ fontSize: ui(12), color: colors.foregroundMuted }}>{t("Messages go to the bots you @-mention; @everyone reaches all. Unnamed messages go to the room lead, or follow the host-wide routing in Bot Chat settings. Only bots on this host.")}</Text>
         </View>
         <SettingsCard>
           {bots.map((bot) => (

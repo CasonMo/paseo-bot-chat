@@ -193,7 +193,7 @@ export function usePrivateQueue({
   };
 
   return {
-    queue, queuePaused, queueBlocked, knownIdle, canStop, dialogOpen, sendingQueueIds,
+    queue, queueReady, queuePaused, queueBlocked, knownIdle, canStop, dialogOpen, sendingQueueIds,
     stopDialog, stopping, requestStop, confirmStop, cancelStop: () => setStopDialog(null),
     priorityDialog, requestSteer, requestSendNow, confirmPriority, cancelPriority: () => setPriorityDialog(null),
     resumeQueue,

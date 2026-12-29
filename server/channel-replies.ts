@@ -121,6 +121,16 @@ export class ChannelReplies {
     if (entry.settled) this.remove(id);
   }
 
+  /** Any recipient already reserved this inbound message within retention (survives manager rebuilds). */
+  async accepted(platform: ReplyRoute["platform"], account: string, externalChatId: string, messageId: string): Promise<boolean> {
+    const cutoff = Date.now() - RETENTION_MS;
+    const records = await journal.read();
+    return records.some((record) =>
+      record.createdAt > cutoff && record.platform === platform && record.account === account &&
+      record.externalChatId === externalChatId && record.messageId === messageId,
+    );
+  }
+
   /** Reserve before sending. Only the primary recipient owns the inbound
    * reply stream. Other room members reply using the saved channel route. */
   async reserve(route: ReplyRoute, primary = false): Promise<boolean> {

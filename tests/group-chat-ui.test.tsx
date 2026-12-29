@@ -4,6 +4,7 @@ import { GroupChatPane } from "../client/GroupChatPane";
 import { AppI18n } from "../client/i18n";
 import { buildRows } from "../client/chat/stream/model";
 import { clearGroupQueue, enqueueGroupMessage, readGroupQueuedMessages, takeGroupQueuedMessage } from "../client/chat/group-queue";
+import { clearPendingRoomDispatches } from "../client/chat/pending-dispatch";
 import { BOT_LABEL, GROUP_CHAT_LABEL, GROUP_THREAD_LABEL, type Bot, type GroupChat, type GroupChatThread } from "../shared/bot";
 import { makeBot } from "./helpers";
 
@@ -13,6 +14,8 @@ const uiState = vi.hoisted(() => ({
   loadingOlderAgents: [] as string[],
   entries: [] as unknown[],
   roomAnchor: null as { key: string; offset: number } | null, rowOffset: null as number | null, scrollBy: [] as number[],
+  windowHeight: 880,
+  measure: vi.fn((_source: unknown, _text: string, _width: number, _fontSize: number): number | null => null),
 }));
 const draftStore = vi.hoisted(() => ({ get: () => null, set: () => {}, load: async () => {}, subscribe: () => () => {}, flush: async () => {} }));
 const hydratedKeys = vi.hoisted(() => new Set<string>());
@@ -48,7 +51,11 @@ vi.mock("@getpaseo/plugin/client/ui", async () => {
     }),
   };
 });
-vi.mock("react-native", () => ({ Platform: { OS: "web", select: (options: Record<string, unknown>) => options.web ?? options.default }, Pressable: "Pressable", Text: "Text", View: "View" }));
+vi.mock("react-native", () => ({
+  Platform: { OS: "web", select: (options: Record<string, unknown>) => options.web ?? options.default },
+  Pressable: "Pressable", Text: "Text", View: "View",
+  useWindowDimensions: () => ({ width: 1200, height: uiState.windowHeight }),
+}));
 vi.mock("../client/data", () => ({ useBotHost: () => ({ api: uiState.api as never, key: "local", label: "Mac", isLocal: true, online: true }) }));
 vi.mock("../client/useChat", () => ({
   useChat: (_api: unknown, agentId: string | null) => {
@@ -72,6 +79,7 @@ vi.mock("../client/sent-attachments", () => ({ newMessageId: () => "m-1", rememb
 vi.mock("../client/web", () => ({
   pickFileHandles: vi.fn(async () => []), decodeUtf8: () => "", domNode: () => null,
   listenForImagePaste: () => () => {}, listenForQueueShortcut: () => () => {},
+  createTextMeasurer: () => ({ measure: uiState.measure, dispose: vi.fn() }),
   anchorWebList: () => uiState.roomAnchor,
   webListRowOffset: () => uiState.rowOffset,
   scrollWebListBy: (_list: unknown, delta: number) => { uiState.scrollBy.push(delta); return true; },
@@ -103,8 +111,11 @@ afterEach(async () => {
   uiState.roomAnchor = null;
   uiState.rowOffset = null;
   uiState.scrollBy = [];
+  uiState.windowHeight = 880;
+  uiState.measure.mockReset();
   hydratedKeys.clear();
   clearGroupQueue("room-1:thread-1");
+  clearPendingRoomDispatches("local:room-1:thread-1");
 });
 
 const me = makeBot({ id: "bot-1", name: "Alice" });
@@ -157,7 +168,7 @@ describe("group chat pane", () => {
     const text = root!.root.findAllByType("Text" as never).map((node) => node.props.children).flat().join(" ");
     expect(text).toContain("Example Team 群聊");
     expect(text).toContain("Alice、Tester");
-    expect(root!.root.findByType("TextInput" as never).props.placeholder).toBe("发消息给主智能体（@everyone 全员）…");
+    expect(root!.root.findByType("TextInput" as never).props.placeholder).toBe("发消息给群聊（@everyone 全员）…");
     const input = root!.root.findByType("TextInput" as never);
     await act(async () => { input.props.onChangeText("@"); });
     const mentions = root!.root.findAllByType("Text" as never).map((node) => node.props.children).flat().join(" ");
@@ -1145,4 +1156,117 @@ it.each(["new-binding", "unmount"])("ignore a late lookup after %s", async (vari
     await pending;
   });
   expect(adoption).not.toHaveBeenCalled();
+});
+
+describe("group chat input height", () => {
+  function measuredHeight() {
+    uiState.measure.mockImplementation((_source: unknown, text: string, width: number) => {
+      if (!(width > 0)) return null;
+      const perLine = Math.max(1, Math.floor(width / 12));
+      const lines = text.split("\n").reduce((total, line) => total + Math.max(1, Math.ceil(line.length / perLine)), 0);
+      return lines * 20;
+    });
+  }
+
+  function inputStyle() {
+    const style = root!.root.findByType("TextInput" as never).props.style as unknown;
+    return (Array.isArray(style) ? Object.assign({}, ...style.filter(Boolean)) : style) as Record<string, unknown>;
+  }
+
+  async function mountRoomInput(compact = false, windowHeight = 1000) {
+    uiState.windowHeight = windowHeight;
+    uiState.api = { agents: { ref: () => ({ send: vi.fn(async () => undefined) }) } };
+    const active = { ...thread, members: [{ botId: me.id, agentId: "agent-1" }, { botId: tester.id, agentId: "agent-2" }] };
+    const props = {
+      colors: {} as never,
+      layout: { compact, platform: "web" as const },
+      groupChat: { ...chat, threads: [active] },
+      thread: active,
+      leadId: me.id,
+      bots: [me, tester] as readonly Bot[],
+      library: { skills: [], mcpServers: [] },
+      localHost: { id: "local", label: "Mac" },
+      bottomInset: 0,
+      onThreads: vi.fn(),
+    };
+    await act(async () => { root = create(<AppI18n><GroupChatPane {...props} /></AppI18n>); });
+    const input = () => root!.root.findByType("TextInput" as never);
+    await act(async () => { input().props.onLayout({ nativeEvent: { layout: { width: 300 } } }); });
+    return { props, input };
+  }
+
+  it("grows with text, newlines and narrower width, then caps and scrolls at 160", async () => {
+    measuredHeight();
+    const { input } = await mountRoomInput(false, 1000);
+    expect(input().props.scrollEnabled).toBe(false);
+    expect(inputStyle()).toMatchObject({ height: 46, minHeight: 46, maxHeight: 160 });
+
+    await act(async () => { input().props.onChangeText("x".repeat(120)); });
+    expect(inputStyle().height).toBe(100);
+    expect(input().props.scrollEnabled).toBe(false);
+
+    await act(async () => { input().props.onChangeText(`${"x".repeat(120)}\n${"y".repeat(30)}`); });
+    expect(inputStyle().height).toBe(140);
+    expect(input().props.scrollEnabled).toBe(false);
+
+    await act(async () => { input().props.onLayout({ nativeEvent: { layout: { width: 120 } } }); });
+    expect(inputStyle().height).toBe(160);
+    expect(input().props.scrollEnabled).toBe(true);
+    await act(async () => { input().props.onLayout({ nativeEvent: { layout: { width: 300 } } }); });
+    expect(inputStyle().height).toBe(140);
+    expect(input().props.scrollEnabled).toBe(false);
+
+    await act(async () => { input().props.onChangeText("x".repeat(1000)); });
+    expect(inputStyle().height).toBe(160);
+    expect(input().props.scrollEnabled).toBe(true);
+  });
+
+  it("keeps the 160 cap when the window grows and falls back when shortened, cleared or sent", async () => {
+    measuredHeight();
+    const { props, input } = await mountRoomInput(false, 400);
+    expect(inputStyle()).toMatchObject({ height: 46, maxHeight: 160 });
+
+    await act(async () => { input().props.onChangeText("x".repeat(1000)); });
+    expect(inputStyle()).toMatchObject({ height: 160, maxHeight: 160 });
+    expect(input().props.scrollEnabled).toBe(true);
+
+    uiState.windowHeight = 1000;
+    await act(async () => { root!.update(<AppI18n><GroupChatPane {...props} /></AppI18n>); });
+    expect(inputStyle()).toMatchObject({ height: 160, maxHeight: 160 });
+    expect(input().props.scrollEnabled).toBe(true);
+
+    await act(async () => { input().props.onChangeText("x".repeat(120)); });
+    expect(inputStyle().height).toBe(100);
+    expect(input().props.scrollEnabled).toBe(false);
+
+    await act(async () => { input().props.onChangeText(""); });
+    expect(inputStyle()).toMatchObject({ height: 46, maxHeight: 160 });
+    expect(input().props.scrollEnabled).toBe(false);
+
+    await act(async () => { input().props.onChangeText("y".repeat(120)); });
+    expect(inputStyle().height).toBe(100);
+    const preventDefault = vi.fn();
+    await act(async () => {
+      input().props.onKeyPress({ nativeEvent: { key: "Enter" }, preventDefault });
+      await Promise.resolve();
+    });
+    expect(preventDefault).toHaveBeenCalled();
+    expect(input().props.value).toBe("");
+    expect(inputStyle().height).toBe(46);
+    expect(input().props.scrollEnabled).toBe(false);
+  });
+
+  it("keeps compact web rooms on the web input height policy", async () => {
+    measuredHeight();
+    const { props, input } = await mountRoomInput(true, 1000);
+    expect(inputStyle()).toMatchObject({ height: 46, minHeight: 46, maxHeight: 160 });
+    await act(async () => { input().props.onChangeText("x".repeat(100)); });
+    expect(inputStyle().height).toBe(80);
+    await act(async () => { input().props.onChangeText("x".repeat(1000)); });
+    expect(inputStyle().height).toBe(160);
+    expect(input().props.scrollEnabled).toBe(true);
+    uiState.windowHeight = 300;
+    await act(async () => { root!.update(<AppI18n><GroupChatPane {...props} /></AppI18n>); });
+    expect(inputStyle()).toMatchObject({ height: 160, maxHeight: 160 });
+  });
 });

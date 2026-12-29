@@ -1,6 +1,6 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { useToast } from "@getpaseo/plugin/client/ui";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Text, View, type LayoutRectangle } from "react-native";
 import type { toWire } from "../shared/attachments";
 import type { Bot } from "../shared/bot";
@@ -25,6 +25,8 @@ import type { ChatState } from "./useChat";
 import { HeaderButton } from "./ui/HeaderButton";
 import { t } from "./i18n";
 import type { QuotedMessage } from "./chat/quote";
+import { agentHasActiveWork } from "./chat/composer/logic";
+import { createRecommendationSlotStore, latestAssistantReplyTurn } from "./chat/recommendations";
 
 type Colors = PluginTheme["colors"];
 
@@ -63,6 +65,23 @@ export interface OutgoingMessage {
 
 export function ChatPane({ colors, bot, host, chat, chatId, panelOpen, layout, bottomInset, typeVersion, teamBadge = null, processExpanded = false, onBack, onBotMenu, onTogglePanel, onStart, onOpenChat, onOpenBotChat }: ChatPaneProps) {
   const running = chat.agent?.status === "running" || chat.agent?.status === "initializing";
+  const recommendationScope = useMemo(
+    () => chatId ? { kind: "private" as const, agentId: chatId } : null,
+    [chatId],
+  );
+  const recommendationTurn = useMemo(
+    () => chatId ? latestAssistantReplyTurn(chat.entries, chatId) : null,
+    [chat.entries, chatId],
+  );
+  const recommendationAvailable = host.isLocal
+    && !!chatId
+    && !!chat.agent
+    && !chat.loading
+    && !chat.error
+    && !chat.agent.archivedAt
+    && !agentHasActiveWork(chat.agent, running);
+  const recommendationOwner = `${host.key}:${bot.id}:${chatId ?? "new"}`;
+  const recommendationSlotStore = useMemo(() => createRecommendationSlotStore(), [recommendationOwner]);
   const pendingKey = `${host.key}:${bot.id}:${chatId ?? "new"}`;
   const pending = useSyncExternalStore(subscribePending, () => pendingFor(pendingKey), () => pendingFor(pendingKey));
   const empty = isChatEmpty(chat, pending);
@@ -123,13 +142,14 @@ export function ChatPane({ colors, bot, host, chat, chatId, panelOpen, layout, b
         </View>
       ) : (
         <ChatStream key={chatId} colors={colors} chat={chat} api={host.api} agentId={chatId} compact={layout.compact} platform={layout.platform} typeVersion={typeVersion} processExpanded={processExpanded} author={{ name: bot.name, avatar: bot.avatar }} pending={pending} onOpenChat={onOpenChat} onOpenBotChat={onOpenBotChat} voice={bot.voice} findOpen={findOpen} onCloseFind={() => setFindOpen(false)} onUseDraft={(text) => void useDraft(text)}
+          recommendationScope={recommendationScope} recommendationTurn={recommendationTurn} recommendationHostKey={host.key} recommendationSlotStore={recommendationSlotStore}
           onQuote={(row) => setQuoted({ text: row.text, role: row.kind })}
           bookmarkedRows={saved.savedRows}
           onBookmark={saved.ready ? (row, keep) => void saved.change({ botId: bot.id, hostId: host.key, chatId, rowKey: row.key, role: row.kind, chatTitle: title.slice(0, 200), messageAt: row.timestamp, createdAt: new Date().toISOString() }, keep) : undefined}
           revealBookmark={revealBookmark} onRevealComplete={() => setRevealBookmark(null)}
           {...(host.isLocal ? { botId: bot.id } : {})} />
       )}
-      <Composer colors={colors} bot={bot} host={host} agentId={chatId} agent={chat.agent} snapshotKnown={!chat.loading && !chat.error} running={running} layout={layout} bottomInset={bottomInset} quoted={quoted} onClearQuote={() => setQuoted(null)} onStart={onStart} onMessageState={onMessageState} />
+      <Composer colors={colors} bot={bot} host={host} agentId={chatId} agent={chat.agent} snapshotKnown={!chat.loading && !chat.error} running={running} layout={layout} bottomInset={bottomInset} quoted={quoted} onClearQuote={() => setQuoted(null)} onStart={onStart} onMessageState={onMessageState} recommendationScope={recommendationScope} recommendationTurn={recommendationTurn} recommendationAvailable={recommendationAvailable} recommendationSlotStore={recommendationSlotStore} />
       {bookmarksOpen ? <BookmarksSheet colors={colors} botName={bot.name} bookmarks={saved.bookmarks} onOpen={openBookmark} onRemove={(bookmark) => void saved.change(bookmark, false)} onClose={() => setBookmarksOpen(false)} /> : null}
     </View>
   );

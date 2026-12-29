@@ -21,8 +21,9 @@ import { relayStopMessage } from "../client/chat/stream/relay-stop-text";
 
 describe("relay stop messages", () => {
   it("describes the per-chain speaking limit and the shared per-turn dispatch budget", () => {
-    expect(relayStopMessage("visits", "Ben")).toContain("speaking limit");
-    expect(relayStopMessage("visits", "Ben")).not.toMatch(/already spoke/i);
+    const visits = relayStopMessage("visits", "Ben");
+    expect(visits).toContain("at most 3 times per relay chain");
+    expect(visits).toContain("Send a new message or @Ben");
     const fanout = relayStopMessage("fanout", null);
     expect(fanout).toContain("at most 3 members");
     expect(fanout).not.toMatch(/mention/i);

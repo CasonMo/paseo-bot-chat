@@ -1,7 +1,7 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import type { PaseoApi } from "../paseo";
 import { FlatList, Icon, ScrollView, useToast } from "@getpaseo/plugin/client/ui";
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Text,
@@ -28,6 +28,9 @@ import { CompletedTurnFooter, RowContent, RowFrame, WorkingIndicator, type RowCo
 import { ScrollToBottomButton, SecondaryButton } from "./stream/ui";
 import { anchorWebList, measureWebList, scrollWebListBy, scrollWebListToEnd, scrollWebListToRow, watchWebListSize, webListEndDistance, webListRowOffset, type WebReadingAnchor } from "../web";
 import { t } from "../i18n";
+import { RecommendationSlot } from "./SuggestedReplies";
+import type { RecommendationSlotStore, RecommendationTurn } from "./recommendations";
+import type { RecommendationWatchScope } from "../../shared/recommendations";
 
 type Colors = PluginTheme["colors"];
 
@@ -79,6 +82,10 @@ export interface ChatStreamProps {
   bookmarkedRows?: ReadonlySet<string>;
   revealBookmark?: MessageBookmark | null;
   onRevealComplete?(): void;
+  recommendationScope?: RecommendationWatchScope | null;
+  recommendationTurn?: RecommendationTurn | null;
+  recommendationHostKey?: string;
+  recommendationSlotStore?: RecommendationSlotStore | null;
 }
 
 /** Whether a turn is running, as the stream shows it. */
@@ -86,7 +93,7 @@ function isTurnRunning(chat: ChatState): boolean {
   return chat.agent?.status === "running" || chat.agent?.status === "initializing";
 }
 
-export function ChatStream({ colors, chat, api, agentId, compact, platform, typeVersion, onOpenChat, onOpenBotChat, botId, voice, findOpen = false, processExpanded = false, author, pending = EMPTY_PENDING, onCloseFind, onUseDraft, onQuote, onBookmark, bookmarkedRows, revealBookmark, onRevealComplete }: ChatStreamProps) {
+export function ChatStream({ colors, chat, api, agentId, compact, platform, typeVersion, onOpenChat, onOpenBotChat, botId, voice, findOpen = false, processExpanded = false, author, pending = EMPTY_PENDING, onCloseFind, onUseDraft, onQuote, onBookmark, bookmarkedRows, revealBookmark, onRevealComplete, recommendationScope = null, recommendationTurn = null, recommendationHostKey = "", recommendationSlotStore = null }: ChatStreamProps) {
   const toast = useToast();
   const running = isTurnRunning(chat);
   const inverted = platform !== "web";
@@ -104,6 +111,37 @@ export function ChatStream({ colors, chat, api, agentId, compact, platform, type
   const data = useMemo(() => (inverted ? [...layout.items].reverse() : layout.items), [layout.items, inverted]);
   const layoutRef = useRef(layout);
   layoutRef.current = layout;
+  const recommendationRowKey = useMemo(() => {
+    if (!recommendationTurn || recommendationTurn.agentId !== agentId) return null;
+    for (let index = layout.items.length - 1; index >= 0; index--) {
+      const row = layout.items[index]!.row;
+      // Local pending rows are not confirmed timeline messages; keep the suggestion
+      // until the send actually succeeds or a real user row arrives.
+      if (row.kind === "user") {
+        if (row.key.startsWith("pending:")) continue;
+        return null;
+      }
+      if (row.kind !== "assistant") continue;
+      if (!row.turnId || !row.text.trim() || row.turnId !== recommendationTurn.turnId) return null;
+      return row.key;
+    }
+    return null;
+  }, [layout.items, recommendationTurn, agentId]);
+  const renderRecommendations = useCallback((item: StreamLayoutItem) => {
+    if (!recommendationScope || !recommendationTurn || !recommendationSlotStore || item.row.key !== recommendationRowKey) return null;
+    return (
+      <View style={{ width: "100%", maxWidth: CONTENT_MAX_WIDTH, alignSelf: "center", paddingHorizontal: 8 }}>
+        <RecommendationSlot
+          store={recommendationSlotStore}
+          colors={colors}
+          compact={compact}
+          hostKey={recommendationHostKey}
+          scope={recommendationScope}
+          currentTurn={recommendationTurn}
+        />
+      </View>
+    );
+  }, [recommendationScope, recommendationTurn, recommendationSlotStore, recommendationRowKey, colors, compact, recommendationHostKey]);
   const permissions = chat.agent?.pendingPermissions ?? [];
   const cwd = chat.agent?.cwd;
 
@@ -445,7 +483,13 @@ export function ChatStream({ colors, chat, api, agentId, compact, platform, type
   }, [running, voice, latestCopy]);
   useEffect(() => () => stopSpeaking(), []);
 
-  const renderItem = useCallback(({ item }: ListRenderItemInfo<StreamLayoutItem>) => <StreamItem item={item} context={context} typeVersion={typeVersion} />, [context, typeVersion]);
+  const renderItem = useCallback(({ item }: ListRenderItemInfo<StreamLayoutItem>) => (
+    <Fragment>
+      <StreamItem item={item} context={context} typeVersion={typeVersion} />
+      {renderRecommendations(item)}
+    </Fragment>
+  ), [context, typeVersion, renderRecommendations]);
+  const nativeExtraData = `${typeVersion}:${recommendationRowKey ?? ""}:${recommendationTurn?.turnId ?? ""}`;
 
   const auxiliary = (
     <View>
@@ -530,7 +574,7 @@ export function ChatStream({ colors, chat, api, agentId, compact, platform, type
         <FlatList
           ref={list}
           data={data}
-          extraData={typeVersion}
+          extraData={nativeExtraData}
           inverted
           keyExtractor={(item) => item.row.key}
           renderItem={renderItem}
@@ -573,7 +617,10 @@ export function ChatStream({ colors, chat, api, agentId, compact, platform, type
         >
           {olderSpinner}
           {layout.items.map((item) => (
-            <StreamItem key={item.row.key} item={item} context={context} typeVersion={typeVersion} testID={`${STREAM_ROW_TESTID_PREFIX}${item.row.key}`} />
+            <Fragment key={item.row.key}>
+              <StreamItem item={item} context={context} typeVersion={typeVersion} testID={`${STREAM_ROW_TESTID_PREFIX}${item.row.key}`} />
+              {renderRecommendations(item)}
+            </Fragment>
           ))}
           {auxiliary}
         </ScrollView>

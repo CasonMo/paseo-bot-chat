@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { BotGroup, BotSettingsValues, GroupChat } from "../shared/bot";
+import { GroupChatSchema, type BotGroup, type BotSettingsValues, type GroupChat } from "../shared/bot";
 import { applyChanges, botDetails, changeWarnings, ChangesSchema, describeChange, proposalChangesText, providerInfo, readyProvider, resolveChanges, setupOverview, withDefaultTeam, type ApplyContext, type Change, type ProviderInfo } from "../shared/changes";
 import { makeBot, NOW } from "./helpers";
 
@@ -118,6 +118,20 @@ describe("setup changes", () => {
     const deleted = apply([{ type: "delete_room", room: "Studio" }], updated);
     expect(deleted.groupChats!.some((entry) => entry.name === "Studio")).toBe(false);
     expect(() => apply([{ type: "create_room", name: "Empty" }])).toThrow("Give a team with active members or at least one active bot");
+  });
+
+  it("ignores legacy per-room routing fields and never writes them back on update", () => {
+    for (const routing of [{ mode: "owner" }, { mode: "bot", botId: "scout" }, { mode: "jev" }]) {
+      const legacy = GroupChatSchema.parse({ ...room(), routing });
+      expect(legacy).not.toHaveProperty("routing");
+      const values = setup({ groupChats: [legacy] });
+      const removed = apply([{ type: "update_room", room: "Room", remove_members: ["Scout"] }], values);
+      expect(removed.groupChats![0]).not.toHaveProperty("routing");
+      expect(removed.groupChats![0]!.members.map((member) => member.botId)).toEqual(["chief"]);
+      const readded = apply([{ type: "update_room", room: "Room", add_members: ["Scout"] }], removed);
+      expect(readded.groupChats![0]).not.toHaveProperty("routing");
+      expect(readded.groupChats![0]!.members.map((member) => member.botId)).toEqual(["chief", "scout"]);
+    }
   });
 
   it("puts a new bot on the request's team unless the change names one", () => {

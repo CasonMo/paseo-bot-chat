@@ -7,13 +7,74 @@ the plugin server. There is no separate bridge process and no `.env` per agent.
 
 Open **Bot Chat settings → External chat**. Bind **one WeCom intelligent robot
 and one Feishu app for the whole installation**. `/topics` lists every bot's
-private chats and every room topic; a room topic answers through its lead (or
-first active member). Old per-bot and per-room bindings are migrated to the
-global binding on startup.
+private chats and every room topic; a room topic remembers its real handler,
+and `/topics` re-selection keeps it. Plain messages without a mention follow the
+host-wide choice under **Bot Chat settings → Message routing**: AdminBot
+(default) uses each surface's original owner order (the room pick here) and
+never calls Jev; Jev is used only when a valid key is saved and Jev is
+explicitly selected, falling back to the room owner on low confidence, invalid
+answers, missing or unreadable keys, failures, timeouts, or a switch back to
+AdminBot while waiting. Explicit `@` mentions, `@everyone` and task topics keep
+their own targets. When Jev is enabled on this host, a same-topic follow-up
+(including a quote or short cues such as `结果呢？` / `好了吗？`) prefers a
+uniquely identified quoted active member first, then the latest valid member
+who actually replied, unless the latest user message was delivered to one
+member who has not replied yet (matched by turn id when available); clear topic
+changes go through duty routing, and an unidentifiable target goes to the
+owner. In AdminBot follow-ups go to the owner. Repeated
+deliveries of the same unnamed inbound message are skipped through the existing
+24-hour reply journal before
+routing (including after a restart, manager rebuild or target change), while
+explicit multi-recipient retries still fill unsent targets. Old per-bot and
+per-room bindings are migrated to the global binding on startup.
+
+When Jev is enabled on this host, the saved endpoint receives the current
+plain message text, up to 6 recent user/assistant plain-text messages from the
+same room topic (4,000 characters total including labels; the current body
+keeps priority; assistant messages are labeled with their anonymous candidate
+option), and candidate roles/descriptions under code names. The topic
+history excludes system/tool/reasoning rows, relay/peer notices, card replies,
+proposal decision notices, internal card-action notices (and assistant replies
+from those turns), imported context, structured quotes, attachment-only or
+image-only messages and system prompts, and strips group-prompt wrappers and
+nested prompt history.
+Secret redaction runs before truncation, but it is not absolute; do not enter
+sensitive information in message text.
+
+With Jev enabled, after a completed normal room reply the same endpoint also
+receives that final reply, the request it answers (sanitized, at most 600
+characters), up to 6 recent same-topic messages and candidate options to decide
+whether a concrete pending next step remains. A clear next step dispatches at
+most one member at 0.8 confidence or above; an uncertain selection returns once
+to the real same-topic requester, otherwise only a takeover notice is shown.
+Explicit mentions, receipts, `ask_bot` delegations, pending cards, task topics,
+failed/canceled/unknown turns and duplicate hooks are skipped; a turn that
+already queued a member through `create_task` with `start_now` skips this
+check, and explicit relays already covered by `ask_bot`, a handoff or its
+automatic completion receipt are not sent twice. Automatic relays
+are labeled as Jev-selected or returned for coordination (not as an explicit
+mention) and include only a sanitized, length-limited task reference.
 
 Credentials live in `~/.paseo/plugin-data/paseo-bot-chat/channels.json` with
 mode 0600; they are never written to `bots.json`, exports or settings RPC
-responses.
+responses. If this file is damaged or unreadable, Bot Chat reports a generic
+error and cannot save changes; the existing file is kept intact for manual
+inspection and is never deleted or overwritten automatically, with no automatic
+recovery.
+
+## Jev routing debug
+
+When **Bot Chat settings → Message routing → Show Jev routing debug** is on, a
+Jev-routed external message also gets a best-effort summary card in the same
+platform account and conversation: `Jev → recipient` with a safe fallback reason
+when applicable, plus a **查看详情** button. Only the original account, binding,
+topic and a valid in-memory record can open the details; stale, expired,
+cross-session or post-disable clicks are rejected. The card does not change the
+normal reply, journal, idempotency or topic selection. Decisions live only in
+host memory (up to 100 including pending, 30 minutes); turning debug off clears
+them immediately, restarts do not restore them, and cards already sent cannot
+be recalled. Details never include the key, base URL, message text, topic history, attachments,
+raw responses or errors.
 
 For Feishu, enable the bot capability and subscribe to events in **long
 connection** mode in the developer console. For WeCom, add the intelligent robot

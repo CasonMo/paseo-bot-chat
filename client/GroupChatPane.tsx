@@ -1,23 +1,30 @@
 import { queueErrorMessage } from "./chat/queue-error";
-import { useRoomDelivery } from "./chat/useRoomDelivery";
+import { useRoomDelivery, type RoomAgentAvailability, type RoomDeliveryPayload } from "./chat/useRoomDelivery";
 import type { PluginTheme } from "@getpaseo/plugin";
-import { useRpc } from "@getpaseo/plugin/client";
+import { useRpc, useSubscription } from "@getpaseo/plugin/client";
 import { Icon, ScrollView, TextInput, useToast } from "@getpaseo/plugin/client/ui";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Pressable, Text, View, type TextInput as NativeTextInput } from "react-native";
+import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Platform, Pressable, Text, View, type TextInput as NativeTextInput } from "react-native";
 import type { ComposerAttachment } from "../shared/attachments";
 import { newAttachmentId } from "../shared/attachments";
-import { modeAppliesToAgent, type Bot, type GroupChat, type GroupChatThread, type Library } from "../shared/bot";
+import { BOT_LABEL, GROUP_CHAT_LABEL, GROUP_THREAD_LABEL, modeAppliesToAgent, type Bot, type GroupChat, type GroupChatThread, type Library } from "../shared/bot";
 import { openTaskCount, withTaskThreads, type GroupTask } from "../shared/group-tasks";
 import { groupPrompt, mentionQuery } from "../shared/group-chat";
-import { setMessageBookmark } from "../shared/bookmarks";
+import { setMessageBookmark, type MessageBookmark } from "../shared/bookmarks";
+import { jevDebugWatchRpc, type JevDebugDecision, type JevDebugFallbackReason, type JevDebugWatchEvent } from "../shared/room-routing";
 import { setAgentModeRpc } from "../shared/rpc";
 import { Avatar } from "./Avatar";
 import { GroupChatAvatar } from "./GroupChatAvatar";
 import { AttachmentPill, PendingAttachmentPill } from "./AttachmentPill";
 import { PermissionCard } from "./chat/Permission";
 import { enqueueGroupMessage, enqueueGroupMessageOnce, pauseGroupQueuedTarget, readGroupQueuedMessages, removeGroupQueuedMessage, resumeGroupQueuedTarget, updateGroupQueuedMessage, useGroupQueue, type GroupQueuedMessage } from "./chat/group-queue";
-import { agentHasActiveWork, shouldDrainQueue } from "./chat/composer/logic";
+import {
+  claimNextPendingRoomDispatch, clearPendingLastTarget, enqueuePendingRoomDispatch, isActivePendingDispatch, PENDING_SENT_TTL_MS,
+  readPendingLastTarget, readPendingRoomDispatches, removePendingRoomDispatch, removePendingStopTarget, savePendingLastTarget,
+  stopPendingRoomDispatches, updatePendingRoomDispatch, usePendingRoomDispatches, type PendingRoomDispatch,
+} from "./chat/pending-dispatch";
+import { agentHasActiveWork, MAX_INPUT_HEIGHT, MIN_INPUT_HEIGHT_NATIVE, MIN_INPUT_HEIGHT_WEB, shouldDrainQueue } from "./chat/composer/logic";
+import { useInputHeight } from "./chat/composer/height";
 import { ActionDialog } from "./chat/ActionDialog";
 import { useDraftStore } from "./chat/composer/drafts";
 import { QuotePreview } from "./chat/QuotePreview";
@@ -26,6 +33,7 @@ import { AttachmentButton } from "./chat/AttachmentButton";
 import { useAttachmentUpload } from "./chat/useAttachmentUpload";
 import { useQueueDrain } from "./chat/useQueueDrain";
 import { type QuotedMessage } from "./chat/quote";
+import type { StreamRow } from "./chat/stream/model";
 import { RowActions, RowContent, RowFrame, type RowContext } from "./chat/stream/rows";
 import { ScrollToBottomButton } from "./chat/stream/ui";
 import { useBotHost, type BotHost, type LocalHost } from "./data";
@@ -41,9 +49,239 @@ import { useGroupTimeline, type MemberEntry } from "./chat/group-timeline";
 import { useBotSettings } from "./useBotSettings";
 import { domNode, listenForImagePaste, listenForQueueShortcut } from "./web";
 import { ROOM_ROW_TESTID_PREFIX, useRoomScroll } from "./chat/useRoomScroll";
+import { SuggestedReplies } from "./chat/SuggestedReplies";
+import type { RecommendationWatchScope } from "../shared/recommendations";
+import { isQueuedSuggestion, recommendationTurnKey as turnKeyFor, type RecommendationTurn } from "./chat/recommendations";
 
 type Colors = PluginTheme["colors"];
 const EMPTY_ATTACHMENTS: ComposerAttachment[] = [];
+const EMPTY_DEBUG_DECISIONS: ReadonlyMap<string, JevDebugDecision> = new Map();
+
+interface GroupRecommendations {
+  colors: Colors;
+  compact: boolean;
+  hostKey: string;
+  scope: RecommendationWatchScope;
+  currentTurn: RecommendationTurn;
+  visible: boolean;
+  disabled: boolean;
+  onSelect(text: string): void;
+}
+
+const GroupRecommendationsContext = createContext<GroupRecommendations | null>(null);
+
+const GroupSuggestedRepliesData = memo(function GroupSuggestedRepliesData() {
+  const recommendations = useContext(GroupRecommendationsContext);
+  return recommendations ? <SuggestedReplies {...recommendations} /> : null;
+});
+
+function debugFallbackReason(reason: JevDebugFallbackReason): string {
+  switch (reason) {
+    case "cannot_route": return t("cannot route");
+    case "low-confidence": return t("low confidence");
+    case "invalid": return t("invalid response");
+    case "failure": return t("failure");
+    case "timeout": return t("timeout");
+    case "target-unavailable": return t("target unavailable");
+    case "unavailable": return t("configuration changed");
+    default: return t("failure");
+  }
+}
+
+function pendingStatusText(item: PendingRoomDispatch): string {
+  switch (item.status) {
+    case "queued": return t("Waiting to send");
+    case "dispatching": return t("Dispatching…");
+    case "sent": return t("Sent");
+    default: return t("Not sent");
+  }
+}
+
+function JevDebugRow({ decision, colors }: { decision: JevDebugDecision; colors: Colors }) {
+  const [expanded, setExpanded] = useState(false);
+  const candidates = Array.isArray(decision.candidates)
+    ? decision.candidates.filter((candidate) => candidate && typeof candidate.option === "string")
+    : [];
+  const reason = typeof decision.fallbackReason === "string" ? debugFallbackReason(decision.fallbackReason) : null;
+  const name = typeof decision.recipientName === "string" && decision.recipientName ? decision.recipientName : t("Unknown");
+  const confidence = typeof decision.confidence === "number" && Number.isFinite(decision.confidence) ? String(decision.confidence) : t("Unknown");
+  const elapsedMs = typeof decision.elapsedMs === "number" && Number.isFinite(decision.elapsedMs) ? decision.elapsedMs : 0;
+  const model = typeof decision.model === "string" ? decision.model : t("Unknown");
+  const selected = typeof decision.selected === "string" && decision.selected ? decision.selected : t("Unknown");
+  const summary = decision.fallback && reason
+    ? t("Jev → {{name}} (fallback: {{reason}})", { name, reason })
+    : t("Jev → {{name}}", { name });
+  return (
+    <View testID={`jev-debug:${decision.clientMessageId}`} style={{ marginTop: 4, marginLeft: 4, marginRight: 8 }}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={summary}
+        accessibilityState={{ expanded }}
+        onPress={() => setExpanded((value) => !value)}
+        style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 4, alignSelf: "flex-start", paddingVertical: 4, opacity: pressed ? 0.7 : 1 })}
+      >
+        <Icon name={expanded ? "ChevronDown" : "ChevronRight"} size={11} color={colors.foregroundMuted} />
+        <Text style={{ fontSize: ui(11.5), color: colors.foregroundMuted }}>{summary}</Text>
+      </Pressable>
+      {expanded ? (
+        <View style={{ gap: 3, paddingLeft: 15, paddingBottom: 4 }}>
+          <Text style={{ fontSize: ui(11.5), color: colors.foregroundMuted }}>{t("Selected: {{option}}", { option: selected })}</Text>
+          <Text style={{ fontSize: ui(11.5), color: colors.foregroundMuted }}>{t("Confidence: {{confidence}}", { confidence })}</Text>
+          <Text style={{ fontSize: ui(11.5), color: colors.foregroundMuted }}>{t("Duration: {{ms}} ms", { ms: elapsedMs })}</Text>
+          <Text style={{ fontSize: ui(11.5), color: colors.foregroundMuted }}>{t("Model: {{model}}", { model })}</Text>
+          <Text style={{ fontSize: ui(11.5), color: colors.foregroundMuted }}>{t("Fallback: {{value}}", { value: decision.fallback ? t("Yes") : t("No") })}</Text>
+          {decision.fallback && reason ? (
+            <Text style={{ fontSize: ui(11.5), color: colors.foregroundMuted }}>{t("Reason: {{reason}}", { reason })}</Text>
+          ) : null}
+          {candidates.length ? (
+            <Text style={{ fontSize: ui(11.5), color: colors.foregroundMuted }}>{t("Candidates ({{count}})", { count: candidates.length })}</Text>
+          ) : null}
+          {candidates.map((candidate) => (
+            <Text key={candidate.option} style={{ fontSize: ui(11.5), color: colors.foregroundMuted, paddingLeft: 8 }}>
+              {candidate.option} → {typeof candidate.name === "string" && candidate.name ? candidate.name : t("Unknown")}{candidate.dutyConfigured ? "" : ` · ${t("Responsibility not configured")}`}
+            </Text>
+          ))}
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+interface RoomProcessRowProps {
+  rowKey: string;
+  turnKey: string;
+  name: string;
+  count: number;
+  expanded: boolean;
+  colors: Colors;
+  typeVersion: number;
+  toggleProcess(turnKey: string): void;
+}
+
+const RoomProcessRow = memo(function RoomProcessRow({ rowKey, turnKey, name, count, expanded, colors, toggleProcess }: RoomProcessRowProps) {
+  return (
+    <View testID={`${ROOM_ROW_TESTID_PREFIX}${rowKey}`} style={{ width: "100%", maxWidth: CONTENT_MAX_WIDTH, alignSelf: "center", paddingHorizontal: 16, paddingVertical: 4 }}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={expanded ? t("Collapse {{name}}'s execution process", { name }) : t("Expand {{name}}'s execution process", { name })}
+        onPress={() => toggleProcess(turnKey)}
+        style={({ pressed }) => ({ alignSelf: "flex-start", flexDirection: "row", alignItems: "center", gap: 4, paddingVertical: 4, opacity: pressed ? 0.7 : 1 })}
+      >
+        <Icon name={expanded ? "ChevronDown" : "ChevronRight"} size={12} color={colors.foregroundMuted} />
+        <Icon name="ListChecks" size={13} color={colors.foregroundMuted} />
+        <Text style={{ fontSize: ui(12), color: colors.foregroundMuted }}>{t("{{name}} execution process · {{count}} steps", { name, count })}</Text>
+      </Pressable>
+    </View>
+  );
+});
+
+interface RoomRowProps {
+  row: StreamRow;
+  rowKey: string;
+  bookmarkKey: string;
+  member: MemberEntry | null;
+  owner: MemberEntry;
+  process: boolean;
+  saved: boolean;
+  debugDecision?: JevDebugDecision;
+  colors: Colors;
+  compact: boolean;
+  typeVersion: number;
+  cwd?: string;
+  chatAgentId?: string;
+  bookmarkTitle: string;
+  hostKey: string;
+  setQuotedValue(next: QuotedMessage | null): void;
+  focusComposer(): void;
+  saveBookmark(bookmark: MessageBookmark, save: boolean): void;
+  openBotChat(botId: string, chatId: string): void;
+  adoptRoomAgent(botId: string, agentId: string): void;
+  openTaskTopic(roomId: string, threadId: string): void;
+}
+
+const RoomRow = memo(function RoomRow(props: RoomRowProps) {
+  const {
+    row, rowKey, bookmarkKey, member, owner, process, saved, debugDecision,
+    colors, compact, cwd, chatAgentId, bookmarkTitle, hostKey,
+    setQuotedValue, focusComposer, saveBookmark, openBotChat, adoptRoomAgent, openTaskTopic,
+  } = props;
+  const bookmarkChatId = owner.member.agentId ?? chatAgentId;
+  const bookmarkedRows = useMemo(
+    () => (saved ? new Set([row.key, bookmarkKey]) : undefined),
+    [saved, row.key, bookmarkKey],
+  );
+  const context: RowContext = {
+    colors,
+    compact,
+    cwd,
+    attachmentsFor: sentAttachments,
+    agentId: member?.member.agentId ?? null,
+    botId: member?.bot.id ?? null,
+    voice: member?.bot.voice.readReplies ? member.bot.voice.name : null,
+    bookmarkedRows,
+    quoteMessage: (current) => {
+      setQuotedValue({ text: current.text, role: current.kind, ...(member ? { botId: member.bot.id } : {}) });
+      focusComposer();
+    },
+    bookmarkMessage: bookmarkChatId
+      ? (current, save) => {
+          saveBookmark({
+            botId: owner.bot.id,
+            hostId: hostKey,
+            chatId: bookmarkChatId,
+            rowKey: bookmarkKey,
+            role: current.kind,
+            chatTitle: bookmarkTitle,
+            messageAt: current.timestamp,
+            createdAt: new Date().toISOString(),
+          }, save);
+        }
+      : undefined,
+    openBotChat,
+    adoptRoomAgent,
+    openTaskTopic,
+  };
+  if (process) {
+    return (
+      <View testID={`${ROOM_ROW_TESTID_PREFIX}${rowKey}`} style={{ width: "100%", maxWidth: CONTENT_MAX_WIDTH, alignSelf: "center", paddingHorizontal: 8, marginBottom: 2 }}>
+        <View style={{ marginLeft: 34, paddingLeft: 14, borderLeftWidth: 1, borderLeftColor: colors.border }}>
+          <RowContent row={row} context={context} compactBottom={false} plainAssistant hideActions />
+        </View>
+      </View>
+    );
+  }
+  return member ? (
+    <View testID={`${ROOM_ROW_TESTID_PREFIX}${rowKey}`} style={{ width: "100%", maxWidth: CONTENT_MAX_WIDTH, alignSelf: "center", paddingHorizontal: 8, marginBottom: 10 }}>
+      <View style={{ width: "100%", maxWidth: 760, alignSelf: "flex-start", flexDirection: "row", alignItems: "flex-start", gap: 10 }}>
+        <View style={{ paddingTop: 2 }}><Avatar avatar={member.bot.avatar} size={28} /></View>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 4, paddingBottom: 6 }}>
+            <Text style={{ flex: 1, minWidth: 0, fontSize: ui(12), fontWeight: "600", color: colors.foreground }}>{member.bot.name}</Text>
+          </View>
+          <View style={{ borderRadius: 14, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface1, overflow: "hidden" }}>
+            <RowFrame gapBelow={6}>
+              <RowContent row={row} context={context} compactBottom={false} hideActions plainAssistant />
+            </RowFrame>
+          </View>
+          {row.kind === "assistant" && (context.quoteMessage || context.bookmarkMessage) ? (
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 4, marginTop: 4, marginLeft: 4 }}>
+              <RowActions row={row} context={context} />
+            </View>
+          ) : null}
+        </View>
+      </View>
+    </View>
+  ) : (
+    <View testID={`${ROOM_ROW_TESTID_PREFIX}${rowKey}`} style={{ width: "100%", maxWidth: CONTENT_MAX_WIDTH, alignSelf: "center" }}>
+      <RowFrame gapBelow={4}>
+        <RowContent row={row} context={context} compactBottom={false} plainAssistant />
+      </RowFrame>
+      {row.kind === "user" && row.clientMessageId && debugDecision
+        ? <JevDebugRow decision={debugDecision} colors={colors} />
+        : null}
+    </View>
+  );
+});
 
 /**
  * One room: every member bot gets the user's message in its own thread, and
@@ -54,7 +292,7 @@ interface GroupChatProps {
   layout: { compact: boolean; platform: "ios" | "android" | "web" };
   groupChat: GroupChat;
   thread: GroupChatThread;
-  /** The team's lead: the one bot a message without any @ goes to. */
+  /** The room owner (old rooms' lead): the fallback for unnamed messages. */
   leadId?: string | null;
   bots: readonly Bot[];
   library: Library;
@@ -81,7 +319,7 @@ interface StopTarget {
 }
 
 export function GroupChatPane(props: GroupChatProps) {
-  return <SubscribedRoom key={props.thread.id} {...props} />;
+  return <SubscribedRoom key={`${props.localHost.id}:${props.groupChat.id}:${props.thread.id}`} {...props} />;
 }
 
 function SubscribedRoom(props: GroupChatProps) {
@@ -115,6 +353,7 @@ function RoomPane({
   layout,
   groupChat,
   thread,
+  localHost,
   leadId,
   bots,
   library,
@@ -146,13 +385,14 @@ function RoomPane({
 }) {
   const api = host.api;
   const { settings: botSettings, commit } = useBotSettings();
+  const bookmarks = botSettings.status === "ready" ? botSettings.values.bookmarks : undefined;
   const savedBookmarks = useMemo(
     () => new Set(
-      (botSettings.status === "ready" ? botSettings.values.bookmarks ?? [] : [])
+      (bookmarks ?? [])
         .filter((bookmark) => bookmark.hostId === host.key)
         .map((bookmark) => `${bookmark.botId}:${bookmark.chatId}:${bookmark.rowKey}`),
     ),
-    [botSettings, host.key],
+    [bookmarks, host.key],
   );
   const tokens = nativeTokens(colors);
   const toast = useToast();
@@ -163,16 +403,28 @@ function RoomPane({
   const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
   const [quoted, setQuoted] = useState<QuotedMessage | null>(null);
   const queueKey = `${groupChat.id}:${thread.id}`;
+  const pendingKey = `${host.key}:${groupChat.id}:${thread.id}`;
+  const { items: pendingDispatches, hydrated: pendingReady } = usePendingRoomDispatches(pendingKey, drafts);
+  const pendingActive = pendingDispatches.some(isActivePendingDispatch);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+  const pendingDispatchingRef = useRef(false);
+  const dispatchingItemRef = useRef<string | null>(null);
+  const pendingUploadsRef = useRef(0);
   const toastRef = useRef(toast);
   toastRef.current = toast;
   const [queueReady, setQueueReady] = useState(false);
   const queued = useGroupQueue(queueKey, () => setQueueReady(true), (reason) => toastRef.current.error(queueErrorMessage(reason)));
-  // Pause is carried by the queued items themselves; only a Stop confirmed while a new
-  // submission is in flight needs a short-lived marker until that submission enqueues its
-  // remaining targets. With nothing queued or in flight, Stop leaves later input unblocked.
-  const pendingStopRef = useRef<Set<string>>(new Set());
   const pausedMembers = useMemo(() => new Set(queued.flatMap((item) => item.pausedTargets ?? [])), [queued]);
-  const isPausedNow = (botId: string) => pendingStopRef.current.has(botId) || readGroupQueuedMessages(queueKey).some((item) => item.pausedTargets?.includes(botId));
+  const isPausedNow = (botId: string) =>
+    readGroupQueuedMessages(queueKey).some((item) => item.pausedTargets?.includes(botId)) ||
+    (() => {
+      const itemId = dispatchingItemRef.current;
+      return !!itemId && readPendingRoomDispatches(pendingKey).some((item) => item.id === itemId && item.stoppedTargets?.includes(botId));
+    })();
   const [blockedTargets, setBlockedTargets] = useState<Set<string>>(() => new Set());
   const [sendingQueueIds, setSendingQueueIds] = useState<ReadonlySet<string>>(() => new Set());
   const beginSending = (id: string) => setSendingQueueIds((current) => new Set(current).add(id));
@@ -195,6 +447,16 @@ function RoomPane({
   const onOpenBotChatRef = useRef(onOpenBotChat);
   onOpenBotChatRef.current = onOpenBotChat;
   const openBotChat = useCallback((botId: string, chatId: string) => onOpenBotChatRef.current?.(botId, chatId), []);
+  const onOpenThreadRef = useRef(onOpenThread);
+  onOpenThreadRef.current = onOpenThread;
+  const openTaskTopic = useCallback((roomId: string, threadId: string) => {
+    if (roomId === groupChat.id) onOpenThreadRef.current?.(threadId);
+  }, [groupChat.id]);
+  const saveBookmark = useCallback((bookmark: MessageBookmark, save: boolean) => {
+    void commitRef.current((values) => ({ ...values, bookmarks: setMessageBookmark(values.bookmarks ?? [], bookmark, save) }))
+      .then((ok) => ok && toastRef.current.show(t(save ? "Message saved" : "Bookmark removed"), { variant: "success" }))
+      .catch((error) => toastRef.current.error(errorText(error)));
+  }, []);
   const touchedDraft = useRef(false);
   const setDraftValue = (text: string) => {
     touchedDraft.current = true;
@@ -217,6 +479,22 @@ function RoomPane({
     drafts.set(draftKey, { text: editState.current.draft, attachments: editState.current.attachments, quote: next });
   }, [drafts, draftKey]);
   const updateQuoted = (update: (current: QuotedMessage | null) => QuotedMessage | null) => setQuotedValue(update(editState.current.quoted));
+  const resetComposer = () => {
+    touchedDraft.current = true;
+    editState.current = { draft: "", attachments: [], quoted: null };
+    setDraft("");
+    setAttachments([]);
+    setQuoted(null);
+    drafts.set(draftKey, { text: "", attachments: [], quote: null });
+  };
+  const restoreComposer = (item: PendingRoomDispatch) => {
+    touchedDraft.current = true;
+    editState.current = { draft: item.text, attachments: item.attachments, quoted: item.quote ?? null };
+    setDraft(item.text);
+    setAttachments(item.attachments);
+    setQuoted(item.quote ?? null);
+    drafts.set(draftKey, { text: item.text, attachments: item.attachments, quote: item.quote ?? null });
+  };
   useEffect(() => {
     let alive = true;
     touchedDraft.current = false;
@@ -247,6 +525,37 @@ function RoomPane({
   const visibleQueued = queued.filter((item) => item.id !== editingId);
   const [approvalBotId, setApprovalBotId] = useState<string | null>(null);
   const [expandedProcess, setExpandedProcess] = useState<Set<string>>(new Set());
+  const debugScope = `${groupChat.id}:${thread.id}`;
+  const [debugState, setDebugState] = useState<{ scope: string; decisions: ReadonlyMap<string, JevDebugDecision> }>(() => ({ scope: debugScope, decisions: EMPTY_DEBUG_DECISIONS }));
+  const onDebugEvent = useCallback((event: JevDebugWatchEvent) => {
+    if (!event || typeof event !== "object" || !Array.isArray(event.decisions)) return;
+    const scope = debugScope;
+    if (!event.enabled) {
+      setDebugState((current) => current.scope === scope && current.decisions.size === 0 ? current : { scope, decisions: EMPTY_DEBUG_DECISIONS });
+      return;
+    }
+    const next = new Map<string, JevDebugDecision>();
+    for (const decision of event.decisions) {
+      if (decision && typeof decision.clientMessageId === "string" && decision.clientMessageId) next.set(decision.clientMessageId, decision);
+    }
+    setDebugState((current) => {
+      if (current.scope === scope && current.decisions.size === next.size) {
+        let same = true;
+        for (const [key, value] of next) {
+          if (current.decisions.get(key) !== value) { same = false; break; }
+        }
+        if (same) return current;
+      }
+      return { scope, decisions: next };
+    });
+  }, [debugScope]);
+  const debugSubscription = useSubscription(jevDebugWatchRpc, { roomId: groupChat.id, threadId: thread.id }, onDebugEvent);
+  useEffect(() => {
+    if (debugSubscription.status !== "live") {
+      setDebugState((current) => current.decisions.size ? { scope: current.scope, decisions: EMPTY_DEBUG_DECISIONS } : current);
+    }
+  }, [debugSubscription.status]);
+  const debugDecisions = debugSubscription.status === "live" && debugState.scope === debugScope ? debugState.decisions : EMPTY_DEBUG_DECISIONS;
   const [tasksOpen, setTasksOpen] = useState(false);
   const [membersOpen, setMembersOpen] = useState(false);
   const tasksQuery = useGroupTasks(groupChat.id);
@@ -286,13 +595,28 @@ function RoomPane({
   }, [tasksQuery.data, groupChat.id, bots]);
   const syncedMode = useRef<Set<string>>(new Set());
   const inputRef = useRef<NativeTextInput>(null);
+  const focusComposer = useCallback(() => inputRef.current?.focus(), []);
+  const web = Platform.OS === "web";
+  const webInputStyle = web ? ({ lineHeight: content() * 1.4, outlineStyle: "none", outlineWidth: 0 } as object) : null;
+  const inputHeight = useInputHeight(
+    inputRef,
+    draft,
+    web ? MIN_INPUT_HEIGHT_WEB : MIN_INPUT_HEIGHT_NATIVE,
+    MAX_INPUT_HEIGHT,
+    content(),
+  );
   const roomLeadId = leadId && entries.some((entry) => entry.bot.id === leadId) ? leadId : (entries[0]?.bot.id ?? null);
+  const recommendationScope = useMemo<RecommendationWatchScope>(
+    () => ({ kind: "group", roomId: groupChat.id, threadId: thread.id }),
+    [groupChat.id, thread.id],
+  );
 
   const { pending, addFiles, addFilesRef } = useAttachmentUpload({
     botId: entries[0]?.bot.id ?? null,
     canUpload: true,
     onAdd: (attachment) => updateAttachments((current) => [...current, attachment]),
   });
+  pendingUploadsRef.current = pending.length;
 
   const { threads, adoptRoomAgent } = useRoomAgents(api, thread.id, entries, onThreads);
 
@@ -319,7 +643,76 @@ function RoomPane({
     });
   }, [chats, entries, setMode, toast]);
 
-  const { rows, displayRows, history } = useGroupTimeline(entries, chats, expandedProcess);
+  const { rows, displayRows, history, routeCandidates, lastDeliveryBotId, lastReplyBotId, unansweredDeliveryBotId } = useGroupTimeline(entries, chats, expandedProcess, {
+    roomId: groupChat.id, threadId: thread.id, threadCount: groupChat.threads.length,
+  });
+  const recommendationTarget = useMemo(() => {
+    for (let index = rows.length - 1; index >= 0; index--) {
+      const item = rows[index]!;
+      if (item.row.kind === "user") return null;
+      if (item.row.kind !== "assistant") continue;
+      const agentId = item.member?.member.agentId;
+      if (!agentId || !item.row.turnId) return null;
+      return { agentId, turnId: item.row.turnId, rowKey: item.key };
+    }
+    return null;
+  }, [rows]);
+  const recommendationTurn = useMemo(() => (
+    recommendationTarget ? { agentId: recommendationTarget.agentId, turnId: recommendationTarget.turnId } : null
+  ), [recommendationTarget]);
+  const recommendationRowKey = recommendationTarget?.rowKey ?? null;
+  const recommendationTurnKey = turnKeyFor(recommendationTurn);
+  const recommendationTurnKeyRef = useRef(recommendationTurnKey);
+  recommendationTurnKeyRef.current = recommendationTurnKey;
+  const [consumedTurnKey, setConsumedTurnKey] = useState<string | null>(null);
+  const markTurnDelivered = useCallback((turnKey: string | null | undefined) => {
+    if (!turnKey || recommendationTurnKeyRef.current !== turnKey) return;
+    setConsumedTurnKey((existing) => existing === turnKey ? existing : turnKey);
+  }, []);
+  const timelineEchoIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const entry of displayRows) {
+      if (entry.kind !== "row" || entry.item.row.kind !== "user") continue;
+      if (entry.item.row.clientMessageId) ids.add(entry.item.row.clientMessageId);
+      if (entry.item.row.messageId) ids.add(entry.item.row.messageId);
+    }
+    return ids;
+  }, [displayRows]);
+  const [sessionTarget, setSessionTarget] = useState<{ botId: string | null; messageId: string } | undefined>(undefined);
+  const storedLastTarget = readPendingLastTarget(pendingKey);
+  const storedUsable = storedLastTarget && storedLastTarget.messageId && !timelineEchoIds.has(storedLastTarget.messageId) ? storedLastTarget : undefined;
+  const queuedMessageIds = useMemo(() => new Set(queued.flatMap((item) => item.messageId ? [item.messageId] : [])), [queued]);
+  const pendingMessageIds = useMemo(() => new Set(pendingDispatches.map((item) => item.messageId)), [pendingDispatches]);
+  const sessionUsable = sessionTarget && (
+    !sessionTarget.messageId
+    || (!timelineEchoIds.has(sessionTarget.messageId) && (pendingMessageIds.has(sessionTarget.messageId) || queuedMessageIds.has(sessionTarget.messageId)))
+  ) ? sessionTarget : undefined;
+  const effectiveTarget = sessionUsable ?? storedUsable;
+  const lastDeliveryId = effectiveTarget === undefined ? lastDeliveryBotId : effectiveTarget.botId;
+  const pendingDeliveryId = effectiveTarget !== undefined ? effectiveTarget.botId : unansweredDeliveryBotId;
+  useEffect(() => {
+    if (sessionTarget && !sessionUsable) setSessionTarget(undefined);
+    const stored = readPendingLastTarget(pendingKey);
+    if (stored?.messageId && timelineEchoIds.has(stored.messageId)) clearPendingLastTarget(pendingKey, stored.messageId);
+  }, [sessionTarget, sessionUsable, timelineEchoIds, pendingKey]);
+  const agentStates = useMemo(() => {
+    const states = new Map<string, RoomAgentAvailability>();
+    entries.forEach((entry, index) => {
+      if (!entry.member.agentId) return states.set(entry.bot.id, "available");
+      const chat = chats[index];
+      const agent = chat?.agent ?? null;
+      const labels = agent?.labels;
+      const invalid = Boolean(agent?.archivedAt) || (labels !== undefined && (
+        (labels[BOT_LABEL] !== undefined && labels[BOT_LABEL] !== entry.bot.id) ||
+        (labels[GROUP_CHAT_LABEL] !== undefined && labels[GROUP_CHAT_LABEL] !== groupChat.id) ||
+        (labels[GROUP_THREAD_LABEL] !== undefined && labels[GROUP_THREAD_LABEL] !== thread.id)
+      ));
+      if (invalid) return states.set(entry.bot.id, "invalid");
+      if (!chat || chat.loading || chat.error || agent === null) return states.set(entry.bot.id, "unknown");
+      states.set(entry.bot.id, "available");
+    });
+    return states;
+  }, [entries, chats, groupChat.id, thread.id]);
 
   const scroll = useRoomScroll(chats, displayRows, layout.platform !== "web");
 
@@ -350,6 +743,15 @@ function RoomPane({
     const chat = chats[index];
     return chat?.error && !chat.loading ? [{ entry, chat }] : [];
   });
+  const recommendationAvailable = host.isLocal
+    && !!api
+    && !!recommendationTurn
+    && !loading
+    && failedChats.length === 0
+    && chatsReady
+    && activeMembers.length === 0
+    && !stopTarget
+    && !priorityDialog;
   const approvalGroups = entries
     .map((entry, index) => ({ entry, chat: chats[index]!, permissions: chats[index]?.agent?.pendingPermissions ?? [] }))
     .filter((group) => group.permissions.length > 0);
@@ -381,17 +783,36 @@ function RoomPane({
     return agentHasActiveWork(chat.agent);
   };
 
-  const { send: deliverRoom, busy, submittingTargetsRef } = useRoomDelivery({
-    api, groupChat, threadId: thread.id, threadTitle: thread.title, bots, entries, library,
-    roomLeadId, currentTask, history, threads, onThreads,
+  const { send: deliverRoom, busy, deliveringRef } = useRoomDelivery({
+    api, groupChat, threadId: thread.id, threadTitle: thread.title, localHostId: localHost.id, bots, entries, library,
+    roomLeadId, lastDeliveryBotId: lastDeliveryId, lastReplyBotId, pendingDeliveryBotId: pendingDeliveryId,
+    agentStates, currentTask, history, routeCandidates, threads, onThreads,
     cannotSend: (id, retry) => !queueReady || isPausedNow(id) || stopTarget?.entry.bot.id === id ||
       (retry && blockedTargets.has(id)) || isBotBusy(id),
+    stillActive: () => mountedRef.current,
   });
-  const canSend = !!api && !busy && pending.length === 0 && (draft.trim().length > 0 || attachments.length > 0);
-  const send = async (message: Omit<GroupQueuedMessage, "id">, retry: boolean, behavior: "queue" | "steer" = "queue") => {
+  const clearBlockedFor = useCallback((targets?: readonly string[]) => {
+    if (!targets?.length) return;
+    setBlockedTargets((current) => {
+      if (!targets.some((botId) => current.has(botId))) return current;
+      const next = new Set(current);
+      for (const botId of targets) next.delete(botId);
+      return next;
+    });
+  }, []);
+  const canSend = !!api && pending.length === 0 && (draft.trim().length > 0 || attachments.length > 0);
+  const send = async (message: RoomDeliveryPayload, retry: boolean, behavior: "queue" | "steer" = "queue", turnKey?: string | null) => {
     const result = await deliverRoom(message, retry, behavior);
     const { failed: failedIds, deliveredIds } = result;
-    if (failedIds.length || deliveredIds.length) {
+    const targetMessageId = result.messageId || message.messageId || "";
+    if (result.ok && result.targets.length === 1 && !failedIds.includes(result.targets[0]!)) {
+      savePendingLastTarget(pendingKey, result.targets[0]!, targetMessageId);
+      if (mountedRef.current) setSessionTarget({ botId: result.targets[0]!, messageId: targetMessageId });
+    } else if (result.ok && result.targets.length > 1) {
+      savePendingLastTarget(pendingKey, null, targetMessageId);
+      if (mountedRef.current) setSessionTarget({ botId: null, messageId: targetMessageId });
+    }
+    if (mountedRef.current && (failedIds.length || deliveredIds.length)) {
       setBlockedTargets((current) => {
         const next = new Set(current);
         for (const botId of deliveredIds) next.delete(botId);
@@ -399,7 +820,135 @@ function RoomPane({
         return next;
       });
     }
+    if (result.delivered > 0 && targetMessageId) {
+      const origin = turnKey ?? readGroupQueuedMessages(queueKey).find((item) => item.messageId === targetMessageId)?.recommendationTurnKey;
+      markTurnDelivered(origin);
+    }
     return result;
+  };
+  const sendRef = useRef(send);
+  sendRef.current = send;
+
+  useEffect(() => {
+    if (!mountedRef.current || !api || !queueReady || pendingDispatchingRef.current || busy || deliveringRef.current) return;
+    const next = claimNextPendingRoomDispatch(pendingKey);
+    if (!next) return;
+    if (next.suggestion && readGroupQueuedMessages(queueKey).some((item) => item.messageId === next.messageId)) {
+      removePendingRoomDispatch(pendingKey, next.id);
+      return;
+    }
+    pendingDispatchingRef.current = true;
+    dispatchingItemRef.current = next.id;
+    const id = next.id;
+    const payload = {
+      messageId: next.messageId,
+      text: next.text,
+      attachments: next.attachments,
+      quote: next.quote ?? null,
+      ...(next.targets?.length ? { targets: next.targets } : {}),
+      ...(next.prompts ? { prompts: next.prompts } : {}),
+      ...(next.jevDecision ? { presetJev: next.jevDecision } : {}),
+    };
+    const retry = Boolean(next.retry && next.targets?.length);
+    void (async () => {
+      try {
+        const result = await sendRef.current(payload, retry, "queue", next.recommendationTurnKey);
+        const live = readPendingRoomDispatches(pendingKey).find((entry) => entry.id === id) ?? next;
+        const delivered = result.delivered > 0;
+        const messageId = result.messageId || next.messageId;
+        if (result.aborted) {
+          updatePendingRoomDispatch(pendingKey, {
+            ...live,
+            status: "queued",
+            failure: undefined,
+            ...(result.jevDecision ? { jevDecision: result.jevDecision } : {}),
+          });
+        } else if (result.ok) {
+          const remaining = [...new Set([...result.deferred, ...result.failed])];
+          if (remaining.length) {
+            const pausedNow = new Set(live.stoppedTargets ?? []);
+            for (const item of readGroupQueuedMessages(queueKey)) for (const botId of item.pausedTargets ?? []) pausedNow.add(botId);
+            const pausedTargets = remaining.filter((botId) => pausedNow.has(botId));
+            enqueueGroupMessage(queueKey, {
+              id: newAttachmentId(),
+              messageId,
+              ...(next.recommendationTurnKey ? { recommendationTurnKey: next.recommendationTurnKey, suggestion: next.suggestion === true } : {}),
+              text: next.text,
+              attachments: next.attachments,
+              quote: next.quote ?? null,
+              targets: remaining,
+              prompts: result.prompts,
+              ...(pausedTargets.length ? { pausedTargets } : {}),
+            });
+            removePendingRoomDispatch(pendingKey, id);
+          } else if (delivered && mountedRef.current) {
+            updatePendingRoomDispatch(pendingKey, {
+              ...live, status: "sent", sentAt: Date.now(), failure: undefined, targets: undefined, prompts: undefined,
+              retry: undefined, stoppedTargets: undefined, jevDecision: undefined,
+            });
+          } else if (delivered) {
+            removePendingRoomDispatch(pendingKey, id);
+          } else {
+            updatePendingRoomDispatch(pendingKey, {
+              ...live, status: "failed", failure: "send", retry: true,
+              targets: result.targets.length ? result.targets : live.targets,
+              prompts: Object.keys(result.prompts).length ? result.prompts : live.prompts,
+              stoppedTargets: undefined, jevDecision: result.jevDecision ?? live.jevDecision ?? next.jevDecision,
+            });
+          }
+        } else if (result.targets.length > 0 || result.failed.length > 0) {
+          const failedTargets = result.failed.length ? result.failed : result.targets;
+          const prompts = Object.fromEntries(failedTargets.flatMap((botId) => result.prompts[botId] !== undefined ? [[botId, result.prompts[botId]!]] : []));
+          updatePendingRoomDispatch(pendingKey, {
+            ...live, status: "failed", failure: "send", targets: failedTargets, prompts, retry: true,
+            messageId: result.messageId || live.messageId, stoppedTargets: undefined,
+            jevDecision: result.jevDecision ?? live.jevDecision ?? next.jevDecision,
+          });
+        } else {
+          const current = editState.current;
+          const composerFree = mountedRef.current && pendingUploadsRef.current === 0 && !editingIdRef.current &&
+            !current.draft && current.attachments.length === 0 && !current.quoted;
+          if (composerFree && !live.suggestion) {
+            restoreComposer(live);
+            removePendingRoomDispatch(pendingKey, id);
+          } else {
+            updatePendingRoomDispatch(pendingKey, {
+              ...live, status: "failed", failure: "unavailable", targets: undefined, prompts: undefined,
+              retry: false, stoppedTargets: undefined, jevDecision: undefined,
+            });
+          }
+        }
+      } catch {
+        const live = readPendingRoomDispatches(pendingKey).find((entry) => entry.id === id) ?? next;
+        updatePendingRoomDispatch(pendingKey, {
+          ...live, status: "failed", failure: "send", retry: false, stoppedTargets: undefined, jevDecision: undefined,
+        });
+      } finally {
+        pendingDispatchingRef.current = false;
+        if (dispatchingItemRef.current === id) dispatchingItemRef.current = null;
+      }
+    })();
+  }, [api, busy, pendingDispatches, pendingKey, deliveringRef, queueKey, queueReady]);
+  const retryPending = useCallback((id: string) => {
+    const item = readPendingRoomDispatches(pendingKey).find((entry) => entry.id === id);
+    if (!item || item.status !== "failed" || !mountedRef.current) return;
+    clearBlockedFor(item.targets);
+    updatePendingRoomDispatch(pendingKey, { ...item, status: "queued", failure: undefined });
+  }, [pendingKey, clearBlockedFor]);
+  const restorePending = (id: string) => {
+    const item = readPendingRoomDispatches(pendingKey).find((entry) => entry.id === id);
+    if (!item || item.status !== "failed" || !mountedRef.current || pendingUploadsRef.current > 0 || editingIdRef.current) return;
+    const current = editState.current;
+    if (current.draft || current.attachments.length > 0 || current.quoted) return;
+    clearBlockedFor(item.targets);
+    restoreComposer(item);
+    removePendingRoomDispatch(pendingKey, id);
+  };
+  const removePending = (id: string) => {
+    const item = readPendingRoomDispatches(pendingKey).find((entry) => entry.id === id);
+    if (!item || item.status !== "failed") return;
+    clearBlockedFor(item.targets);
+    removePendingRoomDispatch(pendingKey, id);
   };
 
   useEffect(() => {
@@ -427,48 +976,34 @@ function RoomPane({
     });
   }, [bots, chatsReady, entries, groupChat, history, onSeedSent, queueKey, queueReady, roomLeadId, rows, seed, thread.id]);
   const submit = async () => {
-    if (!api || busy || (!draft.trim() && attachments.length === 0)) return;
+    const current = editState.current;
+    if (!api || (!current.draft.trim() && current.attachments.length === 0)) return;
     if (editingIdRef.current) {
       // Editing keeps the item in its queue position with its remaining targets and
       // pause state; syncEditing only changes its identity when the content changed.
       syncEditing();
       editingIdRef.current = null;
       setEditingId(null);
-      setDraftValue("");
-      setAttachmentsValue([]);
-      setQuotedValue(null);
+      resetComposer();
       return;
     }
-    const text = draft;
-    const files = attachments;
-    const quote = quoted;
-    if (pending.length) return;
-    setDraftValue("");
-    setAttachmentsValue([]);
-    setQuotedValue(null);
-    const result = await send({ text, attachments: files, quote }, false);
-    if (!result.ok) {
-      updateDraft((current) => current || text);
-      updateAttachments((current) => current.length ? current : files);
-      updateQuoted((current) => current ?? quote);
+    if (pendingUploadsRef.current > 0) return;
+    const turnKey = recommendationTurnKeyRef.current;
+    const item: PendingRoomDispatch = {
+      id: newAttachmentId(),
+      messageId: newMessageId(),
+      text: current.draft,
+      attachments: [...current.attachments],
+      quote: current.quoted,
+      status: "queued",
+      createdAt: Date.now(),
+      ...(turnKey ? { recommendationTurnKey: turnKey } : {}),
+    };
+    if (!enqueuePendingRoomDispatch(pendingKey, item)) {
+      toast.error(t("Too many messages are waiting to send. Wait for one to finish."));
+      return;
     }
-    const remaining = [...new Set([...result.deferred, ...result.failed])];
-    if (result.ok && remaining.length) {
-      const pausedNow = new Set(pendingStopRef.current);
-      for (const item of readGroupQueuedMessages(queueKey)) for (const id of item.pausedTargets ?? []) pausedNow.add(id);
-      const pausedTargets = remaining.filter((botId) => pausedNow.has(botId));
-      enqueueGroupMessage(queueKey, {
-        id: newAttachmentId(),
-        messageId: result.messageId,
-        text,
-        attachments: files,
-        quote,
-        targets: remaining,
-        prompts: result.prompts,
-        ...(pausedTargets.length ? { pausedTargets } : {}),
-      });
-    }
-    for (const botId of result.targets) pendingStopRef.current.delete(botId);
+    resetComposer();
   };
   const sendShortcut = useRef(submit);
   sendShortcut.current = submit;
@@ -478,7 +1013,7 @@ function RoomPane({
     () =>
       listenForQueueShortcut(
         domNode(inputRef.current),
-        () => !((!draft.trim() && attachments.length === 0) || entries.length === 0 || pending.length > 0),
+        () => !((!editState.current.draft.trim() && editState.current.attachments.length === 0) || entries.length === 0 || pendingUploadsRef.current > 0),
         () => {
           // keypress may follow keydown; skip that second copy.
           queuedByKeyDown.current = true;
@@ -486,7 +1021,7 @@ function RoomPane({
           setTimeout(() => { queuedByKeyDown.current = false; }, 0);
         },
       ),
-    [draft, attachments, quoted, pending.length, entries.length, api, busy],
+    [entries.length, api],
   );
   const removeQueued = (id: string) => removeGroupQueuedMessage(queueKey, id);
   const syncEditing = () => {
@@ -508,6 +1043,8 @@ function RoomPane({
     // Only a real edit invalidates rendered prompts and gives the message a new identity.
     const next: GroupQueuedMessage = { ...stored, text: current.draft, attachments: current.attachments, quote: current.quoted ?? null, messageId: newMessageId() };
     delete next.prompts;
+    delete next.recommendationTurnKey;
+    delete next.suggestion;
     updateGroupQueuedMessage(queueKey, next);
   };
   const editQueued = (item: { id: string; text: string; attachments: ComposerAttachment[]; quote?: QuotedMessage | null; targets?: string[] }) => {
@@ -548,30 +1085,39 @@ function RoomPane({
     const memberIndex = entries.findIndex((entry) => entry.bot.id === botId);
     if (memberIndex < 0 || threads.current[botId] !== target.agentId) return;
     setStopping(true);
-    const queuedForMember = readGroupQueuedMessages(queueKey).some((item) => item.targets === undefined || item.targets.includes(botId));
-    const inFlightSubmit = submittingTargetsRef.current.has(botId);
-    const wasPaused = isPausedNow(botId);
-    const needsPause = wasPaused || queuedForMember || inFlightSubmit;
-    const pendingAdded = inFlightSubmit && !wasPaused;
-    if (needsPause) {
-      if (pendingAdded) pendingStopRef.current.add(botId);
-      if (queuedForMember) pauseGroupQueuedTarget(queueKey, botId);
-    }
+    const hostItems = readGroupQueuedMessages(queueKey);
+    const queuedForMember = hostItems.some((item) => item.targets === undefined || item.targets.includes(botId));
+    const wasHostPaused = hostItems.some((item) => item.pausedTargets?.includes(botId));
+    const hostPauseIds = new Set(
+      hostItems
+        .filter((item) => (item.targets === undefined || item.targets.includes(botId)) && !item.pausedTargets?.includes(botId))
+        .map((item) => item.id),
+    );
+    const addedPendingIds = stopPendingRoomDispatches(pendingKey, botId);
+    const pendingMessageIds = new Set(
+      readPendingRoomDispatches(pendingKey)
+        .filter((item) => addedPendingIds.includes(item.id))
+        .map((item) => item.messageId)
+        .filter((id): id is string => !!id),
+    );
+    if (queuedForMember) pauseGroupQueuedTarget(queueKey, botId);
+    const rollback = () => {
+      if (addedPendingIds.length) removePendingStopTarget(pendingKey, botId, addedPendingIds);
+      if (hostPauseIds.size || (pendingMessageIds.size && !wasHostPaused)) {
+        resumeGroupQueuedTarget(queueKey, botId, (item) =>
+          hostPauseIds.has(item.id) || (!wasHostPaused && !!item.messageId && pendingMessageIds.has(item.messageId)),
+        );
+      }
+    };
     try {
       const result = await stopAgent(api, target.agentId, { turnId: target.turnId, permissionIds: target.permissionIds });
       if (!result.stopped) {
         // The confirmed stop did not run; roll back only the pause this confirmation added.
-        if (!wasPaused) {
-          if (pendingAdded) pendingStopRef.current.delete(botId);
-          resumeGroupQueuedTarget(queueKey, botId);
-        }
+        rollback();
         toastRef.current.show(t(result.reason === "changed" ? "That turn already ended or changed, so nothing was stopped." : "There was no active turn to stop."));
       }
     } catch (error) {
-      if (!wasPaused) {
-        if (pendingAdded) pendingStopRef.current.delete(botId);
-        resumeGroupQueuedTarget(queueKey, botId);
-      }
+      rollback();
       toastRef.current.error(t("{{name}} failed to stop: {{error}}", { name: target.entry.bot.name, error: errorText(error) }));
     } finally {
       // Refresh this member even if the confirmed turn changed while the
@@ -626,7 +1172,7 @@ function RoomPane({
   };
 
   const resumeMember = (botId: string) => {
-    pendingStopRef.current.delete(botId);
+    removePendingStopTarget(pendingKey, botId);
     resumeGroupQueuedTarget(queueKey, botId);
     retryMember(botId);
   };
@@ -652,7 +1198,7 @@ function RoomPane({
   useQueueDrain({
     queue: queued,
     canDrain: shouldDrainQueue({
-      busy: busy || !queueReady || !chatsReady || !!editingId || !!priorityDialog || sendingQueueIds.size > 0 || pickQueued(queued) === null,
+      busy: busy || pendingActive || !queueReady || !chatsReady || !!editingId || !!priorityDialog || sendingQueueIds.size > 0 || pickQueued(queued) === null,
       queued: queued.length,
       inFlight: false,
       hasAgent: !!api,
@@ -697,102 +1243,142 @@ function RoomPane({
     },
   });
 
-  // Keep row elements stable while the draft changes; only timeline or bookmark changes rebuild them.
-  const renderedRows = useMemo(() => displayRows.map((entry) => {
-    if (entry.kind === "process") {
-      const expanded = expandedProcess.has(entry.turnKey);
-      return (
-        <View key={entry.key} testID={`${ROOM_ROW_TESTID_PREFIX}${entry.key}`} style={{ width: "100%", maxWidth: CONTENT_MAX_WIDTH, alignSelf: "center", paddingHorizontal: 16, paddingVertical: 4 }}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={expanded ? t("Collapse {{name}}'s execution process", { name: entry.name }) : t("Expand {{name}}'s execution process", { name: entry.name })}
-            onPress={() => toggleProcess(entry.turnKey)}
-            style={({ pressed }) => ({ alignSelf: "flex-start", flexDirection: "row", alignItems: "center", gap: 4, paddingVertical: 4, opacity: pressed ? 0.7 : 1 })}
-          >
-            <Icon name={expanded ? "ChevronDown" : "ChevronRight"} size={12} color={colors.foregroundMuted} />
-            <Icon name="ListChecks" size={13} color={colors.foregroundMuted} />
-            <Text style={{ fontSize: ui(12), color: colors.foregroundMuted }}>{t("{{name}} execution process · {{count}} steps", { name: entry.name, count: entry.count })}</Text>
-          </Pressable>
-        </View>
+  const bookmarkTitle = `${groupChat.name} · ${thread.title || t("Untitled topic")}`.slice(0, 200);
+  const renderedRows = useMemo(() => {
+    const nodes: ReactNode[] = [];
+    for (const entry of displayRows) {
+      if (entry.kind === "process") {
+        nodes.push(
+          <RoomProcessRow
+            key={entry.key}
+            rowKey={entry.key}
+            turnKey={entry.turnKey}
+            name={entry.name}
+            count={entry.count}
+            expanded={expandedProcess.has(entry.turnKey)}
+            colors={colors}
+            typeVersion={typeVersion}
+            toggleProcess={toggleProcess}
+          />,
+        );
+        continue;
+      }
+      const item = entry.item;
+      const bookmarkChatId = item.owner.member.agentId ?? item.chat.agent?.id;
+      const saved = bookmarkChatId ? savedBookmarks.has(`${item.owner.bot.id}:${bookmarkChatId}:${item.bookmarkKey}`) : false;
+      const debugDecision = !item.member && item.row.kind === "user" && item.row.clientMessageId
+        ? debugDecisions.get(item.row.clientMessageId)
+        : undefined;
+      nodes.push(
+        <RoomRow
+          key={item.key}
+          rowKey={item.key}
+          bookmarkKey={item.bookmarkKey}
+          row={item.row}
+          member={item.member}
+          owner={item.owner}
+          process={item.process}
+          saved={saved}
+          debugDecision={debugDecision}
+          colors={colors}
+          compact={layout.compact}
+          typeVersion={typeVersion}
+          cwd={item.chat.agent?.cwd}
+          chatAgentId={item.chat.agent?.id}
+          bookmarkTitle={bookmarkTitle}
+          hostKey={host.key}
+          setQuotedValue={setQuotedValue}
+          focusComposer={focusComposer}
+          saveBookmark={saveBookmark}
+          openBotChat={openBotChat}
+          adoptRoomAgent={adoptRoomAgent}
+          openTaskTopic={openTaskTopic}
+        />,
       );
+      if (item.key === recommendationRowKey) {
+        nodes.push(
+          <View key="suggested-replies" style={{ width: "100%", maxWidth: CONTENT_MAX_WIDTH, alignSelf: "center", paddingHorizontal: 8 }}>
+            <View style={{ width: "100%", maxWidth: 760, alignSelf: "flex-start", paddingLeft: 38 }}>
+              <GroupSuggestedRepliesData />
+            </View>
+          </View>,
+        );
+      }
     }
-    const item = entry.item;
-    const bookmarkChatId = item.owner.member.agentId ?? item.chat.agent?.id;
-    const saved = bookmarkChatId ? savedBookmarks.has(`${item.owner.bot.id}:${bookmarkChatId}:${item.bookmarkKey}`) : false;
-    const context: RowContext = {
+    return nodes;
+  }, [displayRows, recommendationRowKey, expandedProcess, savedBookmarks, debugDecisions, colors, layout.compact, host.key, bookmarkTitle, typeVersion, setQuotedValue, focusComposer, saveBookmark, openBotChat, adoptRoomAgent, openTaskTopic, toggleProcess]);
+  const echoedMessageIds = useMemo(() => {
+    const ids = new Set(timelineEchoIds);
+    for (const item of queued) if (item.messageId) ids.add(item.messageId);
+    return ids;
+  }, [timelineEchoIds, queued]);
+  const visiblePending = pendingDispatches.filter((item) => !echoedMessageIds.has(item.messageId));
+  const composerEmpty = !draft && attachments.length === 0 && !quoted && pending.length === 0 && !editingId;
+  const recommendationsVisible = recommendationAvailable && !editingId && consumedTurnKey !== recommendationTurnKey;
+  const recommendationsDisabled = !queueReady || !pendingReady || pendingActive
+    || queued.some((item) => isQueuedSuggestion(item, recommendationTurnKey));
+  const sendSuggestedReply = useCallback((text: string) => {
+    if (!mountedRef.current || !recommendationsVisible || recommendationsDisabled || editingIdRef.current) return;
+    if (!recommendationTurnKey || recommendationTurnKeyRef.current !== recommendationTurnKey || !text.trim()) return;
+    const dispatches = readPendingRoomDispatches(pendingKey);
+    if (dispatches.some(isActivePendingDispatch) || readGroupQueuedMessages(queueKey).some((item) => isQueuedSuggestion(item, recommendationTurnKey))) return;
+    const failed = dispatches.find((item) => item.status === "failed" && item.suggestion && item.recommendationTurnKey === recommendationTurnKey && item.text === text);
+    if (failed) return retryPending(failed.id);
+    const item: PendingRoomDispatch = {
+      id: newAttachmentId(),
+      messageId: newMessageId(),
+      text,
+      attachments: [],
+      quote: null,
+      status: "queued",
+      createdAt: Date.now(),
+      recommendationTurnKey,
+      suggestion: true,
+    };
+    if (!enqueuePendingRoomDispatch(pendingKey, item)) {
+      toastRef.current.error(t("Too many messages are waiting to send. Wait for one to finish."));
+    }
+  }, [recommendationsVisible, recommendationsDisabled, recommendationTurnKey, pendingKey, queueKey, retryPending]);
+  const groupRecommendations = useMemo<GroupRecommendations | null>(() => (
+    recommendationTurn ? {
       colors,
       compact: layout.compact,
-      cwd: item.chat.agent?.cwd,
-      attachmentsFor: (row) => sentAttachments(row),
-      agentId: item.member?.member.agentId ?? null,
-      botId: item.member?.bot.id ?? null,
-      voice: item.member?.bot.voice.readReplies ? item.member.bot.voice.name : null,
-      bookmarkedRows: saved ? new Set([item.row.key, item.bookmarkKey]) : undefined,
-      quoteMessage: (row) => {
-        setQuotedValue({ text: row.text, role: row.kind });
-        inputRef.current?.focus();
-      },
-      bookmarkMessage: bookmarkChatId
-        ? (row, save) => {
-            const bookmark = {
-              botId: item.owner.bot.id,
-              hostId: host.key,
-              chatId: bookmarkChatId,
-              rowKey: item.bookmarkKey,
-              role: row.kind,
-              chatTitle: `${groupChat.name} · ${thread.title || t("Untitled topic")}`.slice(0, 200),
-              messageAt: row.timestamp,
-              createdAt: new Date().toISOString(),
-            };
-            void commitRef.current((values) => ({ ...values, bookmarks: setMessageBookmark(values.bookmarks ?? [], bookmark, save) }))
-              .then((ok) => ok && toastRef.current.show(t(save ? "Message saved" : "Bookmark removed"), { variant: "success" }))
-              .catch((error) => toastRef.current.error(errorText(error)));
-          }
-        : undefined,
-      openBotChat,
-      adoptRoomAgent,
-      openTaskTopic: (roomId, threadId) => { if (roomId === groupChat.id) onOpenThread?.(threadId); },
-    };
-    if (item.process) {
-      return (
-        <View key={item.key} testID={`${ROOM_ROW_TESTID_PREFIX}${item.key}`} style={{ width: "100%", maxWidth: CONTENT_MAX_WIDTH, alignSelf: "center", paddingHorizontal: 8, marginBottom: 2 }}>
-          <View style={{ marginLeft: 34, paddingLeft: 14, borderLeftWidth: 1, borderLeftColor: colors.border }}>
-            <RowContent row={item.row} context={context} compactBottom={false} plainAssistant hideActions />
-          </View>
-        </View>
-      );
+      hostKey: host.key,
+      scope: recommendationScope,
+      currentTurn: recommendationTurn,
+      visible: recommendationsVisible,
+      disabled: recommendationsDisabled,
+      onSelect: sendSuggestedReply,
+    } : null
+  ), [colors, layout.compact, host.key, recommendationScope, recommendationTurn, recommendationsVisible, recommendationsDisabled, sendSuggestedReply]);
+  useEffect(() => {
+    for (const item of pendingDispatches) {
+      if (timelineEchoIds.has(item.messageId)) markTurnDelivered(item.recommendationTurnKey);
+      if (item.status === "sent" && echoedMessageIds.has(item.messageId)) removePendingRoomDispatch(pendingKey, item.id);
     }
-    return (
-      item.member ? (
-        <View key={item.key} testID={`${ROOM_ROW_TESTID_PREFIX}${item.key}`} style={{ width: "100%", maxWidth: CONTENT_MAX_WIDTH, alignSelf: "center", paddingHorizontal: 8, marginBottom: 10 }}>
-          <View style={{ width: "100%", maxWidth: 760, alignSelf: "flex-start", flexDirection: "row", alignItems: "flex-start", gap: 10 }}>
-            <View style={{ paddingTop: 2 }}><Avatar avatar={item.member.bot.avatar} size={28} /></View>
-            <View style={{ flex: 1, minWidth: 0 }}>
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 4, paddingBottom: 6 }}>
-                <Text style={{ flex: 1, minWidth: 0, fontSize: ui(12), fontWeight: "600", color: colors.foreground }}>{item.member.bot.name}</Text>
-              </View>
-              <View style={{ borderRadius: 14, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface1, overflow: "hidden" }}>
-                <RowFrame gapBelow={6}>
-                  <RowContent row={item.row} context={context} compactBottom={false} hideActions plainAssistant />
-                </RowFrame>
-              </View>
-              {item.row.kind === "assistant" && (context.quoteMessage || context.bookmarkMessage) ? (
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 4, marginTop: 4, marginLeft: 4 }}>
-                  <RowActions row={item.row} context={context} />
-                </View>
-              ) : null}
-            </View>
-          </View>
-        </View>
-      ) : (
-        <View key={item.key} testID={`${ROOM_ROW_TESTID_PREFIX}${item.key}`} style={{ width: "100%", maxWidth: CONTENT_MAX_WIDTH, alignSelf: "center" }}>
-          <RowFrame gapBelow={4}>
-            <RowContent row={item.row} context={context} compactBottom={false} plainAssistant />
-          </RowFrame>
-        </View>
-      )
-    );
-  }), [displayRows, expandedProcess, savedBookmarks, colors, layout.compact, host.key, groupChat, thread, typeVersion, openBotChat, adoptRoomAgent, setQuotedValue, toggleProcess]);
+    for (const item of queued) {
+      if (item.messageId && timelineEchoIds.has(item.messageId)) markTurnDelivered(item.recommendationTurnKey);
+    }
+  }, [echoedMessageIds, timelineEchoIds, pendingDispatches, pendingKey, queued, markTurnDelivered]);
+  useEffect(() => {
+    const prune = () => {
+      const now = Date.now();
+      for (const item of readPendingRoomDispatches(pendingKey)) {
+        if (item.status === "sent" && now - (item.sentAt ?? item.createdAt) >= PENDING_SENT_TTL_MS) removePendingRoomDispatch(pendingKey, item.id);
+      }
+    };
+    prune();
+    const sent = pendingDispatches.filter((item) => item.status === "sent");
+    if (!sent.length) return;
+    const delay = Math.max(0, Math.min(...sent.map((item) => (item.sentAt ?? item.createdAt) + PENDING_SENT_TTL_MS)) - Date.now()) + 1;
+    const timer = setTimeout(prune, delay);
+    return () => clearTimeout(timer);
+  }, [pendingDispatches, pendingKey]);
+  useEffect(() => () => {
+    for (const item of readPendingRoomDispatches(pendingKey)) {
+      if (item.status === "sent") removePendingRoomDispatch(pendingKey, item.id);
+    }
+  }, [pendingKey]);
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.surface0 }}>
@@ -906,7 +1492,7 @@ function RoomPane({
           style={{ flex: 1 }}
           {...scroll.webGestures}
         >
-        <ScrollView ref={scroll.scrollRef} style={{ flex: 1 }} contentContainerStyle={{ paddingVertical: 10 }}
+        <ScrollView ref={scroll.scrollRef} style={{ flex: 1 }} contentContainerStyle={{ paddingVertical: 10 }} keyboardShouldPersistTaps="handled"
           onScroll={scroll.onScroll} scrollEventThrottle={16} onScrollBeginDrag={scroll.startDrag}
           onLayout={scroll.onLayout} onContentSizeChange={scroll.onContentSizeChange}>
           {rows.length === 0 && !loading && failedChats.length === 0 ? (
@@ -922,7 +1508,7 @@ function RoomPane({
                 ))}
               </View>
               <Text style={{ color: colors.foregroundMuted, fontSize: ui(14), textAlign: "center", maxWidth: 420 }}>
-                {t("{{names}} are ready. Messages go to the lead bot; use @everyone for the whole room.", { names: entries.map((entry) => entry.bot.name).join(t("list separator")) })}
+                {t("{{names}} are ready. Messages without an @ go to the room lead, or follow the host-wide routing in Bot Chat settings; use @everyone for the whole room.", { names: entries.map((entry) => entry.bot.name).join(t("list separator")) })}
               </Text>
             </View>
           ) : null}
@@ -937,7 +1523,9 @@ function RoomPane({
               </View>
             </View>
           ))}
-          {renderedRows}
+          <GroupRecommendationsContext.Provider value={groupRecommendations}>
+            {renderedRows}
+          </GroupRecommendationsContext.Provider>
           {runningNames.length ? (
             <Text accessibilityLiveRegion="polite" style={{ width: "100%", maxWidth: CONTENT_MAX_WIDTH, alignSelf: "center", paddingHorizontal: 16, paddingVertical: 10, fontSize: ui(13), color: colors.foregroundMuted }}>
               {t("{{names}} are replying…", { names: runningNames.join(t("list separator")) })}
@@ -1064,6 +1652,62 @@ function RoomPane({
             </ScrollView>
           </View>
         ) : null}
+        {visiblePending.length ? (
+          <View testID="pending-dispatch" accessibilityLiveRegion="polite" style={{ maxHeight: layout.compact ? 132 : 168 }}>
+            <ScrollView keyboardShouldPersistTaps="handled" style={{ maxHeight: layout.compact ? 132 : 168 }}>
+              <View style={{ gap: 6 }}>
+                {visiblePending.map((item) => {
+              const summary = item.text || t("See the attached files.");
+              const status = pendingStatusText(item);
+              return (
+                <View
+                  key={item.id}
+                  testID={`pending-dispatch:${item.messageId}`}
+                  accessibilityLabel={`${summary} · ${status}`}
+                  style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 10, backgroundColor: colors.surface1, borderWidth: 1, borderColor: colors.border }}
+                >
+                  <Icon name="Clock" size={14} color={item.status === "failed" ? colors.statusDanger : colors.foregroundMuted} />
+                  <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
+                    <Text numberOfLines={2} style={{ fontSize: ui(13), color: colors.foregroundMuted }}>{summary}</Text>
+                    <Text style={{ fontSize: ui(11), color: item.status === "failed" ? colors.statusDanger : colors.foregroundMuted }}>{status}</Text>
+                  </View>
+                  {item.status === "failed" ? (
+                    <>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={t("Retry sending this message")}
+                        onPress={() => retryPending(item.id)}
+                        style={{ height: 28, paddingHorizontal: 8, borderRadius: 14, justifyContent: "center", backgroundColor: colors.surface2 }}
+                      >
+                        <Text style={{ fontSize: ui(11), color: colors.accent }}>{t("Retry")}</Text>
+                      </Pressable>
+                      {composerEmpty && !item.suggestion ? (
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={t("Restore this message to the composer")}
+                          onPress={() => restorePending(item.id)}
+                          style={{ padding: 2 }}
+                        >
+                          <Text style={{ fontSize: ui(11), fontWeight: "600", color: colors.accent }}>{t("Restore")}</Text>
+                        </Pressable>
+                      ) : null}
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={t("Remove this pending message")}
+                        onPress={() => removePending(item.id)}
+                        style={{ padding: 2 }}
+                      >
+                        <Icon name="X" size={14} color={colors.foregroundMuted} />
+                      </Pressable>
+                    </>
+                  ) : null}
+                </View>
+              );
+                })}
+              </View>
+            </ScrollView>
+          </View>
+        ) : null}
         {visibleQueued.length ? (
           <View style={{ gap: 6 }}>
             {visibleQueued.map((item) => {
@@ -1102,7 +1746,6 @@ function RoomPane({
                   colors={colors}
                   attachment={attachment}
                   alwaysShowRemove={layout.compact}
-                  disabled={busy}
                   onRemove={() => updateAttachments((current) => current.filter((entry) => entry.id !== attachment.id))}
                 />
               ))}
@@ -1117,12 +1760,15 @@ function RoomPane({
             value={draft}
             onChangeText={setDraftValue}
             onFocus={() => setMembersOpen(false)}
-            placeholder={entries.length ? t("Message the lead bot (@everyone for all)…") : t("No available members")}
+            placeholder={entries.length ? t("Message the room (@everyone for all)…") : t("No available members")}
             placeholderTextColor={colors.foregroundMuted}
             multiline
+            scrollEnabled={inputHeight.scrollEnabled}
+            onLayout={inputHeight.onLayout}
             editable={entries.length > 0}
             onKeyPress={(event) => {
               if (layout.platform !== "web") return;
+              const current = editState.current;
               const native = event.nativeEvent as { key?: string; shiftKey?: boolean; metaKey?: boolean; ctrlKey?: boolean; isComposing?: boolean; keyCode?: number };
               if (native.key === "Escape" && !priorityDialog && !stopTarget && activeMembers.length === 1) {
                 event.preventDefault?.();
@@ -1130,26 +1776,30 @@ function RoomPane({
                 return;
               }
               if (native.key !== "Enter" || native.shiftKey || native.isComposing || native.keyCode === 229) return;
-              if ((!draft.trim() && attachments.length === 0) || entries.length === 0) return;
+              if ((!current.draft.trim() && current.attachments.length === 0) || entries.length === 0) return;
               if (native.metaKey || native.ctrlKey) {
                 if (queuedByKeyDown.current) {
                   queuedByKeyDown.current = false;
                   event.preventDefault();
                   return;
                 }
-                if (pending.length > 0) return;
+                if (pendingUploadsRef.current > 0) return;
                 event.preventDefault();
                 void submit();
                 return;
               }
-              if (busy || pending.length > 0 || !api) return;
+              if (pendingUploadsRef.current > 0 || !api) return;
               event.preventDefault();
               void submit();
             }}
-            style={{ width: "100%", minHeight: 22, maxHeight: 140, padding: 0, color: colors.foreground, fontSize: content(), textAlignVertical: "top", outlineWidth: 0 }}
+            style={[
+              { width: "100%", padding: 0, color: colors.foreground, fontSize: content(), textAlignVertical: "top" },
+              webInputStyle,
+              inputHeight.style,
+            ]}
           />
           <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginHorizontal: -6 }}>
-            <AttachmentButton colors={colors} compact={layout.compact} disabled={!entries.length || busy} onFiles={addFiles} />
+            <AttachmentButton colors={colors} compact={layout.compact} disabled={!entries.length} onFiles={addFiles} />
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={t("Send")}

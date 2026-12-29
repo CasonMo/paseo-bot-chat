@@ -84,6 +84,14 @@ export class ComposerDraftStore {
 
   get(key: string): ComposerDraft | null { return this.drafts[key] ?? null; }
 
+  readItemSync(key: string): string | null { return this.storage.readItemSync(key); }
+
+  readItem(key: string): Promise<string | null> { return this.storage.readItem(key); }
+
+  writeItemSync(key: string, value: string): void { this.storage.writeItemSync?.(key, value); }
+
+  writeItem(key: string, value: string): Promise<void> { return this.storage.writeItem(key, value); }
+
   set(key: string, draft: { text: string; attachments: ComposerAttachment[]; quote?: QuotedMessage | null } | null): void {
     // Deleting a not-yet-loaded draft must leave a tombstone for hydration.
     this.touched.add(key);

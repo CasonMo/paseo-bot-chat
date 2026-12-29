@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { BOT_LABEL } from "../shared/bot";
 import {
-  INTERACTION_CARD, INTERACTION_DATA_BYTES, InteractionIdSchema, InteractionSchema, InteractionSpecSchema,
+  INTERACTION_CARD, INTERACTION_DATA_BYTES, INTERACTION_REPLY_MESSAGE_PREFIX, InteractionIdSchema, InteractionSchema, InteractionSpecSchema,
   interactionGetRpc, interactionReplyText, interactionRespondRpc, interactionRestoreRpc, responseSignature,
   validateInteractionResponse, type Interaction, type InteractionResponse, type InteractionSpec,
 } from "../shared/interaction";
@@ -18,6 +18,8 @@ import { FORMER_PLUGIN_ID, PLUGIN_ID } from "../shared/version";
 /** Durable card state is separate from the timeline, which is a projection that can be republished. */
 export class InteractionStore {
   private readonly locks = new Map<string, Promise<unknown>>();
+  private readonly scans = new Map<string, { revision: number; promise: Promise<Interaction[]> }>();
+  private readonly revisions = new Map<string, number>();
 
   constructor(private readonly directory: () => string = () => join(pluginDataPath(), "interactions")) {}
 
@@ -52,13 +54,20 @@ export class InteractionStore {
     try {
       await writeFile(temporary, JSON.stringify(card), { encoding: "utf8", mode: 0o600, flag: "wx" });
       await rename(temporary, target);
+      this.invalidateScan();
     } finally {
       await rm(temporary, { force: true }).catch(() => {});
     }
   }
 
+  private invalidateScan(): void {
+    const directory = this.directory();
+    this.revisions.set(directory, (this.revisions.get(directory) ?? 0) + 1);
+    this.scans.delete(directory);
+  }
+
   /** A damaged record must not prevent unrelated chats from presenting new cards. */
-  private async records(): Promise<Interaction[]> {
+  private async scanRecords(): Promise<Interaction[]> {
     await this.ensureDirectory();
     let names: string[];
     try { names = (await readdir(this.directory())).filter((name) => /^i-[a-f0-9]{24}\.json$/.test(name)); }
@@ -80,10 +89,25 @@ export class InteractionStore {
     return records;
   }
 
+  /** Concurrent restores share one in-flight scan; it is released as soon as it settles. */
+  private records(): Promise<Interaction[]> {
+    const directory = this.directory();
+    const revision = this.revisions.get(directory) ?? 0;
+    const active = this.scans.get(directory);
+    if (active && active.revision === revision) return active.promise;
+    const promise = this.scanRecords();
+    this.scans.set(directory, { revision, promise });
+    const release = () => {
+      if (this.scans.get(directory)?.promise === promise) this.scans.delete(directory);
+    };
+    void promise.then(release, release);
+    return promise;
+  }
+
   /** Deleted bots cannot receive a response; do not let their pending cards exhaust retention. */
   async pruneDeletedBots(botIds: ReadonlySet<string>): Promise<void> {
     await this.exclusive(`create:${this.directory()}`, async () => {
-      const records = await this.records();
+      const records = await this.scanRecords();
       await Promise.all(records.filter((card) => !botIds.has(card.botId)).map((card) =>
         this.exclusive(this.path(card.id), async () => { await rm(this.path(card.id), { force: true }); }),
       ));
@@ -109,7 +133,7 @@ export class InteractionStore {
         await this.publish(existing, paseo);
         return existing;
       }
-      const records = await this.records();
+      const records = await this.scanRecords();
       const active = records.filter((card): card is Interaction => !!card && (card.status === "pending" || card.status === "submitting"));
       if (active.filter((card) => card.agentId === input.agentId).length >= 20) throw new Error("This chat already has 20 unanswered cards. Wait for the user to answer or dismiss them.");
       if (active.length >= 2000) throw new Error("There are too many unanswered cards. Dismiss old cards before creating more.");
@@ -201,7 +225,7 @@ export class InteractionStore {
       await this.write(card);
       await this.publishQuietly(card, paseo);
       try {
-        await agent.send(interactionReplyText(card, response), queuedDelivery(`bots-card-${card.id}`));
+        await agent.send(interactionReplyText(card, response), queuedDelivery(`${INTERACTION_REPLY_MESSAGE_PREFIX}${card.id}`));
       } catch (error) {
         const code = (error as { code?: unknown } | null)?.code;
         const message = error instanceof Error ? error.message : String(error);
@@ -236,7 +260,7 @@ export function registerInteractions(server: PluginServerContext, host: BotsHost
     const before = await interactions.get(id, agentId);
     const interaction = await interactions.respond(id, agentId, response, host);
     if (interaction.status === "answered" && before?.status !== "answered" && before?.status !== "dismissed" && host.hasChannels) {
-      void host.requireChannels().notifyCardResult(agentId, `bots-card-${id}`).catch((error: unknown) => console.error("paseo-bot-chat: couldn't route a card result to its external chat", error));
+      void host.requireChannels().notifyCardResult(agentId, `${INTERACTION_REPLY_MESSAGE_PREFIX}${id}`).catch((error: unknown) => console.error("paseo-bot-chat: couldn't route a card result to its external chat", error));
     }
     return { interaction };
   });

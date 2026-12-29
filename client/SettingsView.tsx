@@ -4,6 +4,7 @@ import { Platform, Pressable, View } from "react-native";
 import { useState } from "react";
 import type { BotListUi } from "../shared/bot";
 import { ChannelsScreen } from "./ChannelsScreen";
+import { JevRoutingSection, RecommendationsSection } from "./panel/ChannelsSection";
 import { t } from "./i18n";
 import { BackBar, PAGE_STYLE, PageTitle } from "./library/parts";
 import { UserAvatar, UserAvatarProvider } from "./UserAvatar";
@@ -87,6 +88,8 @@ export function SettingsView({
             <SettingsAction label={t("Connections")} hint={t("Bind once; /chats or /bots chooses which room or bot replies.")} actionLabel={t("Manage")} onPress={() => setConnectionsOpen(true)} />
           </SettingsCard>
         </SettingsSection>
+        <JevRoutingSection colors={colors} />
+        <RecommendationsSection colors={colors} />
       </ScrollView>
     </View>
   );

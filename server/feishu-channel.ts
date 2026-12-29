@@ -10,6 +10,8 @@ interface FeishuMessageEvent {
     chat_type?: string;
     message_type?: string;
     content?: string;
+    parent_id?: string;
+    root_id?: string;
     mentions?: { key?: string; name?: string }[];
   };
 }
@@ -89,7 +91,8 @@ export class FeishuChannel {
           ack: async (text) => { await this.sendText(conversationId, text); },
         };
         await this.onCardAction?.(action);
-        return { toast: { type: action.ok === false ? "error" : "success", content: action.ok === false ? "操作失败" : value?.action === "page" ? "已翻页" : "已切换" } };
+        const fallbackToast = action.ok === false ? "操作失败" : value?.action === "page" ? "已翻页" : "已切换";
+        return { toast: { type: action.ok === false ? "error" : "success", content: action.toast ?? fallbackToast } };
       },
     } as never);
     const ws = new WSClient({
@@ -186,6 +189,7 @@ export class FeishuChannel {
       id: message.message_id,
       conversationId: message.chat_id,
       text,
+      ...(typeof message.parent_id === "string" && message.parent_id.trim() ? { quoteId: message.parent_id } : {}),
       ack: async () => {},
       reply: async (value: string) => {
         const finalText = value.trim().slice(0, 12_000) || "已完成。";

@@ -1,6 +1,7 @@
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ChatStream, type ChatStreamProps } from "../client/chat/Stream";
+import { createRecommendationSlotStore } from "../client/chat/recommendations";
 import type { ChatState } from "../client/useChat";
 import { FakeWebScroller, STREAM_ROW_PREFIX } from "./fake-web-scroller";
 
@@ -8,6 +9,17 @@ const mocked = vi.hoisted(() => ({
   list: { scrollToOffset: vi.fn(), scrollToIndex: vi.fn(), scrollToEnd: vi.fn() },
   scroller: null as unknown as FakeWebScroller,
 }));
+const recommendationsWatch = vi.hoisted(() => ({ callback: null as ((event: unknown) => void) | null }));
+vi.mock("@getpaseo/plugin/client", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@getpaseo/plugin/client")>();
+  return {
+    ...actual,
+    useSubscription: (contract: { name?: string }, _input: unknown, onEvent: (event: unknown) => void) => {
+      if (contract?.name === "bots.recommendations.watch") recommendationsWatch.callback = onEvent;
+      return { status: "live" };
+    },
+  };
+});
 const resizeObserver = vi.hoisted(() => {
   const state = { callbacks: [] as Array<() => void>, disconnects: 0 };
   (globalThis as { ResizeObserver?: unknown }).ResizeObserver = class {
@@ -448,5 +460,74 @@ describe("native inverted list", () => {
     expect(nativeView.flat().inverted).toBe(true);
     await act(async () => { nativeView.flat().onScroll(scrolled(100)); });
     expect(mocked.list.scrollToOffset).not.toHaveBeenCalled();
+  });
+});
+
+describe("timeline suggested replies", () => {
+  const turnEntry = (seq: number, type: "user_message" | "assistant_message" | "notification", turnId: string, text: string) => ({
+    provider: "claude",
+    seqStart: seq,
+    seqEnd: seq,
+    timestamp: new Date(seq * 1000).toISOString(),
+    turnId,
+    item: type === "notification" ? { type, level: "info", message: text } : { type, text },
+  });
+
+  it("renders only under the last assistant segment, before later rows, and leaves the reader's position alone while reading history", async () => {
+    const store = createRecommendationSlotStore();
+    store.setVisible(true);
+    const suggestionEntries = [
+      turnEntry(1, "user_message", "turn-1", "first question"),
+      turnEntry(2, "assistant_message", "turn-1", "old reply"),
+      turnEntry(3, "user_message", "turn-2", "second question"),
+      turnEntry(4, "assistant_message", "turn-2", "FINAL-1"),
+      turnEntry(5, "assistant_message", "turn-2", "FINAL-2"),
+      turnEntry(6, "notification", "turn-2", "later notice"),
+    ] as unknown as ChatState["entries"];
+    recommendationsWatch.callback = null;
+    const view = await mount({
+      chat: { entries: suggestionEntries, agent: null, loading: false, error: null, hasOlder: false, loadingOlder: false, retrying: false, loadOlder: vi.fn(), retry: vi.fn() },
+      recommendationScope: { kind: "private", agentId: "chat" },
+      recommendationTurn: { agentId: "chat", turnId: "turn-2" },
+      recommendationHostKey: "local",
+      recommendationSlotStore: store,
+    });
+    expect(recommendationsWatch.callback).toBeTruthy();
+    view.scroller.viewport = 160;
+    await view.settleLayout();
+    await view.wheel(-80, 20);
+    expect(view.scroller.scrollTop).toBe(20);
+
+    await act(async () => {
+      recommendationsWatch.callback!({
+        enabled: true,
+        suggestion: {
+          id: "suggestion-scroll-1",
+          agentId: "chat",
+          turnId: "turn-2",
+          replies: ["Sounds good", "Please continue", "Show details"],
+          expiresAt: Date.now() + 60_000,
+        },
+      });
+    });
+    view.scroller.setHeight("e5", 100);
+    await view.settleLayout();
+    expect(view.scroller.scrollTop).toBe(20);
+    const order = root!.root.findAll((node) => (
+      ((node.type as unknown) === "RowFrame" && typeof node.props?.testID === "string" && node.props.testID.startsWith(STREAM_ROW_PREFIX))
+      || ((node.type as unknown) === "View" && node.props?.testID === "recommended-replies")
+    )).map((node) => typeof node.props.testID === "string" && node.props.testID.startsWith(STREAM_ROW_PREFIX)
+      ? node.props.testID.slice(STREAM_ROW_PREFIX.length)
+      : node.props.testID as string);
+    expect(order).toEqual(["e1", "e2", "e3", "e4", "e5", "recommended-replies", "e6"]);
+    expect(root!.root.findAll((node) => (node.type as unknown) === "View" && node.props?.testID === "recommended-replies")).toHaveLength(1);
+
+    const bottomButton = root!.root.findAllByType("ScrollToBottomButton" as never)[0]!;
+    await act(async () => { bottomButton.props.onPress(); });
+    expect(view.scroller.scrollTop).toBe(view.scroller.maxScroll);
+    await act(async () => { recommendationsWatch.callback!({ enabled: false, suggestion: null }); });
+    view.scroller.setHeight("e5", 40);
+    await view.settleLayout();
+    expect(view.scroller.scrollTop).toBe(view.scroller.maxScroll);
   });
 });

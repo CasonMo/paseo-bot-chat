@@ -35,6 +35,36 @@ import { botSettings, EMPTY_LIBRARY, type Bot, type GroupChat } from "./shared/b
 import { shellCommand } from "./shared/commands";
 import { channelRemoveRpc, channelSaveRpc, channelStatusRpc, channelTestRpc } from "./shared/channels";
 import {
+  jevDebugConfirmRpc,
+  jevDebugRpc,
+  jevDebugWatchRpc,
+  jevRemoveRpc,
+  jevRouteRpc,
+  jevStatusRpc,
+  jevSaveRpc,
+  jevModeRpc,
+} from "./shared/room-routing";
+import { confirmJevDebug, jevStatus, removeJevKey, routeWithJev, saveJevKey, setJevDebug, setJevMode, watchJevDebug } from "./server/jev";
+import {
+  confirmRecommendationGateway,
+  recommendationStatus,
+  recommendationTurnStarted,
+  removeRecommendationCustom,
+  saveRecommendationCustom,
+  setRecommendationEnabled,
+  setRecommendationSource,
+  watchRecommendations,
+} from "./server/recommendations";
+import {
+  recommendationConfirmRpc,
+  recommendationCustomRemoveRpc,
+  recommendationCustomSaveRpc,
+  recommendationEnabledRpc,
+  recommendationSourceRpc,
+  recommendationStatusRpc,
+  recommendationWatchRpc,
+} from "./shared/recommendations";
+import {
   commandAllowRpc,
   commandListRpc,
   commandRemoveRpc,
@@ -170,6 +200,50 @@ export default function contribute(server: PluginServerContext) {
   server.handle(channelSaveRpc, (input) => channels.save(input));
   server.handle(channelRemoveRpc, ({ targetKind, targetId, platform }) => channels.remove(targetKind, targetId, platform));
   server.handle(channelTestRpc, ({ targetKind, targetId }) => channels.test(targetKind, targetId));
+  server.handle(jevStatusRpc, () => jevStatus());
+  server.handle(jevSaveRpc, ({ apiKey, baseUrl, model }) => saveJevKey({ apiKey, baseUrl, model }));
+  server.handle(jevRemoveRpc, () => removeJevKey());
+  server.handle(jevModeRpc, ({ mode }) => setJevMode(mode));
+  server.handle(jevDebugRpc, ({ enabled }) => setJevDebug(enabled));
+  server.handle(jevDebugConfirmRpc, async (input, context) => {
+    attach(context);
+    return { ok: (await confirmJevDebug(host, input)).ok };
+  });
+  server.handle(jevDebugWatchRpc, ({ roomId, threadId }, context) => {
+    watchJevDebug(roomId, threadId, context.signal, (event) => context.push(event));
+  });
+  server.handle(jevRouteRpc, (input, context) => {
+    attach(context);
+    return routeWithJev(host, input);
+  });
+  server.handle(recommendationStatusRpc, (_input, context) => {
+    attach(context);
+    return recommendationStatus(host);
+  });
+  server.handle(recommendationEnabledRpc, ({ enabled }, context) => {
+    attach(context);
+    return setRecommendationEnabled(host, enabled);
+  });
+  server.handle(recommendationSourceRpc, ({ source }, context) => {
+    attach(context);
+    return setRecommendationSource(host, source);
+  });
+  server.handle(recommendationCustomSaveRpc, (input, context) => {
+    attach(context);
+    return saveRecommendationCustom(host, input);
+  });
+  server.handle(recommendationCustomRemoveRpc, (_input, context) => {
+    attach(context);
+    return removeRecommendationCustom(host);
+  });
+  server.handle(recommendationConfirmRpc, ({ baseUrl }, context) => {
+    attach(context);
+    return confirmRecommendationGateway(host, baseUrl);
+  });
+  server.handle(recommendationWatchRpc, (scope, context) => {
+    attach(context);
+    watchRecommendations(host, scope, context.signal, (event) => context.push(event));
+  });
   server.handle(ensureBotHomeRpc, (input, context) => {
     attach(context);
     return ensureBotHome(input);
@@ -323,6 +397,7 @@ export default function contribute(server: PluginServerContext) {
   server.handle(uploadRpc, saveUpload);
   server.addHook("agent.turn.before", async (event, context) => {
     host.attach(context.paseo);
+    recommendationTurnStarted(host, event.agent.id, event.turnId);
     await turnStarted(host, journal, event).catch((error: unknown) => console.error("paseo-bot-chat: couldn't check memory before a turn", error));
   });
   // A bot's saved commands (exact command, exact folder) are approved here instead of asking.

@@ -26,7 +26,12 @@ import {
   type ExternalButton,
 } from "../shared/channels";
 import { groupDisplayText, groupPrompt, groupSystemPrompt, mentionedBotIds, mentionsEveryone } from "../shared/group-chat";
+import { isRoomFollowUp, isRoomRouteEligible, JEV_DEBUG_ACTION_PREFIX, planRoomRoute } from "../shared/room-routing";
+import { EMPTY_MESSAGE_PLACEHOLDER } from "../shared/route-history";
 import { listRoomThreadAgents, startChat } from "./chats";
+import { confirmJevDebug, jevDebugEnabled, jevRoutingMode, routeWithJev } from "./jev";
+import { loadTopicFollowUpState, loadTopicJevHistory } from "./jev-history";
+import { escapeJevDebugMarkdown, getJevDebugCardDetails, getJevDebugRecord, jevDebugRecipientLabel, type JevDebugExternalOrigin } from "./jev-debug";
 import type { ChannelCardAction, ChannelInbound, ChannelMenu } from "./channel-inbound";
 import {
   channelSubscriptionsForAgent,
@@ -87,7 +92,45 @@ function inboundId(platform: ChannelPlatform, account: string, chatId: string, i
 
 function outgoingText(message: Pick<ChannelInbound, "text" | "quote">): string {
   const quote = message.quote ? `> 引用消息：\n> ${message.quote.trim().replace(/\n/g, "\n> ")}\n\n` : "";
-  return `${quote}${message.text}`.trim() || "（无文字内容）";
+  return `${quote}${message.text}`.trim() || EMPTY_MESSAGE_PLACEHOLDER;
+}
+
+/** Resolves the unique active room member named in a plugin reply quote (`🤖 Name`); unknown is null. */
+function quotedBotIdFromText(quote: string | undefined, members: readonly { id: string; name: string }[]): string | null {
+  const first = (quote ?? "").split("\n", 1)[0]?.trim() ?? "";
+  const match = /^🤖\s*(.+)$/u.exec(first);
+  if (!match) return null;
+  const name = match[1]!.trim();
+  const matched = members.filter((member) => member.name.trim() === name);
+  return matched.length === 1 ? matched[0]!.id : null;
+}
+
+type RoomAgentProbe = { state: "none" | "valid" | "invalid" | "unknown"; agentId: string | null };
+
+async function probeRoomAgent(host: BotsHost, room: GroupChat, thread: GroupChat["threads"][number], recipientId: string): Promise<RoomAgentProbe> {
+  const paseo = host.paseo;
+  const member = thread.members.find((entry) => entry.botId === recipientId);
+  let agentId = member?.agentId ?? null;
+  if (!agentId) {
+    agentId = (await listRoomThreadAgents(host, room.id, recipientId, room.threads.map((entry) => entry.id))).get(thread.id) ?? null;
+  }
+  if (!agentId) return { state: "none", agentId: null };
+  if (!paseo) return { state: "unknown", agentId };
+  let snapshot: Awaited<ReturnType<ReturnType<typeof paseo.agents.ref>["refresh"]>>;
+  try {
+    snapshot = await paseo.agents.ref(agentId).refresh();
+  } catch {
+    return { state: "unknown", agentId };
+  }
+  if (!snapshot) return { state: "unknown", agentId };
+  const agent = snapshot.agent;
+  const labels = agent.labels;
+  const threadLabel = labels?.[GROUP_THREAD_LABEL];
+  const rightThread = threadLabel === thread.id || (!threadLabel && (room.threads.length === 1 || agentId === member?.agentId));
+  if (agent.archivedAt || labels?.[BOT_LABEL] !== recipientId || labels?.[GROUP_CHAT_LABEL] !== room.id || !rightThread) {
+    return { state: "invalid", agentId };
+  }
+  return { state: "valid", agentId };
 }
 
 /** Runs every configured WeCom and Feishu account, and routes each conversation to its selected topic. */
@@ -312,6 +355,9 @@ export class ChannelManager {
   }
 
   private routeCard(platform: ChannelPlatform, account: string, binding: ChannelBinding, action: ChannelCardAction): Promise<void> {
+    if (action.actionKey.startsWith(JEV_DEBUG_ACTION_PREFIX)) {
+      return this.handleJevDebugCard(platform, account, binding, action);
+    }
     const botAction = decodeBotCardAction(action.actionKey);
     if (botAction) {
       const dedupKey = `${platform}\0${account}\0${botAction.agentId}\0${botAction.action}\0${action.conversationId}`;
@@ -349,6 +395,97 @@ export class ChannelManager {
         await action.ack(`切换失败 — ${reason}`).catch((ackError: unknown) => console.error("[paseo-bot-chat] couldn't report a card error", ackError));
       }
     })();
+  }
+
+  /** Shows one stored debug decision only in its original platform account and conversation. */
+  private async handleJevDebugCard(platform: ChannelPlatform, account: string, binding: ChannelBinding, action: ChannelCardAction): Promise<void> {
+    const reject = async () => {
+      action.ok = false;
+      action.toast = "详情已失效";
+      await action.ack("这条 Jev 路由调试详情已失效。").catch(() => console.warn("[paseo-bot-chat] couldn't acknowledge a stale debug card"));
+    };
+    try {
+      const traceId = action.actionKey.slice(JEV_DEBUG_ACTION_PREFIX.length);
+      if (!/^[A-Za-z0-9_-]{8,64}$/.test(traceId)) return reject();
+      if (!(await jevDebugEnabled())) return reject();
+      const record = getJevDebugRecord(traceId);
+      const origin = record?.external;
+      if (!record || !origin || origin.platform !== platform || origin.account !== account ||
+        origin.externalChatId !== action.conversationId || origin.targetKind !== binding.targetKind || origin.targetId !== binding.targetId) {
+        return reject();
+      }
+      const values = await this.host.values();
+      const room = values?.groupChats?.find((entry) => entry.id === record.roomId);
+      if (!values || !room || !room.threads.some((entry) => entry.id === record.threadId)) return reject();
+      const bindings = await listChannelBindings();
+      const activeBinding = bindings.find((entry) => entry.targetKind === binding.targetKind && entry.targetId === binding.targetId);
+      const accountBound = activeBinding && (platform === "wecom" ? activeBinding.wecom?.botId === account : activeBinding.feishu?.appId === account);
+      if (!accountBound) return reject();
+      const key = `${platform}:${account}:${targetKey(binding.targetKind, binding.targetId)}:${action.conversationId}`;
+      const conversation = await readChannelConversation(key);
+      if (!conversation || conversation.platform !== platform || conversation.account !== account ||
+        conversation.externalChatId !== action.conversationId || conversation.targetKind !== binding.targetKind ||
+        (conversation.targetId && conversation.targetId !== binding.targetId) || conversation.selected?.roomId !== record.roomId ||
+        conversation.selected?.threadId !== record.threadId) {
+        return reject();
+      }
+      const details = getJevDebugCardDetails(traceId);
+      if (!details) return reject();
+      try {
+        await action.ack(platform === "wecom" ? escapeJevDebugMarkdown(details) : details);
+        action.ok = true;
+        action.toast = "已显示详情";
+      } catch {
+        action.ok = false;
+        action.toast = "详情发送失败";
+        console.warn("[paseo-bot-chat] couldn't show Jev debug details");
+      }
+    } catch {
+      await reject();
+    }
+  }
+
+  /** Confirms the real external recipient and sends a best-effort debug card to that same account and chat. */
+  private async confirmJevDebugExternal(
+    traceId: string,
+    roomId: string,
+    threadId: string,
+    conversation: ChannelConversation,
+    binding: ChannelBinding,
+    messageId: string,
+    recipientBotId: string,
+  ): Promise<void> {
+    try {
+      if (!(await jevDebugEnabled())) return;
+      const external: JevDebugExternalOrigin = {
+        platform: conversation.platform,
+        account: conversation.account,
+        externalChatId: conversation.externalChatId,
+        targetKind: binding.targetKind,
+        targetId: binding.targetId,
+      };
+      const result = await confirmJevDebug(this.host, {
+        traceId, roomId, threadId, clientMessageId: messageId, recipientBotId, external,
+      });
+      if (!result.ok || !result.created || !result.view) return;
+      if (!(await jevDebugEnabled())) return;
+      const live = getJevDebugRecord(traceId);
+      const liveOrigin = live?.external;
+      if (!live?.view || !liveOrigin || liveOrigin.platform !== external.platform || liveOrigin.account !== external.account ||
+        liveOrigin.externalChatId !== external.externalChatId || liveOrigin.targetKind !== external.targetKind ||
+        liveOrigin.targetId !== external.targetId) return;
+      const entry = conversation.platform === "wecom" ? this.wecom.get(conversation.account) : this.feishu.get(conversation.account);
+      if (!entry) return;
+      const summary = jevDebugRecipientLabel(live.view);
+      const buttons = [{ text: "查看详情", key: `${JEV_DEBUG_ACTION_PREFIX}${traceId}` }];
+      if (conversation.platform === "wecom") {
+        await (entry.channel as WecomChannel).sendCard(conversation.externalChatId, wecomButtonCard("Jev 路由调试", summary, buttons));
+      } else {
+        await (entry.channel as FeishuChannel).sendCard(conversation.externalChatId, feishuButtonCard("Jev 路由调试", escapeJevDebugMarkdown(summary), buttons));
+      }
+    } catch {
+      // Debug display is best-effort and never changes delivery, retries or topic selection.
+    }
   }
 
   /** Sends a clicked card button back to the bot that created it, then returns its reply. */
@@ -493,7 +630,7 @@ export class ChannelManager {
           const next = { ...conversation, selected: topic, topics, menuKind: null, menuPage: 0, menuAt: null };
           await writeChannelConversation(next);
           if (topic.agentId) await this.subscribe(conversation, topic, topic.agentId);
-          await this.sendToTopic(bot, values, message, next, topic);
+          await this.sendToTopic(bot, values, message, next, topic, binding);
           return;
         }
         await this.showTopics(message, conversation, topics, "还没有选择话题；请先选一个。");
@@ -508,7 +645,7 @@ export class ChannelManager {
       conversation = { ...conversation, menuAt: null };
       await writeChannelConversation(conversation);
     }
-    await this.sendToTopic(bot, values, message, conversation, selected);
+    await this.sendToTopic(bot, values, message, conversation, selected, binding);
   }
 
   private scopeOptions(kind: "chat" | "bot", values: BotSettingsValues) {
@@ -679,7 +816,7 @@ export class ChannelManager {
     return [user ? `你：${user}` : "", reply ? `回复：${reply}` : ""].filter(Boolean).join("\n");
   }
 
-  private async sendToTopic(bot: Bot | null, values: BotSettingsValues, message: ChannelInbound, conversation: ChannelConversation, topic: ChannelTopic): Promise<void> {
+  private async sendToTopic(bot: Bot | null, values: BotSettingsValues, message: ChannelInbound, conversation: ChannelConversation, topic: ChannelTopic, binding: ChannelBinding): Promise<void> {
     const paseo = this.host.requirePaseo();
     const text = outgoingText(message);
     const messageId = inboundId(conversation.platform, conversation.account, conversation.externalChatId, message.id);
@@ -734,12 +871,85 @@ export class ChannelManager {
           const memberBot = values.bots.find((entry) => entry.id === member.botId && !entry.archived);
           return memberBot ? [memberBot] : [];
         });
-        const everyone = mentionsEveryone(message.text);
+        const userText = message.userText ?? message.text;
+        const hasQuote = Boolean(message.quote || message.quoteId);
+        const everyone = mentionsEveryone(userText);
         const mentioned = everyone
           ? memberBots.map((entry) => entry.id)
-          : mentionedBotIds(message.text, memberBots.map((entry) => ({ botId: entry.id, name: entry.name })), { includeEveryone: false });
-        const recipients = mentioned.length ? memberBots.filter((entry) => mentioned.includes(entry.id)) : [roomLead];
-        const primary = mentioned.length ? (recipients.find((entry) => entry.id === roomLead.id) ?? recipients[0]!) : roomLead;
+          : mentionedBotIds(userText, memberBots.map((entry) => ({ botId: entry.id, name: entry.name })), { includeEveryone: false });
+        const eligible = isRoomRouteEligible({
+          hasContent: message.text.trim().length > 0 || (message.images?.length ?? 0) > 0,
+          mentioned: mentioned.length > 0,
+          everyone,
+          taskTopic: !!thread.taskId,
+          retry: false,
+          fixedTargets: false,
+          peerOrInternal: false,
+        });
+        let routed = roomLead;
+        let routedFallback = false;
+        let jevRouted = false;
+        let jevDebugTraceId: string | null = null;
+        if (eligible) {
+          if (await this.replies.accepted(conversation.platform, conversation.account, conversation.externalChatId, messageId)) return;
+          const localServerId = await this.host.localServerId();
+          const routable = memberBots.filter((entry) => !entry.hostId || entry.hostId === localServerId);
+          const previousHandlerId = topic.botId && routable.some((entry) => entry.id === topic.botId) ? topic.botId : null;
+          const mode = await jevRoutingMode();
+          let followUp: Awaited<ReturnType<typeof loadTopicFollowUpState>> | null = null;
+          if (mode === "jev" && routable.length && isRoomFollowUp(userText, hasQuote)) {
+            followUp = await loadTopicFollowUpState(
+              this.host, room, thread, routable.map((entry) => ({ botId: entry.id })),
+              { botId: topic.botId ?? null, agentId: topic.agentId ?? null },
+            ).catch(() => null);
+          }
+          const quotedBotId = hasQuote ? quotedBotIdFromText(message.quote, routable) ?? undefined : undefined;
+          const plan = planRoomRoute({
+            mode,
+            candidates: routable.map((entry) => ({ botId: entry.id, role: entry.title, duty: entry.description })),
+            ownerId: roomLead.id,
+            eligible,
+            text: userText,
+            hasQuote,
+            lastHandlerId: previousHandlerId,
+            quotedBotId,
+            pendingDeliveryBotId: followUp?.unansweredDeliveryBotId ?? null,
+            lastReplyBotId: followUp?.lastReplyBotId ?? null,
+          });
+          if (plan?.kind === "direct") {
+            routed = routable.find((entry) => entry.id === plan.botId) ?? roomLead;
+          } else if (plan?.kind === "jev") {
+            const decision = await routeWithJev(
+              this.host,
+              { roomId: room.id, threadId: thread.id, text: userText, hasQuote },
+              undefined,
+              {
+                loadHistory: ({ room: currentRoom, thread: currentThread, candidates }) =>
+                  loadTopicJevHistory(this.host, currentRoom, currentThread, candidates, {
+                    botId: topic.botId ?? null,
+                    agentId: topic.agentId ?? null,
+                  }),
+              },
+            );
+            if (decision.traceId) jevDebugTraceId = decision.traceId;
+            const chosen = decision.ok ? routable.find((entry) => entry.id === decision.botId) : null;
+            if (chosen && chosen.id !== roomLead.id) jevRouted = true;
+            routed = chosen ?? roomLead;
+          }
+          routedFallback = routed.id !== roomLead.id;
+        }
+        if (routedFallback) {
+          const target = await probeRoomAgent(this.host, room, thread, routed.id);
+          if (target.state === "invalid") {
+            const owner = await probeRoomAgent(this.host, room, thread, roomLead.id);
+            if (owner.state === "invalid" || owner.state === "unknown") throw new Error("这个话题里的 bot 会话暂不可用，请稍后重试。");
+            routed = roomLead;
+          } else if (target.state === "unknown") {
+            throw new Error("这个话题里的 bot 会话暂时无法确认，请稍后重试。");
+          }
+        }
+        const recipients = mentioned.length ? memberBots.filter((entry) => mentioned.includes(entry.id)) : [routed];
+        const primary = mentioned.length ? (recipients.find((entry) => entry.id === roomLead.id) ?? recipients[0]!) : routed;
         const addressed = !everyone && mentioned.length ? recipients.map((entry) => entry.name) : undefined;
 
         let primaryAgentId: string | null = null;
@@ -767,6 +977,7 @@ export class ChannelManager {
             const rightThread = threadLabel === thread.id || (!threadLabel && (room.threads.length === 1 || recipientAgentId === member?.agentId));
             if (!agent || agent.archivedAt || agent.labels?.[BOT_LABEL] !== recipient.id || agent.labels?.[GROUP_CHAT_LABEL] !== room.id || !rightThread) {
               if (recipient.id === primary.id) {
+                if (routedFallback || jevRouted) throw new Error("这个话题里的 bot 会话暂不可用，请稍后重试。");
                 await writeChannelConversation({ ...conversation, selected: null });
                 await this.showCurrentTopics(bot, values, message, { ...conversation, selected: null }, "这个话题里的 bot 会话已归档或不存在，请重新选择。", topic.roomId ?? undefined);
                 return;
@@ -799,11 +1010,29 @@ export class ChannelManager {
             await paseo.agents.ref(recipientAgentId).send(prompt, queuedDelivery(messageId, { images }));
           }
           if (recipient.id === primary.id) primaryAgentId = recipientAgentId;
+          if (jevDebugTraceId && recipient.id === primary.id) {
+            void this.confirmJevDebugExternal(jevDebugTraceId, room.id, thread.id, conversation, binding, messageId, recipient.id)
+              .catch(() => {});
+          }
           await this.subscribe(conversation, topic, recipientAgentId);
         }
         if (!primaryAgentId) return;
         agentId = primaryAgentId;
-        if (topic.agentId !== primaryAgentId) await writeChannelConversation({ ...conversation, selected: { ...topic, agentId: primaryAgentId } });
+        const topicsChanged = conversation.topics.some((entry) =>
+          entry.kind === "room" && entry.roomId === room.id && entry.threadId === thread.id &&
+          (entry.botId !== primary.id || entry.agentId !== primaryAgentId),
+        );
+        if (topic.agentId !== primaryAgentId || topic.botId !== primary.id || topicsChanged) {
+          await writeChannelConversation({
+            ...conversation,
+            selected: { ...topic, agentId: primaryAgentId, botId: primary.id },
+            topics: conversation.topics.map((entry) =>
+              entry.kind === "room" && entry.roomId === room.id && entry.threadId === thread.id
+                ? { ...entry, botId: primary.id, agentId: primaryAgentId }
+                : entry,
+            ),
+          });
+        }
       } else {
         const chatBot = topic.botId ? values.bots.find((entry) => entry.id === topic.botId && !entry.archived) ?? null : bot;
         if (!chatBot) throw new Error("这个话题没有可回复的 bot。");

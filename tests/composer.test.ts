@@ -13,10 +13,12 @@ import {
   formatSessionCost,
   formatTokenCount,
   isDraftEmpty,
+  MAX_INPUT_HEIGHT,
   meterTone,
+  MIN_INPUT_HEIGHT_NATIVE,
+  MIN_INPUT_HEIGHT_WEB,
   parseDrafts,
   resolveEnterKey,
-  resolveMaxInputHeight,
   resolvePrimaryAction,
   restoreFailedSend,
   ringRotations,
@@ -77,11 +79,10 @@ describe("enter key", () => {
 });
 
 describe("input height", () => {
-  it("caps at max(160, half the window)", () => {
-    expect(resolveMaxInputHeight(200)).toBe(160);
-    expect(resolveMaxInputHeight(1001)).toBe(500);
-    expect(resolveMaxInputHeight(0)).toBe(160);
-    expect(resolveMaxInputHeight(Number.NaN)).toBe(160);
+  it("uses a fixed shared cap and platform minimums", () => {
+    expect(MAX_INPUT_HEIGHT).toBe(160);
+    expect(MIN_INPUT_HEIGHT_WEB).toBe(46);
+    expect(MIN_INPUT_HEIGHT_NATIVE).toBe(30);
   });
 });
 
@@ -136,6 +137,19 @@ describe("drafts", () => {
     expect(parseDrafts(JSON.stringify({ x: { text: 5, attachments: [{ kind: "image" }] } }))).toEqual({});
     expect(parseDrafts("[1]")).toEqual({});
     expect(parseDrafts("{")).toEqual({});
+  });
+
+  it("keeps a valid quoted member id and drops invalid ones", () => {
+    const parsed = parseDrafts(serializeDrafts({
+      chat: { text: "继续", attachments: [], quote: { text: "reply", role: "assistant", botId: "bot-2" }, updatedAt: 1 },
+    }));
+    expect(parsed.chat?.quote).toEqual({ text: "reply", role: "assistant", botId: "bot-2" });
+    const invalid = JSON.stringify({
+      tooLong: { text: "hello", attachments: [], updatedAt: 1, quote: { text: "reply", role: "assistant", botId: "x".repeat(201) } },
+      wrongType: { text: "hello", attachments: [], updatedAt: 1, quote: { text: "reply", role: "assistant", botId: 5 } },
+    });
+    expect(parseDrafts(invalid).tooLong?.quote).toEqual({ text: "reply", role: "assistant" });
+    expect(parseDrafts(invalid).wrongType?.quote).toEqual({ text: "reply", role: "assistant" });
   });
 
   it("keeps the newest drafts and sheds old images past the size budget", () => {

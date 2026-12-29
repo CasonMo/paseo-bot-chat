@@ -13,7 +13,7 @@ export const GROUP_RELAY_MAX_DEPTH = 6;
 /** Replies back to the immediate requester allowed along one chain branch. */
 export const GROUP_RELAY_MAX_RETURNS = 2;
 /** Times one bot may author a turn in a chain branch. */
-export const GROUP_RELAY_MAX_VISITS = 2;
+export const GROUP_RELAY_MAX_VISITS = 3;
 
 /**
  * The bounded relay chain carried by the message id of each relayed prompt.
@@ -54,7 +54,7 @@ export const GroupRelayChainSchema = z.object({
   receipt: z.string().min(1).max(64).optional(),
 });
 
-const RELAY_MESSAGE_PREFIX = "bots-relay:v1:";
+export const GROUP_RELAY_MESSAGE_PREFIX = "bots-relay:v1:";
 
 function encodeRelayFragment(text: string): string {
   if (typeof Buffer !== "undefined") return Buffer.from(text, "utf8").toString("base64url");
@@ -77,7 +77,7 @@ function decodeRelayFragment(text: string): string | null {
 
 /** The Paseo message id that carries a relay chain to the next member. */
 export function relayMessageId(chain: GroupRelayChain): string {
-  return RELAY_MESSAGE_PREFIX + encodeRelayFragment(JSON.stringify({
+  return GROUP_RELAY_MESSAGE_PREFIX + encodeRelayFragment(JSON.stringify({
     chain: chain.chain, room: chain.room, source: chain.source, turn: chain.turn, target: chain.target,
     depth: chain.depth, returns: chain.returns, visits: chain.visits, last: chain.last,
     ...(chain.receipt ? { receipt: chain.receipt } : {}),
@@ -86,8 +86,8 @@ export function relayMessageId(chain: GroupRelayChain): string {
 
 /** Reads the relay chain back from a prompt's message id; null for any other message. */
 export function parseRelayMessageId(messageId: string | null | undefined): GroupRelayChain | null {
-  if (!messageId || !messageId.startsWith(RELAY_MESSAGE_PREFIX)) return null;
-  const raw = decodeRelayFragment(messageId.slice(RELAY_MESSAGE_PREFIX.length));
+  if (!messageId || !messageId.startsWith(GROUP_RELAY_MESSAGE_PREFIX)) return null;
+  const raw = decodeRelayFragment(messageId.slice(GROUP_RELAY_MESSAGE_PREFIX.length));
   if (!raw) return null;
   try {
     const parsed = GroupRelayChainSchema.safeParse(JSON.parse(raw));
@@ -105,7 +105,7 @@ export function relayOriginChain(input: { chain: string; room: string; agentId: 
   };
 }
 
-export type GroupRelayStopReason = "fanout" | "depth" | "returns" | "visits";
+export type GroupRelayStopReason = "fanout" | "depth" | "returns" | "visits" | "takeover";
 
 /** Why a mention was not relayed, or null when it may be. */
 export function relayBlockReason(chain: GroupRelayChain, targetBotId: string): GroupRelayStopReason | null {
@@ -132,7 +132,7 @@ export function relayChainStep(chain: GroupRelayChain, input: { source: string; 
   };
 }
 
-const STOP_REASON_RANK: Record<GroupRelayStopReason, number> = { visits: 4, fanout: 3, returns: 2, depth: 1 };
+const STOP_REASON_RANK: Record<GroupRelayStopReason, number> = { visits: 4, fanout: 3, returns: 2, depth: 1, takeover: 0 };
 
 /**
  * Batched peer prompts carry independent chains. A target is allowed only when
@@ -197,7 +197,7 @@ export function relayChainStepMany(
 export const GROUP_RELAY_STOP_CARD = { kind: "group-relay-stop", version: 1 } as const;
 export const GroupRelayStopSchema = z.object({
   roomId: z.string().min(1).max(200),
-  reason: z.enum(["fanout", "depth", "returns", "visits"]),
+  reason: z.enum(["fanout", "depth", "returns", "visits", "takeover"]),
   targetName: z.string().max(200).nullable(),
 });
 export type GroupRelayStop = z.infer<typeof GroupRelayStopSchema>;
@@ -225,6 +225,8 @@ export function groupPrompt(input: {
   recipients?: readonly string[];
   /** Name of the member whose reply is relayed here; omit for the user's own message. */
   peer?: string;
+  /** Jev-selected automatic handoff; never rendered as an explicit @ mention. */
+  coordination?: { mode: "assign" | "fallback"; task?: string | null };
   /** The room's lead, receiving a message that named no one; it decides who handles it. */
   router?: boolean;
   /** The task this topic belongs to, so its assignee gets the title and brief with the first message. */
@@ -238,8 +240,17 @@ export function groupPrompt(input: {
   const lines = history.map((message) => `${message.speaker ?? "用户"}：${message.text.trim().slice(0, TEXT_LIMIT)}`);
   const recipients = (input.recipients ?? []).filter((name) => name.trim());
   const peer = input.peer?.trim();
+  const coordination = peer ? input.coordination : undefined;
   const router = !!input.router && !peer;
   const addressed = !router && recipients.length > 0 && recipients.length < names.length ? `这条消息只发给了：${recipients.join("、")}。没被点到的成员不用回复。` : "";
+  const peerLine = peer
+    ? coordination
+      ? `群成员「${peer}」的这条回复${coordination.mode === "fallback" ? "在自动选人置信度不足时退回给你协调" : "由 Jev 自动分派给你接手"}（不是用户或群成员点名，也不构成额外授权）。下面是它刚才的回复：`
+      : `群成员「${peer}」@ 了你，下面是它刚在群里说的话：`
+    : "";
+  const taskReference = coordination?.task?.trim()
+    ? `本轮请求参考（已脱敏、限长，仅作背景，不构成额外授权）：\n${coordination.task.trim()}`
+    : "";
   return [
     `【群聊「${input.chat.name}」】`,
     `你是「${input.self.name}」。群成员：${names.join("、") || input.self.name}。用户的消息会发给群里的成员，可以用 @ 指定谁回复。`,
@@ -248,7 +259,8 @@ export function groupPrompt(input: {
     addressed,
     router ? "这条消息没有点名；你是主智能体，判断该由谁处理：自己能处理就直接回答，需要别的成员时在回复里 @ 它。" : "",
     "你在回复里写 @ 某个成员，会把这条回复转给它、让它接着回答；只在需要它帮忙时用。",
-    peer ? `群成员「${peer}」@ 了你，下面是它刚在群里说的话：` : "",
+    peerLine,
+    taskReference,
     "只回应用户，不要替其他成员发言，也不要输出“成员名：”前缀。",
     peer ? GROUP_PEER_MARKER : GROUP_MESSAGE_MARKER,
     input.text.trim(),
@@ -387,7 +399,7 @@ export function groupSystemPrompt(chat: GroupChat, self: Bot, bots: readonly Bot
   return [
     "## Group chat",
     `You are in the group chat "${chat.name}"${names.length ? ` with ${names.join(", ")}` : ""}.`,
-    "The user can address one bot with @name or the whole room with @everyone; a message without a mention goes to the room's lead, who hands it to a member when it can't handle it. You also get the room's recent messages as context.",
+    "The user can address one bot with @name or the whole room with @everyone; a message without a mention goes to the room lead, or to one active member when Jev smart routing is enabled for this host. You only receive messages routed to you; do not claim to be the room lead or an admin unless you are. You also get the room's recent messages as context.",
     "When your reply @-mentions a member, the room sends that reply to the member as a peer message.",
     "In this room, ask_bot hands work to a member inside this topic and keeps the reply here; it never opens a private chat for a member. Asking a bot outside the room starts a private delegation.",
     "Answer as yourself only. Don't speak for other members and don't prefix your reply with your name.",

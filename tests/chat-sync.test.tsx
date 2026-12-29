@@ -78,10 +78,10 @@ async function mount(initial: ReturnType<typeof entry>[], agentId = "chat", opti
           const overridden = afterOverride(options.cursor?.seq ?? 0, selected);
           if (overridden) return overridden as never;
         }
-        if (options.direction === "before" && options.limit === 200 && emptyBefore) {
+        if (options.direction === "before" && options.limit === 100 && emptyBefore) {
           return { entries: [], epoch, startCursor: options.cursor ?? null, endCursor: options.cursor ?? null, hasOlder: true, hasNewer: false, reset: false, staleCursor: false, gap: false, error: null, agent: null };
         }
-        if (options.direction === "before" && options.limit === 200 && stallBefore) {
+        if (options.direction === "before" && options.limit === 100 && stallBefore) {
           return { entries: selected, epoch, startCursor: options.cursor ?? null, endCursor: options.cursor ?? null, hasOlder: true, hasNewer: false, reset: false, staleCursor: false, gap: false, error: null, agent: null };
         }
         return { entries: selected, epoch, startCursor: cursor(selected[0]), endCursor: cursor(selected.at(-1)), hasOlder: !!selected[0] && selected[0].seqStart > entries[0]!.seqStart, hasNewer: !!selected.at(-1) && selected.at(-1)!.seqEnd < entries.at(-1)!.seqEnd, reset: flag === "reset" || (!flag && !!stale), staleCursor: flag === "staleCursor" || (!flag && !!stale), gap: flag === "gap", error: null, agent: null };
@@ -133,6 +133,7 @@ describe("chat history synchronization", () => {
     const entries = Array.from({ length: 60 }, (_, i) => entry(i + 1, i % 20 === 0 ? "user_message" : "assistant_message"));
     const chat = await mount(entries);
     await chat.older();
+    await chat.older();
     expect(chat.state().entries[0]!.seqStart).toBe(1);
     await chat.replace([...entries, entry(61, "assistant_message", "new answer")]);
     expect(chat.state().entries[0]!.seqStart).toBe(1);
@@ -157,6 +158,7 @@ describe("chat history synchronization", () => {
     const entries = Array.from({ length: 60 }, (_, i) => entry(i + 1, "user_message"));
     const chat = await mount(entries);
     await chat.older();
+    await chat.older();
     chat.fail();
     await chat.replace([...entries, entry(61)], "second");
     expect(chat.state().entries[0]!.seqStart).toBe(1);
@@ -168,8 +170,8 @@ describe("chat history synchronization", () => {
     const entries = [entry(1, "user_message", "prompt"), ...Array.from({ length: 119 }, (_, index) => entry(index + 2))];
     const chat = await mount(entries, "chat", { failBefore: true });
     await act(async () => { await vi.advanceTimersByTimeAsync(50); });
-    expect(chat.state().entries).toHaveLength(40);
-    expect(chat.state().entries[0]!.seqStart).toBe(81);
+    expect(chat.state().entries).toHaveLength(20);
+    expect(chat.state().entries[0]!.seqStart).toBe(101);
     expect(chat.state().error).toContain("history temporarily unavailable");
     expect(chat.state().retrying).toBe(true);
     chat.setFailBefore(false);
@@ -184,7 +186,7 @@ describe("chat history synchronization", () => {
     const entries = [entry(1, "user_message", "prompt"), ...Array.from({ length: 119 }, (_, index) => entry(index + 2))];
     const chat = await mount(entries, "chat", { failBefore: true });
     await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
-    expect(chat.state().entries).toHaveLength(40);
+    expect(chat.state().entries).toHaveLength(20);
     expect(chat.state().error).toBeTruthy();
     expect(chat.state().retrying).toBe(false);
     expect(chat.requests.mock.calls.length).toBeLessThan(25);
@@ -208,6 +210,7 @@ describe("chat history synchronization", () => {
     const entries = Array.from({ length: 60 }, (_, i) => entry(i + 1, "user_message"));
     const chat = await mount(entries);
     await chat.older();
+    await chat.older();
     await chat.resetAfter(flag);
     expect(chat.state().entries.map((entry) => entry.seqStart)).toEqual(entries.map((entry) => entry.seqStart));
   });
@@ -222,7 +225,7 @@ describe("chat history synchronization", () => {
     expect(chat.state().loadingOlder).toBe(true);
     await release();
     expect(chat.requests.mock.calls.filter(([request]) => request.direction === "tail")).toHaveLength(2);
-    expect(chat.state().entries[0]!.seqStart).toBe(1);
+    expect(chat.state().entries[0]!.seqStart).toBe(21);
     expect(chat.state().entries.at(-1)!.item).toMatchObject({ text: "new answer" });
     expect(chat.state().loadingOlder).toBe(false);
   });
@@ -256,7 +259,7 @@ describe("chat history synchronization", () => {
   it("keeps the loaded window when a same-epoch replacement refreshes the tail on a very long transcript", async () => {
     const entries = Array.from({ length: 1200 }, (_, i) => entry(i + 1));
     const chat = await mount(entries);
-    for (let pages = 0; pages < 29; pages++) await chat.older();
+    for (let pages = 0; pages < 49; pages++) await chat.older();
     expect(chat.state().entries.length).toBe(1200);
     expect(chat.state().entries[0]!.seqStart).toBe(1);
     const before = chat.requests.mock.calls.filter(([request]) => request.direction === "before").length;
@@ -271,20 +274,21 @@ describe("chat history synchronization", () => {
   it("rebuilds the previously loaded depth in large batches when the epoch changes", async () => {
     const entries = Array.from({ length: 1200 }, (_, i) => entry(i + 1));
     const chat = await mount(entries);
-    for (let pages = 0; pages < 29; pages++) await chat.older();
+    for (let pages = 0; pages < 49; pages++) await chat.older();
     expect(chat.state().entries.length).toBe(1200);
-    const before = chat.requests.mock.calls.filter(([request]) => request.direction === "before" && request.limit === 200).length;
+    const before = chat.requests.mock.calls.filter(([request]) => request.direction === "before" && request.limit === 100).length;
     const next = Array.from({ length: 1200 }, (_, i) => entry(i + 1, "assistant_message", `new ${i + 1}`));
     await chat.replace(next, "second");
-    const rebuilt = chat.requests.mock.calls.filter(([request]) => request.direction === "before" && request.limit === 200).length - before;
-    expect(rebuilt).toBeLessThanOrEqual(7);
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    const rebuilt = chat.requests.mock.calls.filter(([request]) => request.direction === "before" && request.limit === 100).length - before;
+    expect(rebuilt).toBeLessThanOrEqual(12);
     expect(chat.state().entries.length).toBeGreaterThanOrEqual(1200);
     expect(chat.state().entries[0]!.seqStart).toBe(1);
     expect(chat.state().entries.at(-1)!.item).toMatchObject({ text: "new 1200" });
     expect(JSON.stringify(chat.state().entries)).not.toContain("item 1");
   });
 
-  it("keeps a 520-row loaded window on focus refresh while reading an old message", async () => {
+  it("keeps a 260-row loaded window on focus refresh while reading an old message", async () => {
     let focusListener: (() => void) | null = null;
     vi.stubGlobal("window", {
       addEventListener: (type: string, listener: () => void) => { if (type === "focus") focusListener = listener; },
@@ -295,17 +299,17 @@ describe("chat history synchronization", () => {
       const chat = await mount(items, "focus-chat");
       await chat.older();
       await chat.older();
-      expect(chat.state().entries.length).toBe(520);
-      expect(chat.state().entries[0]!.seqStart).toBe(181);
-      expect(chat.state().entries.some((item) => item.seqStart === 400)).toBe(true);
+      expect(chat.state().entries.length).toBe(260);
+      expect(chat.state().entries[0]!.seqStart).toBe(441);
+      expect(chat.state().entries.some((item) => item.seqStart === 500)).toBe(true);
       chat.seed([...items, entry(701, "assistant_message", "new tail")]);
       const before = chat.requests.mock.calls.length;
       await act(async () => { focusListener?.(); });
       expect(chat.requests.mock.calls.length - before).toBe(1);
-      expect(chat.state().entries[0]!.seqStart).toBe(181);
-      expect(chat.state().entries.some((item) => item.seqStart === 400)).toBe(true);
+      expect(chat.state().entries[0]!.seqStart).toBe(441);
+      expect(chat.state().entries.some((item) => item.seqStart === 500)).toBe(true);
       expect(chat.state().entries.at(-1)!.item).toMatchObject({ text: "new tail" });
-      expect(chat.state().entries.length).toBe(521);
+      expect(chat.state().entries.length).toBe(261);
     } finally {
       vi.unstubAllGlobals();
     }
@@ -316,25 +320,26 @@ describe("chat history synchronization", () => {
     const chat = await mount(items);
     await chat.older();
     await chat.older();
-    expect(chat.state().entries.length).toBe(520);
+    expect(chat.state().entries.length).toBe(260);
     await chat.replace([...items, entry(701, "assistant_message", "same epoch tail")], "first");
-    expect(chat.state().entries[0]!.seqStart).toBe(181);
-    expect(chat.state().entries.some((item) => item.seqStart === 400)).toBe(true);
+    expect(chat.state().entries[0]!.seqStart).toBe(441);
+    expect(chat.state().entries.some((item) => item.seqStart === 500)).toBe(true);
     expect(chat.state().entries.at(-1)!.item).toMatchObject({ text: "same epoch tail" });
-    expect(chat.state().entries.length).toBe(521);
+    expect(chat.state().entries.length).toBe(261);
   });
 
   it("keeps the old start row when a same-epoch replacement jumps far past the loaded window", async () => {
     const items = Array.from({ length: 700 }, (_, i) => entry(i + 1, "user_message", `msg ${i + 1}`));
     const chat = await mount(items);
     for (let i = 0; i < 12; i++) await chat.older();
-    expect(chat.state().entries[0]!.seqStart).toBe(181);
-    expect(chat.state().entries.length).toBe(520);
+    expect(chat.state().entries[0]!.seqStart).toBe(441);
+    expect(chat.state().entries.length).toBe(260);
     const next = Array.from({ length: 1700 }, (_, i) => entry(i + 1, "user_message", `msg ${i + 1}`));
     await chat.replace(next, "first");
-    expect(chat.state().entries[0]!.seqStart).toBe(181);
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(chat.state().entries[0]!.seqStart).toBe(441);
     expect(chat.state().entries.at(-1)!.seqStart).toBe(1700);
-    expect(chat.state().entries.length).toBe(1520);
+    expect(chat.state().entries.length).toBe(1260);
     expect(chat.state().error).toBeNull();
   });
 
@@ -343,12 +348,13 @@ describe("chat history synchronization", () => {
     const items = Array.from({ length: 700 }, (_, i) => entry(i + 1, "user_message", `msg ${i + 1}`));
     const chat = await mount(items);
     for (let i = 0; i < 12; i++) await chat.older();
-    expect(chat.state().entries[0]!.seqStart).toBe(181);
+    expect(chat.state().entries[0]!.seqStart).toBe(441);
     chat.seed(Array.from({ length: 1700 }, (_, i) => entry(i + 1, "user_message", `msg ${i + 1}`)));
     await chat.resetAfter("gap");
-    expect(chat.state().entries[0]!.seqStart).toBe(181);
+    for (let step = 0; step < 4; step++) await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(chat.state().entries[0]!.seqStart).toBe(441);
     expect(chat.state().entries.at(-1)!.seqStart).toBe(1700);
-    expect(chat.state().entries.length).toBe(1520);
+    expect(chat.state().entries.length).toBe(1260);
     expect(chat.state().error).toBeNull();
   });
 
@@ -357,13 +363,13 @@ describe("chat history synchronization", () => {
     const items = Array.from({ length: 700 }, (_, i) => entry(i + 1, "user_message", `msg ${i + 1}`));
     const chat = await mount(items);
     for (let i = 0; i < 12; i++) await chat.older();
-    expect(chat.state().entries[0]!.seqStart).toBe(181);
+    expect(chat.state().entries[0]!.seqStart).toBe(441);
     chat.seed(Array.from({ length: 1700 }, (_, i) => entry(i + 1, "user_message", `msg ${i + 1}`)));
     if (kind === "error") chat.setFailBefore(true);
     if (kind === "empty") chat.beforeEmpty();
     if (kind === "stall") chat.beforeStall();
     await chat.resetAfter("gap");
-    expect(chat.state().entries[0]!.seqStart).toBe(181);
+    expect(chat.state().entries[0]!.seqStart).toBe(441);
     expect(chat.state().entries.at(-1)!.seqStart).toBe(700);
     expect(chat.state().error).not.toBeNull();
     expect(chat.state().retrying).toBe(true);
@@ -374,9 +380,10 @@ describe("chat history synchronization", () => {
     chat.beforeEmpty(false);
     chat.beforeStall(false);
     await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
     expect(chat.state().error).toBeNull();
     expect(chat.state().retrying).toBe(false);
-    expect(chat.state().entries[0]!.seqStart).toBe(181);
+    expect(chat.state().entries[0]!.seqStart).toBe(441);
     expect(chat.state().entries.at(-1)!.seqStart).toBe(1700);
   });
 
@@ -387,18 +394,22 @@ describe("chat history synchronization", () => {
     for (let i = 0; i < 12; i++) await chat.older();
     chat.seed(Array.from({ length: 4000 }, (_, i) => entry(i + 1, "user_message", `msg ${i + 1}`)));
     await chat.resetAfter("gap");
-    // The first batch of 8 pages yielded before reaching seq 181; the old window is still displayed.
-    const rebuiltPages = () => chat.requests.mock.calls.filter(([request]) => request.direction === "before" && request.limit === 200).length;
+    // The first batch of 8 pages yielded before reaching seq 441; the old window is still displayed.
+    const rebuiltPages = () => chat.requests.mock.calls.filter(([request]) => request.direction === "before" && request.limit === 100).length;
     expect(rebuiltPages()).toBe(8);
-    expect(chat.state().entries[0]!.seqStart).toBe(181);
+    expect(chat.state().entries[0]!.seqStart).toBe(441);
     expect(chat.state().entries.at(-1)!.seqStart).toBe(700);
     await act(async () => { await vi.advanceTimersByTimeAsync(1); });
     expect(rebuiltPages()).toBe(16);
     expect(chat.state().entries.at(-1)!.seqStart).toBe(700);
     await act(async () => { await vi.advanceTimersByTimeAsync(1); });
-    expect(chat.state().entries[0]!.seqStart).toBe(181);
+    expect(rebuiltPages()).toBe(24);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(rebuiltPages()).toBe(32);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(chat.state().entries[0]!.seqStart).toBe(441);
     expect(chat.state().entries.at(-1)!.seqStart).toBe(4000);
-    expect(rebuiltPages()).toBeGreaterThan(16);
+    expect(rebuiltPages()).toBeGreaterThan(32);
     expect(chat.state().error).toBeNull();
   });
 
@@ -421,7 +432,7 @@ describe("chat history synchronization", () => {
     const items = Array.from({ length: 700 }, (_, i) => entry(i + 1, "user_message", `msg ${i + 1}`));
     const chat = await mount(items);
     for (let i = 0; i < 8; i++) await chat.older();
-    expect(chat.state().entries[0]!.seqStart).toBe(341);
+    expect(chat.state().entries[0]!.seqStart).toBe(521);
     const first = Array.from({ length: 1700 }, (_, i) => entry(i + 1, "user_message", `msg ${i + 1}`));
     const second = Array.from({ length: 1800 }, (_, i) => entry(i + 1, "user_message", `msg ${i + 1}`));
     const release = chat.pauseOlder();
@@ -431,9 +442,9 @@ describe("chat history synchronization", () => {
     await release();
     await act(async () => { await vi.advanceTimersByTimeAsync(1); });
     await act(async () => { await vi.advanceTimersByTimeAsync(1); });
-    expect(chat.state().entries[0]!.seqStart).toBe(341);
+    expect(chat.state().entries[0]!.seqStart).toBe(521);
     expect(chat.state().entries.at(-1)!.seqStart).toBe(1800);
-    expect(chat.state().entries.length).toBe(1460);
+    expect(chat.state().entries.length).toBe(1280);
     expect(chat.state().error).toBeNull();
   });
 
@@ -505,7 +516,7 @@ describe("chat history synchronization", () => {
     const chat = await mount(items);
     await chat.older();
     await chat.older();
-    expect(chat.state().entries.length).toBe(520);
+    expect(chat.state().entries.length).toBe(260);
     chat.seed([...items, ...Array.from({ length: 5 }, (_, i) => entry(i + 701, "assistant_message", `tail ${i}`))]);
     chat.failNext(1);
     await chat.append();
@@ -515,10 +526,10 @@ describe("chat history synchronization", () => {
     await act(async () => { chat.state().retry(); await Promise.resolve(); });
     expect(chat.state().error).toBeNull();
     expect(chat.state().retrying).toBe(false);
-    expect(chat.state().entries[0]!.seqStart).toBe(181);
-    expect(chat.state().entries.some((item) => item.seqStart === 400)).toBe(true);
+    expect(chat.state().entries[0]!.seqStart).toBe(441);
+    expect(chat.state().entries.some((item) => item.seqStart === 500)).toBe(true);
     expect(chat.state().entries.at(-1)!.seqStart).toBe(705);
-    expect(chat.state().entries.length).toBe(525);
+    expect(chat.state().entries.length).toBe(265);
   });
 
   it("fills a gap on manual retry with after pages instead of dropping loaded history", async () => {
@@ -534,10 +545,10 @@ describe("chat history synchronization", () => {
     expect(chat.state().error).toContain("timeline temporarily unavailable");
     await act(async () => { chat.state().retry(); await Promise.resolve(); });
     expect(chat.state().error).toBeNull();
-    expect(chat.state().entries[0]!.seqStart).toBe(181);
-    expect(chat.state().entries.some((item) => item.seqStart === 400)).toBe(true);
+    expect(chat.state().entries[0]!.seqStart).toBe(441);
+    expect(chat.state().entries.some((item) => item.seqStart === 500)).toBe(true);
     expect(chat.state().entries.at(-1)!.seqStart).toBe(800);
-    expect(chat.state().entries.length).toBe(620);
+    expect(chat.state().entries.length).toBe(360);
   });
 
   it("retries a failed timeline sync and recovers the newest tail", async () => {
@@ -598,9 +609,11 @@ describe("chat history synchronization", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(80); });
     const afterFirst = chat.requests.mock.calls.filter(([request]) => request.direction === "after").length;
     const firstLen = chat.state().entries.length;
-    expect(firstLen).toBeGreaterThanOrEqual(1000);
+    expect(firstLen).toBeGreaterThanOrEqual(500);
     expect(firstLen).toBeLessThan(1140);
     expect(afterFirst).toBeGreaterThanOrEqual(25);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(chat.state().entries.length).toBeLessThan(1140);
     await act(async () => { await vi.advanceTimersByTimeAsync(1); });
     expect(chat.state().entries).toHaveLength(1140);
   });
@@ -720,7 +733,7 @@ describe("chat history synchronization", () => {
     await chat.append();
     await act(async () => { await vi.advanceTimersByTimeAsync(80); });
     expect(chat.state().error).toContain("did not advance");
-    expect(chat.state().entries).toHaveLength(40);
+    expect(chat.state().entries).toHaveLength(20);
     expect(chat.state().entries.at(-1)!.seqStart).toBe(60);
     chat.setAfterOverride(null);
     await act(async () => { chat.state().retry(); await vi.advanceTimersByTimeAsync(100); });
@@ -742,7 +755,7 @@ describe("chat history synchronization", () => {
     await chat.append();
     await act(async () => { await vi.advanceTimersByTimeAsync(80); });
     expect(chat.state().error).toContain("Chat history changed");
-    expect(chat.state().entries).toHaveLength(40);
+    expect(chat.state().entries).toHaveLength(20);
     chat.setAfterOverride(null);
     await act(async () => { chat.state().retry(); await vi.advanceTimersByTimeAsync(100); });
     expect(chat.state().error).toBeNull();
@@ -768,7 +781,7 @@ describe("chat history synchronization", () => {
     await chat.append();
     await act(async () => { await vi.advanceTimersByTimeAsync(80); });
     expect(chat.state().error).toBeNull();
-    expect(chat.state().entries).toHaveLength(40);
+    expect(chat.state().entries).toHaveLength(20);
     emptyPage = {
       entries: [], epoch: "first",
       startCursor: null, endCursor: { epoch: "first", seq: 60 },
@@ -777,12 +790,12 @@ describe("chat history synchronization", () => {
     await chat.append();
     await act(async () => { await vi.advanceTimersByTimeAsync(80); });
     expect(chat.state().error).toBeNull();
-    expect(chat.state().entries).toHaveLength(40);
+    expect(chat.state().entries).toHaveLength(20);
     await chat.append();
     await act(async () => { await vi.advanceTimersByTimeAsync(80); });
     expect(chat.state().entries.at(-1)!.seqStart).toBe(100);
     const afterCalls = chat.requests.mock.calls.filter(([request]) => request.direction === "after");
-    expect(afterCalls.map(([request]) => request.cursor?.seq)).toEqual([60, 60, 60]);
+    expect(afterCalls.map(([request]) => request.cursor?.seq)).toEqual([60, 60, 60, 80]);
   });
 
   it("rejects an empty final page that claims the cursor advanced", async () => {
@@ -800,7 +813,7 @@ describe("chat history synchronization", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(80); });
     expect(chat.state().error).toContain("empty page with an unexpected cursor");
     expect(chat.state().retrying).toBe(true);
-    expect(chat.state().entries).toHaveLength(40);
+    expect(chat.state().entries).toHaveLength(20);
     expect(chat.state().entries.at(-1)!.seqStart).toBe(60);
     await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
     expect(chat.state().error).toBeTruthy();
@@ -828,7 +841,7 @@ describe("chat history synchronization", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(80); });
     expect(chat.state().error).toContain("rows without a cursor");
     expect(chat.state().retrying).toBe(true);
-    expect(chat.state().entries).toHaveLength(40);
+    expect(chat.state().entries).toHaveLength(20);
     expect(chat.state().entries.at(-1)!.seqStart).toBe(60);
     chat.setAfterOverride(null);
     await act(async () => { chat.state().retry(); await vi.advanceTimersByTimeAsync(100); });
@@ -875,7 +888,7 @@ describe("chat history synchronization", () => {
     const items = Array.from({ length: 1200 }, (_, i) => entry(i + 1));
     const all = [...items, ...Array.from({ length: 1300 }, (_, i) => entry(i + 1201))];
     const chat = await mount(items);
-    expect(chat.state().entries[0]!.seqStart).toBe(761);
+    expect(chat.state().entries[0]!.seqStart).toBe(981);
     chat.seed(all);
     const release = chat.pauseAfter();
     await chat.append();
@@ -886,12 +899,12 @@ describe("chat history synchronization", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     const calls = chat.requests.mock.calls.map(([request]) => request);
     const firstAfter = calls.findIndex((request) => request.direction === "after");
-    const older = calls.findIndex((request) => request.direction === "before" && request.limit === 40 && request.cursor?.seq === 761);
+    const older = calls.findIndex((request) => request.direction === "before" && request.limit === 20 && request.cursor?.seq === 981);
     expect(firstAfter).toBeGreaterThanOrEqual(0);
     expect(older).toBe(firstAfter + 1);
     await act(async () => { await vi.runAllTimersAsync(); });
     expect(chat.state().entries.at(-1)!.seqStart).toBe(2500);
-    expect(chat.state().entries[0]!.seqStart).toBe(721);
+    expect(chat.state().entries[0]!.seqStart).toBe(961);
     expect(chat.state().loadingOlder).toBe(false);
     expect(chat.state().error).toBeNull();
   });
@@ -966,33 +979,33 @@ describe("chat history synchronization", () => {
     vi.useFakeTimers();
     const items = Array.from({ length: 1000 }, (_, i) => entry(i + 1));
     const chat = await mount(items);
-    expect(chat.state().entries[0]!.seqStart).toBe(561);
+    expect(chat.state().entries[0]!.seqStart).toBe(781);
     chat.seed([...items, ...Array.from({ length: 20 }, (_, i) => entry(i + 1001))]);
     const release = chat.pauseAfter();
     await chat.append();
     await act(async () => { await vi.advanceTimersByTimeAsync(80); });
     await act(async () => { chat.state().loadOlder(); });
     expect(chat.state().loadingOlder).toBe(true);
-    expect(chat.requests.mock.calls.filter(([request]) => request.direction === "before" && request.limit === 40)).toHaveLength(0);
+    expect(chat.requests.mock.calls.filter(([request]) => request.direction === "before" && request.limit === 20)).toHaveLength(0);
     await release();
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
-    expect(chat.requests.mock.calls.filter(([request]) => request.direction === "before" && request.limit === 40)).toHaveLength(1);
+    expect(chat.requests.mock.calls.filter(([request]) => request.direction === "before" && request.limit === 20)).toHaveLength(1);
     expect(chat.state().entries.at(-1)!.seqStart).toBe(1020);
-    expect(chat.state().entries[0]!.seqStart).toBe(521);
+    expect(chat.state().entries[0]!.seqStart).toBe(761);
     expect(chat.state().loadingOlder).toBe(false);
   });
 
   it("deduplicates concurrent older reads and recovers after an older-page error", async () => {
     const items = Array.from({ length: 1000 }, (_, i) => entry(i + 1));
     const chat = await mount(items);
-    expect(chat.state().entries[0]!.seqStart).toBe(561);
-    const olderReads = () => chat.requests.mock.calls.filter(([request]) => request.direction === "before" && request.limit === 40);
+    expect(chat.state().entries[0]!.seqStart).toBe(781);
+    const olderReads = () => chat.requests.mock.calls.filter(([request]) => request.direction === "before" && request.limit === 20);
     const release = chat.pauseOlder();
     await chat.older();
     await chat.older();
     expect(olderReads()).toHaveLength(1);
     await release();
-    expect(chat.state().entries[0]!.seqStart).toBe(521);
+    expect(chat.state().entries[0]!.seqStart).toBe(761);
     chat.setFailBefore(true);
     await chat.older();
     expect(chat.state().error).toContain("history temporarily unavailable");
@@ -1000,7 +1013,7 @@ describe("chat history synchronization", () => {
     chat.setFailBefore(false);
     await chat.older();
     expect(chat.state().error).toBeNull();
-    expect(chat.state().entries[0]!.seqStart).toBe(481);
+    expect(chat.state().entries[0]!.seqStart).toBe(741);
   });
 
   it("keeps an after failure and its retry alive when an older page succeeds first", async () => {
@@ -1017,7 +1030,7 @@ describe("chat history synchronization", () => {
     // A successful older page arrives while the after retry is still pending.
     await chat.older();
     expect(chat.state().loadingOlder).toBe(false);
-    expect(chat.state().entries[0]!.seqStart).toBe(521);
+    expect(chat.state().entries[0]!.seqStart).toBe(761);
     expect(chat.state().error).toContain("timeline temporarily unavailable");
     expect(chat.state().retrying).toBe(true);
     // No new live event: the scheduled retry still catches up the newest tail.

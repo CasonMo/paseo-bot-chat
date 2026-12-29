@@ -2,8 +2,8 @@ import { queuedDelivery, steerDelivery } from "../../shared/message-delivery";
 import type { PluginTheme } from "@getpaseo/plugin";
 import type { PaseoAgent } from "../paseo";
 import { Icon, Modal, SettingsAction, SettingsCard, SettingsRow, TextInput, useToast } from "@getpaseo/plugin/client/ui";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ActivityIndicator, Platform, Pressable, Text, View, useWindowDimensions, type TextInput as NativeTextInput } from "react-native";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ActivityIndicator, Platform, Pressable, Text, View, type TextInput as NativeTextInput } from "react-native";
 import { newAttachmentId, toWire, type ComposerAttachment } from "../../shared/attachments";
 import type { Bot } from "../../shared/bot";
 import { expandLearn, LEARN_COMMAND } from "../../shared/skills";
@@ -17,7 +17,7 @@ import { content, ui } from "../typography";
 import type { ChatPaneProps, OutgoingMessage } from "../ChatPane";
 import { CommandMenu } from "./composer/CommandMenu";
 import { ContextMeter } from "./composer/ContextMeter";
-import { queueMessage, takeQueuedMessage, useDraftAttachmentPending, useDraftCreationPending, useDraftStore } from "./composer/drafts";
+import { queueMessage, readQueuedMessages, takeQueuedMessage, useDraftAttachmentPending, useDraftCreationPending, useDraftStore } from "./composer/drafts";
 import { listenForDraftMutation, mutateDraft } from "./composer/draft-mutations";
 import { beginDraftAttachments, draftCreationGuard, isDraftAttachmentPending, isDraftCreationPending } from "./composer/draft-creation";
 import { useInputHeight } from "./composer/height";
@@ -28,10 +28,10 @@ import {
   contextUsage,
   filterCommands,
   isImeComposing,
+  MAX_INPUT_HEIGHT,
   MIN_INPUT_HEIGHT_NATIVE,
   MIN_INPUT_HEIGHT_WEB,
   resolveEnterKey,
-  resolveMaxInputHeight,
   resolvePrimaryAction,
   restoreFailedSend,
   submitAccessibilityLabel,
@@ -47,6 +47,8 @@ import { quotePrefix, type QuotedMessage } from "./quote";
 import { useAttachmentUpload } from "./useAttachmentUpload";
 import { usePrivateQueue } from "./composer/usePrivateQueue";
 import { ActionDialog } from "./ActionDialog";
+import { isQueuedSuggestion, recommendationTurnKey as turnKeyFor, type RecommendationSelectResult, type RecommendationSlotStore, type RecommendationTurn } from "./recommendations";
+import type { RecommendationWatchScope } from "../../shared/recommendations";
 
 type Colors = PluginTheme["colors"];
 
@@ -73,6 +75,10 @@ interface ComposerProps {
   onStart(message: OutgoingMessage): Promise<void>;
   /** Shows the text at once, removes it on failure, and refreshes the timeline once accepted. */
   onMessageState?(message: { messageId: string; text: string }, state: "pending" | "sent" | "failed"): void;
+  recommendationScope?: RecommendationWatchScope | null;
+  recommendationTurn?: RecommendationTurn | null;
+  recommendationAvailable?: boolean;
+  recommendationSlotStore?: RecommendationSlotStore;
 }
 
 /** One composer per chat, so each chat keeps its own draft, height and queue. */
@@ -90,10 +96,9 @@ const commandCache = new Map<string, Promise<{ commands: SlashCommand[]; error: 
 // send error above a surface1 card with a borderAccent frame, radius 16; attachment tray,
 // auto-growing input, then a toolbar with "Add attachment" on the left and the context
 // meter and send/stop button on the right.
-function ChatComposer({ colors, bot, host, agentId, running, layout, bottomInset, agent, snapshotKnown = true, quoted, onClearQuote, onStart, onMessageState, draftKey }: ComposerProps & { draftKey: string }) {
+function ChatComposer({ colors, bot, host, agentId, running, layout, bottomInset, agent, snapshotKnown = true, quoted, onClearQuote, onStart, onMessageState, recommendationScope = null, recommendationTurn = null, recommendationAvailable = false, recommendationSlotStore, draftKey }: ComposerProps & { draftKey: string }) {
   const toast = useToast();
   const tokens = nativeTokens(colors);
-  const { height: windowHeight } = useWindowDimensions();
   const drafts = useDraftStore();
   const creationPending = useDraftCreationPending(drafts, draftKey) && agentId === null;
   const attachmentsPending = useDraftAttachmentPending(drafts, draftKey) && agentId === null;
@@ -103,6 +108,7 @@ function ChatComposer({ colors, bot, host, agentId, running, layout, bottomInset
   const [processing, setProcessing] = useState(false);
   const [directAwaiting, setDirectAwaiting] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
+  const [consumedTurnKey, setConsumedTurnKey] = useState<string | null>(null);
   const [pasting, setPasting] = useState(false);
   const pasteGuard = useRef<(() => boolean) | null>(null);
   const [commandState, setCommandState] = useState<{ agentId: string; commands: SlashCommand[]; error: string | null } | null>(null);
@@ -115,6 +121,10 @@ function ChatComposer({ colors, bot, host, agentId, running, layout, bottomInset
   const touched = useRef(false);
   const latest = useRef({ text, attachments });
   latest.current = { text, attachments };
+  const recommendationTurnKey = turnKeyFor(recommendationTurn);
+  const recommendationTurnKeyRef = useRef<string | null>(null);
+  recommendationTurnKeyRef.current = recommendationTurnKey;
+  const processingRef = useRef(false);
 
   const { pending, addFiles, addFilesRef } = useAttachmentUpload({
     botId: bot.id,
@@ -182,7 +192,7 @@ function ChatComposer({ colors, bot, host, agentId, running, layout, bottomInset
   // ------------------------------------------------------------ input
 
   const minHeight = web ? MIN_INPUT_HEIGHT_WEB : MIN_INPUT_HEIGHT_NATIVE;
-  const inputHeight = useInputHeight(inputRef, text, minHeight, resolveMaxInputHeight(windowHeight), content());
+  const inputHeight = useInputHeight(inputRef, text, minHeight, MAX_INPUT_HEIGHT, content());
   const focusInput = () => {
     if (web) focusWithRetries(() => domNode(inputRef.current));
     else inputRef.current?.focus();
@@ -241,6 +251,10 @@ function ChatComposer({ colors, bot, host, agentId, running, layout, bottomInset
         await onStart({ text: outgoing, messageId, ...wire });
       }
       onMessageState?.({ messageId, text: outgoing }, "sent");
+      const turnKey = message.messageId
+        ? readQueuedMessages(draftKey).find((item) => item.messageId === messageId)?.recommendationTurnKey
+        : recommendationTurnKey;
+      if (turnKey && turnKey === recommendationTurnKeyRef.current) setConsumedTurnKey(turnKey);
     } catch (error) {
       onMessageState?.({ messageId, text: outgoing }, "failed");
       throw error;
@@ -261,6 +275,7 @@ function ChatComposer({ colors, bot, host, agentId, running, layout, bottomInset
     onClearQuote?.();
     setSendError(null);
     setProcessing(true);
+    processingRef.current = true;
     try {
       await deliver(message);
       // Give the agent a moment to report the new turn before any queued message drains.
@@ -271,12 +286,13 @@ function ChatComposer({ colors, bot, host, agentId, running, layout, bottomInset
       if (mounted.current && surfaceIsVisible(outerRef.current)) setSendError(errorMessage(error));
       else toast.error(errorMessage(error));
     } finally {
+      processingRef.current = false;
       if (mounted.current) setProcessing(false);
     }
   };
 
   const {
-    queue, queuePaused, queueBlocked, knownIdle, canStop, dialogOpen, sendingQueueIds,
+    queue, queueReady, queuePaused, queueBlocked, knownIdle, canStop, dialogOpen, sendingQueueIds,
     stopDialog, stopping, requestStop, confirmStop, cancelStop, priorityDialog,
     requestSteer, requestSendNow, confirmPriority, cancelPriority, resumeQueue, canSendDirect,
   } = usePrivateQueue({
@@ -284,13 +300,74 @@ function ChatComposer({ colors, bot, host, agentId, running, layout, bottomInset
     deliver, focusInput, setSendError, setDirectAwaiting,
   });
   const primary = resolvePrimaryAction({ hasContent, running: canStop, loading });
+  const recommendationsVisible = !!recommendationScope
+    && !!recommendationTurn
+    && recommendationAvailable
+    && agentId !== null
+    && !!host.api
+    && !dialogOpen
+    && consumedTurnKey !== recommendationTurnKey;
+  const recommendationsDisabled = !queueReady || processing || queuePaused || queueBlocked
+    || queue.some((item) => isQueuedSuggestion(item, recommendationTurnKey));
+  const selectRecommendation = (value: string): RecommendationSelectResult => {
+    if (!recommendationsVisible || recommendationsDisabled || processingRef.current || !recommendationTurnKey || !value.trim()) return false;
+    const live = readQueuedMessages(draftKey);
+    if (live.some((item) => item.paused || isQueuedSuggestion(item, recommendationTurnKey))) return false;
+    const message: { text: string; attachments: ComposerAttachment[] } = { text: value, attachments: [] };
+    if (canSendDirect && !live.length) {
+      setSendError(null);
+      processingRef.current = true;
+      setProcessing(true);
+      return deliver(message)
+        .then(() => {
+          if (agentId && mounted.current) setDirectAwaiting(true);
+          return true;
+        })
+        .catch((error) => {
+          if (mounted.current && surfaceIsVisible(outerRef.current)) setSendError(errorMessage(error));
+          else toast.error(errorMessage(error));
+          return false;
+        })
+        .finally(() => {
+          processingRef.current = false;
+          if (mounted.current) setProcessing(false);
+        });
+    }
+    const id = newMessageId();
+    queueMessage(draftKey, { id, messageId: id, recommendationTurnKey, suggestion: true, ...message });
+  };
+  const selectRecommendationRef = useRef(selectRecommendation);
+  useLayoutEffect(() => {
+    selectRecommendationRef.current = selectRecommendation;
+  });
+  useLayoutEffect(() => {
+    if (!recommendationSlotStore) return;
+    return recommendationSlotStore.registerSelect((text) => selectRecommendationRef.current(text));
+  }, [recommendationSlotStore]);
+  useLayoutEffect(() => {
+    recommendationSlotStore?.setVisible(recommendationsVisible);
+  }, [recommendationSlotStore, recommendationsVisible]);
+  useLayoutEffect(() => {
+    recommendationSlotStore?.setDisabled(recommendationsDisabled);
+  }, [recommendationSlotStore, recommendationsDisabled]);
+  useLayoutEffect(() => () => {
+    recommendationSlotStore?.setVisible(false);
+    recommendationSlotStore?.setDisabled(false);
+  }, [recommendationSlotStore]);
+  useEffect(() => {
+    if (queue.length === 0 && (queueBlocked || queuePaused)) resumeQueue();
+  }, [queue.length, queueBlocked, queuePaused, resumeQueue]);
 
   const enqueue = () => {
     const body = text.trim();
     if (!body && attachments.length === 0) return;
     const message = { text: `${quoted ? quotePrefix(quoted) : ""}${body}`, attachments };
     const id = newMessageId();
-    queueMessage(draftKey, { id, messageId: id, ...(queuePaused ? { paused: true } : {}), ...message });
+    queueMessage(draftKey, {
+      id, messageId: id, ...message,
+      ...(queuePaused ? { paused: true } : {}),
+      ...(recommendationTurnKey ? { recommendationTurnKey, suggestion: false } : {}),
+    });
     updateText("");
     updateAttachments(() => []);
     onClearQuote?.();

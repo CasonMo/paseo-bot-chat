@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { InteractionStore } from "../server/interactions";
 import { showCard } from "../server/tools/interactions";
@@ -15,6 +15,28 @@ import {
 import { appendDraftText } from "../client/chat/composer/logic";
 import { buildRows, findRows, layoutStream, type StreamEntry } from "../client/chat/stream/model";
 import { fakeHost, makeBot } from "./helpers";
+
+const fileIo = vi.hoisted(() => ({
+  reads: 0,
+  blockNextRead: null as { entered: () => void; wait: Promise<void> } | null,
+}));
+
+vi.mock("../server/files", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../server/files")>();
+  return {
+    ...actual,
+    readRegularText: async (path: string, limit: number) => {
+      fileIo.reads += 1;
+      const block = fileIo.blockNextRead;
+      if (block) {
+        fileIo.blockNextRead = null;
+        block.entered();
+        await block.wait;
+      }
+      return actual.readRegularText(path, limit);
+    },
+  };
+});
 
 const draft = (extra: Record<string, unknown> = {}): InteractionSpec => InteractionSpecSchema.parse({ kind: "draft", title: "Reply to Ada", text: "Hello Ada,\n\nTuesday works.", ...extra });
 const confirm = (): InteractionSpec => InteractionSpecSchema.parse({ kind: "confirm", title: "Send the message?", preview: "To: Ada", actions: [{ id: "approve", label: "Send message", primary: true }, { id: "revise", label: "Make changes" }] });
@@ -127,6 +149,53 @@ describe("interactive card delivery", () => {
     host.attach({ agents: { ref } } as never);
     const create = (spec: InteractionSpec = draft(), key?: string) => store.create({ botId: "bot-1", agentId: "chat-1", spec, key }, host.requirePaseo());
     return { directory, store, host, sent, append, send, refresh, ref, create, projected, refetch };
+  }
+
+  function cardAt(index: number, botId: string, agentId: string): Interaction {
+    return InteractionSchema.parse({
+      id: `i-${index.toString(16).padStart(24, "0")}`,
+      botId,
+      agentId,
+      spec: draft(),
+      status: "pending",
+      response: null,
+      createdAt: new Date(Date.UTC(2026, 0, 1, 0, 0, index)).toISOString(),
+      resolvedAt: null,
+      error: null,
+    });
+  }
+
+  async function writeCards(directory: string, cards: Interaction[]): Promise<void> {
+    await mkdir(directory, { recursive: true });
+    await Promise.all(cards.map((card) => writeFile(join(directory, `${card.id}.json`), JSON.stringify(card), { mode: 0o600 })));
+  }
+
+  function multiFixture(count: number) {
+    const directory = join(root, `multi-${next++}`);
+    const store = new InteractionStore(() => directory);
+    const bots = Array.from({ length: count }, (_, index) => makeBot({ id: `bot-${index + 1}`, name: `Bot ${index + 1}` }));
+    const host = fakeHost(bots);
+    const projected = new Map<string, Map<string, unknown>>();
+    const appends = new Map<string, unknown[]>();
+    const refs = new Map<string, { send: ReturnType<typeof vi.fn>; refresh: ReturnType<typeof vi.fn>; timeline: { append: ReturnType<typeof vi.fn>; refetch: ReturnType<typeof vi.fn> } }>();
+    for (let index = 0; index < count; index++) {
+      const agentId = `chat-${index + 1}`;
+      const botId = `bot-${index + 1}`;
+      const rows = new Map<string, unknown>();
+      projected.set(agentId, rows);
+      const append = vi.fn(async (item: unknown) => {
+        const row = item as { id: string };
+        rows.set(row.id, { ...row, pluginId: "paseo-bot-chat" });
+        const list = appends.get(agentId) ?? [];
+        list.push(item);
+        appends.set(agentId, list);
+      });
+      const refetch = vi.fn(async () => ({ entries: [...rows.values()].map((item) => ({ item })), hasOlder: false, error: null, startCursor: null }));
+      const refresh = vi.fn(async () => ({ agent: { labels: { [BOT_LABEL]: botId }, archivedAt: null as string | null } }));
+      refs.set(agentId, { send: vi.fn(async () => undefined), refresh, timeline: { append, refetch } });
+    }
+    host.attach({ agents: { ref: (agentId: string) => refs.get(agentId)! } } as never);
+    return { directory, store, host, projected, appends, refs };
   }
 
   it("restores lost cards after a provider reset without delivering answers or duplicating live rows", async () => {
@@ -366,6 +435,87 @@ describe("interactive card delivery", () => {
     const first = cards[0]!;
     await f.store.respond(first.id, "chat-1", answer(first.spec), f.host);
     expect((await f.create()).status).toBe("pending");
+  });
+
+  describe("concurrent recovery", () => {
+    beforeEach(() => {
+      fileIo.reads = 0;
+      fileIo.blockNextRead = null;
+    });
+
+    it("shares one scan across five concurrent member restores and releases it afterwards", async () => {
+      const f = multiFixture(5);
+      await writeCards(f.directory, Array.from({ length: 500 }, (_, index) => cardAt(index + 1, "bot-other", "chat-other")));
+      const restored = await Promise.all(Array.from({ length: 5 }, (_, index) => f.store.restore(`chat-${index + 1}`, f.host)));
+      expect(restored).toEqual([0, 0, 0, 0, 0]);
+      expect(fileIo.reads).toBe(500);
+
+      fileIo.reads = 0;
+      expect(await f.store.restore("chat-1", f.host)).toBe(0);
+      expect(fileIo.reads).toBe(500);
+    });
+
+    it("releases a failed shared scan so a later restore retries", async () => {
+      const f = multiFixture(2);
+      const scan = vi.spyOn(f.store as unknown as { scanRecords(): Promise<Interaction[]> }, "scanRecords");
+      await writeFile(f.directory, "not a directory");
+      const failed = await Promise.allSettled([
+        f.store.restore("chat-1", f.host),
+        f.store.restore("chat-2", f.host),
+      ]);
+      expect(failed.map((entry) => entry.status)).toEqual(["rejected", "rejected"]);
+      expect(scan).toHaveBeenCalledTimes(1);
+
+      await rm(f.directory, { force: true });
+      const card = cardAt(1, "bot-1", "chat-1");
+      await writeCards(f.directory, [card]);
+      expect(await f.store.restore("chat-1", f.host)).toBe(1);
+      expect(scan).toHaveBeenCalledTimes(2);
+      expect(f.projected.get("chat-1")!.has(card.id)).toBe(true);
+    });
+
+    it("does not reuse an in-flight scan for a card written after it started", async () => {
+      const f = multiFixture(2);
+      const existing = cardAt(1, "bot-1", "chat-1");
+      await writeCards(f.directory, [existing]);
+      let entered!: () => void;
+      let release!: () => void;
+      const started = new Promise<void>((resolve) => { entered = resolve; });
+      const wait = new Promise<void>((resolve) => { release = resolve; });
+      fileIo.blockNextRead = { entered, wait };
+      const first = f.store.restore("chat-1", f.host);
+      await started;
+
+      const created = await f.store.create({ botId: "bot-2", agentId: "chat-2", spec: draft() }, f.host.requirePaseo());
+      f.projected.get("chat-2")!.delete(created.id);
+      const second = f.store.restore("chat-2", f.host);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      release();
+      const [firstRestored, secondRestored] = await Promise.all([first, second]);
+      expect(firstRestored).toBe(1);
+      expect(secondRestored).toBe(1);
+      expect(f.projected.get("chat-2")!.has(created.id)).toBe(true);
+    });
+
+    it("keeps concurrent member restores isolated by agent and bot ownership", async () => {
+      const f = multiFixture(3);
+      const cards = [
+        cardAt(1, "bot-1", "chat-1"),
+        cardAt(2, "bot-2", "chat-2"),
+        cardAt(3, "bot-3", "chat-3"),
+        cardAt(4, "bot-1", "chat-2"),
+        cardAt(5, "bot-2", "chat-1"),
+      ];
+      await writeCards(f.directory, cards);
+      const restored = await Promise.all([1, 2, 3].map((index) => f.store.restore(`chat-${index}`, f.host)));
+      expect(restored).toEqual([1, 1, 1]);
+      expect([...f.projected.get("chat-1")!.keys()]).toEqual([cards[0]!.id]);
+      expect([...f.projected.get("chat-2")!.keys()]).toEqual([cards[1]!.id]);
+      expect([...f.projected.get("chat-3")!.keys()]).toEqual([cards[2]!.id]);
+      expect(f.appends.get("chat-1")!.map((item) => (item as { id: string }).id)).toEqual([cards[0]!.id]);
+      expect(f.appends.get("chat-2")!.map((item) => (item as { id: string }).id)).toEqual([cards[1]!.id]);
+      expect(f.appends.get("chat-3")!.map((item) => (item as { id: string }).id)).toEqual([cards[2]!.id]);
+    });
   });
 });
 

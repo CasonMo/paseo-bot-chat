@@ -1,7 +1,7 @@
 {
   "id": "paseo-bot-chat",
   "name": "Bot Chat",
-  "description": "Personal bots, teams and shared rooms for Paseo. Chat in private or room topics, run and track room tasks, connect WeCom and Feishu, and manage memory, routines, skills and tools.",
+  "description": "Personal bots, teams and shared rooms for Paseo. Chat in private or room topics, choose host-wide AdminBot or Jev routing (with bounded recent topic context and pending-todo follow-up checks) for unnamed room messages, run and track room tasks, connect WeCom and Feishu, manage memory, routines, skills and tools, and use optional host-memory Jev routing debug and optional host-memory suggested replies. Room sends clear immediately, accept further messages, and route pending items serially.",
   "icon": "assets/icon.png",
   "media": [
     "assets/screenshots/identity.png",
@@ -13,15 +13,15 @@
   "translations": {
     "zh-CN": {
       "name": "Bot Chat",
-      "description": "在 Paseo 中管理个人 Bot、团队与协作群聊。支持私聊与群聊话题、派发并跟踪群任务、连接企微和飞书，并集中管理记忆、定时任务、技能与工具。"
+      "description": "在 Paseo 中管理个人 Bot、团队与协作群聊。支持私聊与群聊话题、带有限近期话题上下文与待办接力检查的主机级 AdminBot / Jev 消息路由、派发并跟踪群任务、连接企微和飞书、集中管理记忆、定时任务、技能与工具，并提供仅主机内存的 Jev 路由调试与可选的主机内存推荐回复。群聊发送后立即清空输入、可继续发下一条，待分派消息按顺序串行路由。"
     },
     "ja": {
       "name": "Bot Chat",
-      "description": "Paseo でパーソナルボット、チーム、共有グループチャットを。プライベートチャットやグループチャットのトピックで会話し、グループタスクを実行・追跡し、WeCom や Feishu と連携して、メモリ、ルーティン、スキル、ツールを管理できます。"
+      "description": "Paseo でパーソナルボット、チーム、共有グループチャットを。プライベートチャットやグループチャットのトピックで会話し、名前のないグループチャットメッセージを直近のトピック文脈と未完了タスクの引き継ぎ確認付きのホスト全体の AdminBot / Jev ルーティングで振り分け、グループタスクを実行・追跡し、WeCom や Feishu と連携して、メモリ、ルーティン、スキル、ツールを管理できます。ホストメモリのみの Jev ルーティングデバッグと任意のホストメモリおすすめ返信にも対応。ルームでは送信後すぐに入力欄がクリアされ、続けて送信でき、待機中のメッセージは順番にルーティングされます。"
     },
     "ko": {
       "name": "Bot Chat",
-      "description": "Paseo용 개인 봇, 팀, 공유 그룹 채팅. 비공개 채팅이나 그룹 채팅 토픽에서 대화하고, 그룹 작업을 실행·추적하며, WeCom과 Feishu를 연결하고, 메모리, 루틴, 스킬, 도구를 관리하세요."
+      "description": "Paseo용 개인 봇, 팀, 공유 그룹 채팅. 비공개 채팅이나 그룹 채팅 토픽에서 대화하고, 이름 없는 그룹 채팅 메시지를 최근 토픽 문맥과 미완료 작업 인계 확인이 포함된 호스트 전체 AdminBot / Jev 라우팅으로 처리하며, 그룹 작업을 실행·추적하고, WeCom과 Feishu를 연결하고, 메모리, 루틴, 스킬, 도구를 관리하세요. 호스트 메모리에만 보관하는 Jev 라우팅 디버그와 선택적 호스트 메모리 추천 답장을 지원합니다. 그룹 채팅에서는 전송 즉시 입력창이 비워지고 다음 메시지를 계속 보낼 수 있으며, 대기 중인 메시지는 순서대로 라우팅됩니다."
     }
   },
   "build": [

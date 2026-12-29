@@ -32,6 +32,7 @@ export class BotsHost {
   private channels: ExternalChannelNotifier | null = null;
   private taskDispatcher: { kick(): void } | null = null;
   private readonly pendingRoomAgents = new Map<string, { botId: string; roomId: string; threadId: string }>();
+  private localServerIdValue: string | null = null;
 
   constructor(readonly settings: PluginSettings<typeof botSettings.schema>) {}
 
@@ -117,6 +118,19 @@ export class BotsHost {
     const tasks = await listGroupTasks().catch(() => null);
     if (!tasks?.some((task) => task.runs.length)) return values;
     return { ...values, groupChats: withTaskThreads(values.groupChats, tasks) };
+  }
+
+  /** This daemon's stable server id; a bot with this hostId still runs locally. */
+  async localServerId(): Promise<string | null> {
+    if (this.localServerIdValue) return this.localServerIdValue;
+    try {
+      const directory = await this.paseo?.hosts?.list();
+      const id = directory?.self?.serverId ?? null;
+      if (id) this.localServerIdValue = id;
+      return id;
+    } catch {
+      return null;
+    }
   }
 
   async library(): Promise<Library> {

@@ -6,12 +6,13 @@ import { SettingsView } from "../client/SettingsView";
 import { botSettings, BotListUiSchema, DEFAULT_BOT_LIST_UI } from "../shared/bot";
 
 vi.mock("react-native", () => ({ Image: "Image", View: "View", Pressable: "Pressable", Platform: { OS: "web" } }));
+vi.mock("@getpaseo/plugin/client", () => ({ useRpc: () => async () => ({ configured: false }) }));
 vi.mock("@getpaseo/plugin/client/ui", () => ({
-  ScrollView: "ScrollView", SettingsAction: "SettingsAction", SettingsCard: "SettingsCard", SettingsRow: "SettingsRow", SettingsSection: "SettingsSection", SettingsSelect: "SettingsSelect", SettingsSwitch: "SettingsSwitch",
+  ScrollView: "ScrollView", SettingsAction: "SettingsAction", SettingsCard: "SettingsCard", SettingsRow: "SettingsRow", SettingsSection: "SettingsSection", SettingsSelect: "SettingsSelect", SettingsSwitch: "SettingsSwitch", SettingsInput: "SettingsInput", useToast: () => ({ show: vi.fn(), error: vi.fn() }),
 }));
 vi.mock("../client/ChannelsScreen", () => ({ ChannelsScreen: "ChannelsScreen" }));
 vi.mock("../client/i18n", () => ({ t: (value: string) => value }));
-vi.mock("../client/native", () => ({ withAlpha: () => "#eee" }));
+vi.mock("../client/native", () => ({ withAlpha: () => "#eee", confirmDialog: async () => false, errorText: (error: unknown) => String(error) }));
 vi.mock("../client/library/parts", () => ({ BackBar: "BackBar", PageTitle: "PageTitle", PAGE_STYLE: { paddingBottom: 0 } }));
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let root: ReactTestRenderer | undefined;

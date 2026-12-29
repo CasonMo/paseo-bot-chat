@@ -52,13 +52,7 @@ export function resolveEnterKey(event: ComposerKeyEvent, context: { submitOnEnte
 
 export const MIN_INPUT_HEIGHT_WEB = 46;
 export const MIN_INPUT_HEIGHT_NATIVE = 30;
-const DEFAULT_MAX_INPUT_HEIGHT = 160;
-
-/** input.tsx resolveMaxInputHeight: at least 160, otherwise half the window. */
-export function resolveMaxInputHeight(windowHeight: number): number {
-  if (!Number.isFinite(windowHeight) || windowHeight <= 0) return DEFAULT_MAX_INPUT_HEIGHT;
-  return Math.max(DEFAULT_MAX_INPUT_HEIGHT, Math.floor(windowHeight * 0.5));
-}
+export const MAX_INPUT_HEIGHT = 160;
 
 export function clampHeight(height: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, height));
@@ -70,6 +64,8 @@ export interface QueuedMessage {
   id: string;
   /** Stable Paseo receipt id, reused by retries and remounts. */
   messageId?: string;
+  recommendationTurnKey?: string;
+  suggestion?: boolean;
   text: string;
   attachments: ComposerAttachment[];
   /** Held after an explicit Stop until the user resumes the queue. */
@@ -168,8 +164,13 @@ export function parseDrafts(raw: string | null | undefined): Record<string, Comp
       const text = typeof entry.text === "string" ? entry.text : "";
       const attachments = Array.isArray(entry.attachments) ? entry.attachments.filter(isAttachment) : [];
       const updatedAt = typeof entry.updatedAt === "number" && Number.isFinite(entry.updatedAt) ? entry.updatedAt : 0;
-      const quote = entry.quote && typeof entry.quote === "object" && typeof (entry.quote as QuotedMessage).text === "string" && ((entry.quote as QuotedMessage).role === "user" || (entry.quote as QuotedMessage).role === "assistant")
-        ? { text: (entry.quote as QuotedMessage).text, role: (entry.quote as QuotedMessage).role }
+      const rawQuote = entry.quote as QuotedMessage | undefined;
+      const quote = rawQuote && typeof rawQuote === "object" && typeof rawQuote.text === "string" && (rawQuote.role === "user" || rawQuote.role === "assistant")
+        ? {
+            text: rawQuote.text,
+            role: rawQuote.role,
+            ...(typeof rawQuote.botId === "string" && rawQuote.botId.length > 0 && rawQuote.botId.length <= 200 ? { botId: rawQuote.botId } : {}),
+          }
         : null;
       if (!isDraftEmpty({ text, attachments })) drafts[key] = { text, attachments, ...(quote ? { quote } : {}), updatedAt };
     }

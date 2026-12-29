@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { GroupChatSchema, type GroupChat, type GroupChatThread } from "../shared/bot";
-import { GROUP_MESSAGE_MARKER, GROUP_PEER_MARKER, addressedBotIds, groupChatThreadIds, groupDisplayText, groupPrompt, latestThread, mentionQuery, mentionedBotIds, newGroupThread, roomLead, threadOf, withAdminMember, withRoomMembers } from "../shared/group-chat";
+import { GROUP_MESSAGE_MARKER, GROUP_PEER_MARKER, addressedBotIds, groupChatThreadIds, groupDisplayText, groupPrompt, groupSystemPrompt, latestThread, mentionQuery, mentionedBotIds, newGroupThread, roomLead, threadOf, withAdminMember, withRoomMembers } from "../shared/group-chat";
 import { makeBot } from "./helpers";
 
 const me = makeBot({ id: "bot-1", name: "Alice" });
@@ -80,6 +80,13 @@ describe("group chat prompts", () => {
     const prompt = groupPrompt({ chat, self: me, bots: [me, tester], history: [], text: "帮我看一下", router: true });
     expect(prompt).toContain("这条消息没有点名；你是主智能体");
     expect(prompt).not.toContain("只发给了");
+  });
+
+  it("tells members that unnamed messages go to the lead or host-wide Jev routing without claiming to be the lead", () => {
+    const prompt = groupSystemPrompt(chat, tester, [me, tester]);
+    expect(prompt).toContain("goes to the room lead, or to one active member when Jev smart routing is enabled for this host");
+    expect(prompt).not.toContain("room's message routing");
+    expect(prompt).toContain("do not claim to be the room lead or an admin unless you are");
   });
 
   it("gives a task topic its title and brief", () => {

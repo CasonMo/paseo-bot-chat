@@ -48,4 +48,12 @@ describe("host chat queue", () => {
     await expect(writeChatQueue("chat-1", [{ id: "a", text: "x", attachments: [], extra: true } as never])).resolves.toBeUndefined();
     await expect(writeChatQueue("chat-1", [{ id: "", text: "x", attachments: [] } as never])).rejects.toThrow();
   });
+
+  it("keeps the quoted member id for room routing retries", async () => {
+    await writeChatQueue("room-1:thread-1", [{
+      id: "a", text: "继续", attachments: [], targets: ["bot-2"],
+      quote: { text: "Bob 的回复", role: "assistant", botId: "bot-2" },
+    }]);
+    expect((await readChatQueue("room-1:thread-1"))[0]?.quote).toEqual({ text: "Bob 的回复", role: "assistant", botId: "bot-2" });
+  });
 });

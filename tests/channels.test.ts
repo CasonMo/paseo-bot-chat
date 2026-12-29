@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ChannelReplies } from "../server/channel-replies";
 import { ChannelManager, listBotTopics, listRoomTopics, pickRoomBot } from "../server/channel-manager";
 import { decodeBotCardAction, encodeBotCardAction } from "../server/bot-cards";
-import { feishuButtonCard, feishuMenuCard } from "../server/feishu-channel";
+import { FeishuChannel, feishuButtonCard, feishuMenuCard } from "../server/feishu-channel";
 import { wecomButtonCard, wecomCardActionKey, wecomMenuCard } from "../server/wecom-channel";
 import { BotsHost } from "../server/host";
 import { createGroupTask, updateGroupTask } from "../server/group-tasks";
@@ -204,6 +204,62 @@ describe("external channel routing helpers", () => {
 
     const topics = await listRoomTopics(host, roomValues, room.id);
     expect(topics).toEqual([expect.objectContaining({ threadId: "task-thread", botId: "bot-1", agentId: "task-agent" })]);
+    expect(await listBotTopics(host, roomValues, "bot-1")).toEqual([
+      expect.objectContaining({ threadId: "task-thread", botId: "bot-2", agentId: "task-agent" }),
+    ]);
+  });
+
+  it("keeps a stored topic handler in room and bot topic lists without crossing topics", async () => {
+    const threads = [
+      { id: "thread-1", title: "One", members: [{ botId: "bot-1", agentId: "a11" }, { botId: "bot-2", agentId: "a12" }], createdAt: now, updatedAt: now },
+      { id: "thread-2", title: "Two", members: [{ botId: "bot-1", agentId: "a21" }, { botId: "bot-2", agentId: "a22" }], createdAt: now, updatedAt: now },
+    ];
+    const roomValues = { ...values, groups: [], groupChats: [{ ...room, threads }] };
+    const conversation = {
+      selected: { id: "room:room-1:thread-1", label: "Ops · One", kind: "room" as const, botId: "bot-2", agentId: "a12", roomId: "room-1", threadId: "thread-1" },
+      topics: [],
+    };
+    const host = new BotsHost({ read: async () => ({ status: "ready", values: roomValues, revision: "1" }) } as never);
+    host.attach({ agents: { list: async () => ({ entries: [], pageInfo: { hasMore: false } }) } } as never);
+
+    const roomTopics = await listRoomTopics(host, roomValues, room.id, conversation as never);
+    expect(roomTopics).toEqual([
+      expect.objectContaining({ threadId: "thread-1", botId: "bot-2", agentId: "a12" }),
+      expect.objectContaining({ threadId: "thread-2", botId: "bot-1", agentId: "a21" }),
+    ]);
+    const botTopics = await listBotTopics(host, roomValues, "bot-1", undefined, conversation as never);
+    expect(botTopics).toEqual([
+      expect.objectContaining({ threadId: "thread-1", botId: "bot-2", agentId: "a12" }),
+      expect.objectContaining({ threadId: "thread-2", botId: "bot-1", agentId: "a21" }),
+    ]);
+  });
+
+  it("prefers live or freshly discovered topic agents over a stale stored id", async () => {
+    const threads = [
+      { id: "thread-1", title: "One", members: [{ botId: "bot-2", agentId: "live-agent" }], createdAt: now, updatedAt: now },
+      { id: "thread-2", title: "Two", members: [{ botId: "bot-2", agentId: null }], createdAt: now, updatedAt: now },
+      { id: "thread-3", title: "Three", members: [{ botId: "bot-2", agentId: null }], createdAt: now, updatedAt: now },
+    ];
+    const roomValues = { ...values, groupChats: [{ ...room, threads }] };
+    const conversation = {
+      selected: { id: "room:room-1:thread-1", label: "Ops · One", kind: "room" as const, botId: "bot-2", agentId: "stale-1", roomId: "room-1", threadId: "thread-1" },
+      topics: [
+        { id: "room:room-1:thread-2", label: "Ops · Two", kind: "room" as const, botId: "bot-2", agentId: "stale-2", roomId: "room-1", threadId: "thread-2" },
+        { id: "room:room-1:thread-3", label: "Ops · Three", kind: "room" as const, botId: "bot-2", agentId: "stale-3", roomId: "room-1", threadId: "thread-3" },
+      ],
+    };
+    const host = new BotsHost({ read: async () => ({ status: "ready", values: roomValues, revision: "1" }) } as never);
+    host.attach({ agents: { list: async () => ({
+      entries: [{ agent: { id: "fresh-agent", archivedAt: null, labels: { [BOT_LABEL]: "bot-2", [GROUP_CHAT_LABEL]: room.id, [GROUP_THREAD_LABEL]: "thread-2" } } }],
+      pageInfo: { hasMore: false },
+    }) } } as never);
+
+    const topics = await listRoomTopics(host, roomValues, room.id, conversation as never);
+    expect(topics).toEqual([
+      expect.objectContaining({ threadId: "thread-1", botId: "bot-2", agentId: "live-agent" }),
+      expect.objectContaining({ threadId: "thread-2", botId: "bot-2", agentId: "fresh-agent" }),
+      expect.objectContaining({ threadId: "thread-3", botId: "bot-2", agentId: "stale-3" }),
+    ]);
   });
 
   it("sends an external task-topic message to its assignee with the task brief", async () => {
@@ -288,6 +344,30 @@ describe("external channel routing helpers", () => {
     expect(wecomCardActionKey({ eventtype: "template_card_event", template_card_event: { event_key: "topic:2" } })).toBe("topic:2");
     expect(wecomCardActionKey({ event_key: "topic:1" })).toBe("topic:1");
     expect(wecomCardActionKey({})).toBeNull();
+  });
+
+  it("keeps Feishu parent_id as a quote signal without treating root_id as one", () => {
+    const messages: Array<{ id: string; text: string; quoteId?: string; quote?: string }> = [];
+    const channel = new FeishuChannel("cli_test_app", "secret", (message) => messages.push(message));
+    const receive = (channel as unknown as { receive: (event: unknown) => void }).receive.bind(channel);
+    receive({
+      sender: { sender_type: "user" },
+      message: {
+        message_id: "om_1", chat_id: "oc_1", chat_type: "p2p", message_type: "text",
+        content: JSON.stringify({ text: "回复" }), parent_id: "om_parent", root_id: "om_root",
+      },
+    });
+    expect(messages[0]).toMatchObject({ id: "om_1", text: "回复", quoteId: "om_parent" });
+    expect(messages[0]!.quote).toBeUndefined();
+    receive({
+      sender: { sender_type: "user" },
+      message: {
+        message_id: "om_2", chat_id: "oc_1", chat_type: "group", message_type: "text",
+        content: JSON.stringify({ text: "@_user_1 继续" }), mentions: [{ key: "@_user_1" }], root_id: "om_root_only",
+      },
+    });
+    expect(messages[1]).toMatchObject({ id: "om_2", text: "继续" });
+    expect(messages[1]!.quoteId).toBeUndefined();
   });
 
   it("lists private chats and room topics, skipping archived and room agents", async () => {

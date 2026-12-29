@@ -1,5 +1,11 @@
 import { generateReqId, TemplateCardType, WSClient, type TemplateCard, type WsFrame } from "@wecom/aibot-node-sdk";
 import { parseChannelCommand, type ChannelState } from "../shared/channels";
+import {
+  WECOM_IMAGE_DOWNLOAD_FAILED_PLACEHOLDER,
+  WECOM_IMAGE_PLACEHOLDER,
+  WECOM_MIXED_FAILED_HINT,
+  WECOM_MIXED_IMAGE_DOWNLOAD_FAILED_PLACEHOLDER,
+} from "../shared/route-history";
 import type { ChannelCardAction, ChannelInbound, ChannelMenu } from "./channel-inbound";
 
 interface WecomInboundBody {
@@ -101,7 +107,7 @@ export class WecomChannel {
     client.connect();
   }
 
-  private dispatch(client: WSClient, frame: WsFrame, body: WecomInboundBody | undefined, text: string, images: { data: string; mimeType: string }[]): void {
+  private dispatch(client: WSClient, frame: WsFrame, body: WecomInboundBody | undefined, text: string, images: { data: string; mimeType: string }[], userText = text): void {
     const quote =
       body?.quote?.text?.content ??
       body?.quote?.voice?.content ??
@@ -117,6 +123,7 @@ export class WecomChannel {
       id: msgid,
       conversationId: chatid,
       text,
+      userText,
       quote: quote.trim() || undefined,
       images: images.length ? images : undefined,
       ack: async () => {
@@ -151,12 +158,12 @@ export class WecomChannel {
         images = [await downloadWecomImage(client, url, body?.image?.aeskey)];
       } catch (error) {
         console.warn("[paseo-bot-chat] couldn't download a WeCom image", error);
-        text = "（收到一张图片，但下载失败）";
+        text = WECOM_IMAGE_DOWNLOAD_FAILED_PLACEHOLDER;
       }
     } else {
-      text = "（收到一张图片，但下载失败）";
+      text = WECOM_IMAGE_DOWNLOAD_FAILED_PLACEHOLDER;
     }
-    this.dispatch(client, frame, body, text, images);
+    this.dispatch(client, frame, body, text, images, "");
   }
 
   private async dispatchMixed(client: WSClient, frame: WsFrame, body: WecomInboundBody | undefined): Promise<void> {
@@ -174,11 +181,12 @@ export class WecomChannel {
         console.warn("[paseo-bot-chat] couldn't download a WeCom image", error);
       }
     }
-    let text = texts.join("\n").trim();
-    if (!text && images.length) text = "（图片）";
-    if (!text && failed) text = "（收到图片，但下载失败）";
-    if (text && failed) text += "\n（有图片下载失败）";
-    this.dispatch(client, frame, body, text, images);
+    const userText = texts.join("\n").trim();
+    let text = userText;
+    if (!text && images.length) text = WECOM_IMAGE_PLACEHOLDER;
+    if (!text && failed) text = WECOM_MIXED_IMAGE_DOWNLOAD_FAILED_PLACEHOLDER;
+    if (text && failed) text += `\n${WECOM_MIXED_FAILED_HINT}`;
+    this.dispatch(client, frame, body, text, images, userText);
   }
 
   private async finishStream(streamId: string, text: string): Promise<boolean> {

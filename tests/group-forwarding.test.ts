@@ -161,7 +161,13 @@ describe("group relay chain", () => {
 
     h.deliverSent(tester, "t6", "@Lead 测试完成");
     await h.end(tester, "t6");
-    expect(h.sent).toHaveLength(5);
+    expect(h.sent).toHaveLength(6);
+    h.deliverSent(lead, "t7", "@Tester 请复测");
+    await h.end(lead, "t7");
+    expect(h.sent).toHaveLength(7);
+    h.deliverSent(tester, "t8", "@Lead 复测完成");
+    await h.end(tester, "t8");
+    expect(h.sent).toHaveLength(7);
     expect(h.notices.at(-1)).toEqual(expect.objectContaining({
       agentId: tester,
       item: expect.objectContaining({ kind: "group-relay-stop", data: expect.objectContaining({ reason: "visits", targetName: "Lead" }) }),
@@ -202,7 +208,9 @@ describe("group relay chain", () => {
     await abc.end(b, "t5");
     abc.deliverSent(c, "t6", "@Alpha 继续");
     await abc.end(c, "t6");
-    expect(abc.sent.map((entry) => entry.agentId)).toEqual([b, c, a, b, c]);
+    abc.deliverSent(a, "t7", "@Beta 继续");
+    await abc.end(a, "t7");
+    expect(abc.sent.map((entry) => entry.agentId)).toEqual([b, c, a, b, c, a]);
     expect(abc.notices.length).toBe(1);
   });
 
