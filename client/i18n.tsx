@@ -7,7 +7,7 @@ import { ko } from "./i18n.ko";
 
 // English source text is the key: a string without a translation stays English,
 // so new UI lands untranslated instead of broken.
-const zh: Record<string, string> = {
+export const zh: Record<string, string> = {
   "New bot": "新建 Bot",
   "New team": "新建团队",
   "Edit team": "编辑团队",

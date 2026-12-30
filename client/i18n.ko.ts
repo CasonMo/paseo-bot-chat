@@ -768,6 +768,7 @@ export const ko: Record<string, string> = {
   "Delete MCP server?": "MCP 서버를 삭제할까요?",
   "From GitHub or a link": "GitHub 또는 링크에서",
   "A repository or folder brings in every SKILL.md inside it (up to 30). Importing a skill that's already here updates it.": "저장소 또는 폴더 안의 모든 SKILL.md를 가져옵니다(최대 30개). 이미 있는 스킬을 가져오면 업데이트됩니다.",
+  '"owner/repo", a GitHub folder or a SKILL.md link': '"owner/repo", GitHub 폴더 또는 SKILL.md 링크',
   "Saved as \"{{id}}\"": "'{{id}}'(으)로 저장됨",
   "Lowercase letters, numbers and dashes": "소문자, 숫자, 하이픈",
   "When to use it": "사용 시점",

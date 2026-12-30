@@ -49,6 +49,8 @@ Build your own team of AI assistants in Paseo and work together through chat.
 
 ## Setup
 
+For registry installs, the Paseo daemon needs `npm` on its `PATH` to install runtime dependencies from the committed `package-lock.json`.
+
 Requires Paseo 0.19.0 or newer. Bots run on the agent providers already set up on the host, such as Claude Code or Codex. Scheduled routines run while the daemon is running, even when the app is closed, and support explicit time zones. Room relays and task history rely on Paseo's agent-message provenance/batching (`sourceAgentId`), projected `agent_message` rows, `wholeTurns` timeline paging and a persistent agent-message queue. Those protocol fields exist in 0.18.2, but 0.18.2 only queues accepted messages in memory: a daemon restart can leave a pending receipt without the queued message. `@getpaseo/server@0.19.0` already uses `accept` with a persistent `store.enqueue` (and `complete` on dispatch; verified again in 0.21.5/0.21.6), so the minimum supported host for the restart-safe handoff recovery in this release is 0.19.0.
 
 For connected apps, open Skills & Tools in the Bots screen and sign in to Composio in your browser. Bots uses your personal Composio project and its app connections. Credentials stay on the Paseo host: bots reach Composio through a local relay that only allows the apps and tools you switched on for each bot.

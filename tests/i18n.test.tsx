@@ -3,7 +3,7 @@ import React from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, describe, expect, it } from "vitest";
 import { PluginTranslationProvider, PluginTranslationRuntime } from "@getpaseo/plugin/client/host";
-import { AppI18n, resolveLocale, screenTitle, t } from "../client/i18n";
+import { AppI18n, resolveLocale, screenTitle, t, zh } from "../client/i18n";
 import { ja } from "../client/i18n.ja";
 import { ko } from "../client/i18n.ko";
 
@@ -59,17 +59,6 @@ function placeholders(value: string): string {
   return [...value.matchAll(/\{\{(\w+)\}\}/g)].map((match) => match[1]).sort().join(",");
 }
 
-function sourceZh(): Map<string, string> {
-  const source = readFileSync(new URL("../client/i18n.tsx", import.meta.url), "utf8");
-  const start = source.indexOf("const zh: Record<string, string> = {");
-  const body = source.slice(start, source.indexOf("\n};", start));
-  const entries = new Map<string, string>();
-  for (const match of body.matchAll(/"((?:[^"\\]|\\.)*)"\s*:\s*"((?:[^"\\]|\\.)*)"/g)) {
-    entries.set(JSON.parse(`"${match[1]}"`), JSON.parse(`"${match[2]}"`));
-  }
-  return entries;
-}
-
 describe("app language resolution", () => {
   it("maps Paseo locale tags to the bundled UI languages", () => {
     expect(resolveLocale("en")).toBe("en");
@@ -110,24 +99,11 @@ describe("app language resolution", () => {
 });
 
 describe("bundled UI dictionaries", () => {
-  it("cover every source string with matching placeholders", () => {
-    const zh = sourceZh();
-    const missingJa: string[] = [];
-    const missingKo: string[] = [];
-    const mismatchedJa: string[] = [];
-    const mismatchedKo: string[] = [];
-    for (const [key] of zh) {
-      if (typeof ja[key] !== "string" || !ja[key]) missingJa.push(key);
-      if (typeof ko[key] !== "string" || !ko[key]) missingKo.push(key);
-      if (ja[key] && placeholders(ja[key]) !== placeholders(key)) mismatchedJa.push(key);
-      if (ko[key] && placeholders(ko[key]) !== placeholders(key)) mismatchedKo.push(key);
-    }
-    expect(missingJa).toEqual([]);
-    expect(missingKo).toEqual([]);
-    expect(mismatchedJa).toEqual([]);
-    expect(mismatchedKo).toEqual([]);
-    expect(Object.keys(ja)).toHaveLength(zh.size);
-    expect(Object.keys(ko)).toHaveLength(zh.size);
+  it.each(Object.entries({ zh, ja, ko }))("%s covers every source string with matching placeholders", (_locale, dictionary) => {
+    const keys = Object.keys(zh);
+    expect(keys.filter(key => !dictionary[key])).toEqual([]);
+    expect(Object.keys(dictionary)).toHaveLength(keys.length);
+    expect(keys.filter(key => placeholders(dictionary[key]) !== placeholders(key))).toEqual([]);
   });
 
   it("lists Japanese and Korean plugin descriptions in the manifest", () => {

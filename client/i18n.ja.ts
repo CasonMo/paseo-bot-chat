@@ -768,6 +768,7 @@ export const ja: Record<string, string> = {
   "Delete MCP server?": "MCP サーバーを削除しますか？",
   "From GitHub or a link": "GitHub またはリンクから",
   "A repository or folder brings in every SKILL.md inside it (up to 30). Importing a skill that's already here updates it.": "リポジトリまたはフォルダ内のすべての SKILL.md を取り込みます（最大 30 件）。既存のスキルをインポートすると更新されます。",
+  '"owner/repo", a GitHub folder or a SKILL.md link': '「owner/repo」、GitHub のフォルダ、または SKILL.md へのリンク',
   "Saved as \"{{id}}\"": "「{{id}}」として保存しました",
   "Lowercase letters, numbers and dashes": "小文字、数字、ハイフン",
   "When to use it": "使うタイミング",

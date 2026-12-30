@@ -80,7 +80,7 @@ Jev follow-ups and pending-todo handoffs: when Jev is enabled on this host, a sa
 
 Requires Paseo 0.19.0 or newer.
 
-From the Paseo plugin registry:
+From the Paseo plugin registry (requires `npm` on the daemon host’s `PATH`):
 
 ```bash
 paseo plugin add casonmo/bot-chat
@@ -97,7 +97,7 @@ paseo plugin install "$PWD"
 paseo plugin reload paseo-bot-chat
 ```
 
-Local edits only need `paseo plugin reload`. Existing `paseo-bots` installations are independent and are not touched. The registry listing is `casonmo/bot-chat`; npm is not used.
+Local edits only need `paseo plugin reload`. Existing `paseo-bots` installations are independent and are not touched.
 
 ## Data
 

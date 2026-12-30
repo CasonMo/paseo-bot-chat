@@ -226,7 +226,7 @@ export interface PromptApp {
   tools: AppRule["tools"];
 }
 
-/** `Gmail`, or with its accounts and limits: `Gmail (accounts: "work" = me@work.com, "personal"; read-only tools)`. */
+/** `Gmail`, or with its accounts and limits: `Gmail (accounts: "work" = user@example.com, "personal"; read-only tools)`. */
 function promptAppName(app: PromptApp): string {
   const notes = [
     app.accounts.length > 1 ? `accounts: ${app.accounts.map((entry) => `"${entry.account}"${entry.name ? ` = ${entry.name}` : ""}`).join(", ")}` : null,

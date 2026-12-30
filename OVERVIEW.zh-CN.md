@@ -40,6 +40,8 @@
 
 ## 安装与配置
 
+从插件目录安装时，Paseo 守护进程需要能在 `PATH` 中找到 `npm`，以便根据仓库中的 `package-lock.json` 安装运行时依赖。
+
 需要 Paseo 0.19.0 或更高版本。Bot 运行在主机上已配置好的 agent 服务商上，例如 Claude Code 或 Codex。定时任务在 daemon 运行期间执行，即使应用已关闭，并支持显式时区。群聊转发和任务历史依赖 Paseo 的 agent 消息来源/合批能力（`sourceAgentId`）、投影的 `agent_message` 行、`wholeTurns` 时间线分页以及持久化的 agent 消息队列。这些协议字段在 0.18.2 中已经存在，但 0.18.2 只会把已接受的消息放在内存队列里：daemon 重启可能留下 pending receipt 却丢失排队消息。`@getpaseo/server@0.19.0` 已经使用 `accept` 加持久化的 `store.enqueue`（派发时调用 `complete`；在 0.21.5/0.21.6 中也再次确认），因此本版本中实现重启安全 handoff 恢复所需的最低宿主版本为 0.19.0。
 
 对于连接的应用，在 Bots 界面打开 Skills & Tools，并在浏览器中登录 Composio。Bots 使用你的个人 Composio 项目及其应用连接。凭据保留在 Paseo 主机上：Bot 通过本地中继访问 Composio，该中继只允许你为每个 Bot 开启的应用和工具。

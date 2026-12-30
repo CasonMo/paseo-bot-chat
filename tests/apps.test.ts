@@ -155,8 +155,8 @@ describe("agent config and prompt", () => {
   });
 
   it("lists an app's accounts by what Composio takes to pick one", () => {
-    const text = appsPrompt([{ name: "Gmail", accounts: [{ account: "work", name: "me@work.com" }, { account: "ca_2", name: null }], tools: "all" }]);
-    expect(text).toContain('You may use: Gmail (accounts: "work" = me@work.com, "ca_2").');
+    const text = appsPrompt([{ name: "Gmail", accounts: [{ account: "work", name: "user@example.com" }, { account: "ca_2", name: null }], tools: "all" }]);
+    expect(text).toContain('You may use: Gmail (accounts: "work" = user@example.com, "ca_2").');
     expect(text).toContain('pass the one to use as "account"');
   });
 
