@@ -3,7 +3,10 @@ import { ScrollView, SettingsAction, SettingsCard, SettingsInput, SettingsRow, S
 import { Platform, Pressable, View } from "react-native";
 import { useState } from "react";
 import type { BotListUi } from "../shared/bot";
-import { GROUP_RELAY_DEFAULT_MAX_DEPTH, GroupRelayMaxDepthSchema } from "../shared/group-chat";
+import {
+  GROUP_RELAY_DEFAULT_MAX_DEPTH, GROUP_RELAY_DEFAULT_MAX_RETURNS, GROUP_RELAY_DEFAULT_MAX_VISITS,
+  GroupRelayLimitSchema, type GroupRelayLimits,
+} from "../shared/group-chat";
 import { ChannelsScreen } from "./ChannelsScreen";
 import { JevRoutingSection, RecommendationsSection } from "./panel/ChannelsSection";
 import { t } from "./i18n";
@@ -14,11 +17,18 @@ import { withAlpha } from "./native";
 const PORTRAITS = ["1", "2", "3"] as const;
 const PORTRAIT_LABELS = ["Portrait 1", "Portrait 2", "Portrait 3"] as const;
 
-function RelayDepthSection({ limit, onSave }: { limit: number; onSave(limit: number): Promise<boolean> }) {
+interface RelayLimitCopy {
+  label: string;
+  description: string;
+  unlimitedSummary: string;
+  summary(limit: number): string;
+}
+
+function RelayLimitField({ limit, copy, onSave }: { limit: number; copy: RelayLimitCopy; onSave(limit: number): Promise<boolean> }) {
   const [draft, setDraft] = useState(String(limit));
   const [saving, setSaving] = useState(false);
   const text = draft.trim();
-  const next = GroupRelayMaxDepthSchema.safeParse(/^[0-9]+$/.test(text) ? Number(text) : undefined);
+  const next = GroupRelayLimitSchema.safeParse(/^[0-9]+$/.test(text) ? Number(text) : undefined);
   const disabled = saving || !next.success || next.data === limit;
   const save = async () => {
     if (disabled || !next.success) return;
@@ -30,23 +40,57 @@ function RelayDepthSection({ limit, onSave }: { limit: number; onSave(limit: num
     }
   };
 
+  return <>
+    <SettingsInput
+      label={copy.label}
+      hint={copy.description}
+      initialValue={String(limit)}
+      disabled={saving}
+      onChangeText={setDraft}
+    />
+    <SettingsAction
+      label={limit === 0 ? copy.unlimitedSummary : copy.summary(limit)}
+      hint={next.success ? undefined : t("Enter a whole number of 0 or more.")}
+      actionLabel={saving ? t("Saving…") : t("Save")}
+      disabled={disabled}
+      onPress={() => void save()}
+    />
+  </>;
+}
+
+function RelayLimitsSection({ settings, onSave }: { settings: Required<GroupRelayLimits>; onSave(patch: GroupRelayLimits): Promise<boolean> }) {
+  const fields: Array<RelayLimitCopy & { key: keyof GroupRelayLimits; limit: number }> = [
+    {
+      key: "relayMaxDepth",
+      limit: settings.relayMaxDepth,
+      label: t("Relay chain depth limit"),
+      description: t("For all group chats on this host. Default: {{count}}. Enter 0 for no depth limit. Other loop protections still apply.", { count: GROUP_RELAY_DEFAULT_MAX_DEPTH }),
+      unlimitedSummary: t("No relay depth limit"),
+      summary: (count) => t("Current relay depth limit: {{count}}", { count }),
+    },
+    {
+      key: "relayMaxReturns",
+      limit: settings.relayMaxReturns,
+      label: t("Relay return limit"),
+      description: t("Replies back to the immediate requester per relay branch. Default: {{count}}. Enter 0 for no return limit. Other loop protections still apply.", { count: GROUP_RELAY_DEFAULT_MAX_RETURNS }),
+      unlimitedSummary: t("No relay return limit"),
+      summary: (count) => t("Current relay return limit: {{count}}", { count }),
+    },
+    {
+      key: "relayMaxVisits",
+      limit: settings.relayMaxVisits,
+      label: t("Per-bot speaking limit"),
+      description: t("Turns per bot in a relay chain. Default: {{count}}. Enter 0 for no per-bot limit. If all three limits are off, bots may keep relaying to each other.", { count: GROUP_RELAY_DEFAULT_MAX_VISITS }),
+      unlimitedSummary: t("No per-bot speaking limit"),
+      summary: (count) => t("Current per-bot speaking limit: {{count}}", { count }),
+    },
+  ];
   return (
     <SettingsSection title={t("Group chats")}>
       <SettingsCard>
-        <SettingsInput
-          label={t("Relay chain depth limit")}
-          hint={t("For all group chats on this host. Default: {{count}}. Enter 0 for no depth limit. Other loop protections still apply.", { count: GROUP_RELAY_DEFAULT_MAX_DEPTH })}
-          initialValue={String(limit)}
-          disabled={saving}
-          onChangeText={setDraft}
-        />
-        <SettingsAction
-          label={limit === 0 ? t("No relay depth limit") : t("Current relay depth limit: {{count}}", { count: limit })}
-          hint={next.success ? undefined : t("Enter a whole number of 0 or more.")}
-          actionLabel={saving ? t("Saving…") : t("Save")}
-          disabled={disabled}
-          onPress={() => void save()}
-        />
+        {fields.map(({ key, limit, ...copy }) => (
+          <RelayLimitField key={`${key}:${limit}`} limit={limit} copy={copy} onSave={(value) => onSave({ [key]: value })} />
+        ))}
       </SettingsCard>
     </SettingsSection>
   );
@@ -57,17 +101,21 @@ export function SettingsView({
   colors,
   ui,
   relayMaxDepth = GROUP_RELAY_DEFAULT_MAX_DEPTH,
+  relayMaxReturns = GROUP_RELAY_DEFAULT_MAX_RETURNS,
+  relayMaxVisits = GROUP_RELAY_DEFAULT_MAX_VISITS,
   bottomInset,
   onChange,
-  onSaveRelayMaxDepth,
+  onSaveRelayLimits,
   onBack,
 }: {
   colors: PluginSurfaceProps["theme"]["colors"];
   ui: BotListUi;
   relayMaxDepth?: number;
+  relayMaxReturns?: number;
+  relayMaxVisits?: number;
   bottomInset: number;
   onChange(patch: Partial<BotListUi>): void;
-  onSaveRelayMaxDepth(limit: number): Promise<boolean>;
+  onSaveRelayLimits(patch: GroupRelayLimits): Promise<boolean>;
   onBack(): void;
 }) {
   const [connectionsOpen, setConnectionsOpen] = useState(false);
@@ -119,7 +167,7 @@ export function SettingsView({
             />
           </SettingsCard>
         </SettingsSection>
-        <RelayDepthSection key={relayMaxDepth} limit={relayMaxDepth} onSave={onSaveRelayMaxDepth} />
+        <RelayLimitsSection settings={{ relayMaxDepth, relayMaxReturns, relayMaxVisits }} onSave={onSaveRelayLimits} />
         <SettingsSection title={t("Sidebar")} info={t("What the bot list shows.")}>
           <SettingsCard>
             <SettingsSwitch label={t("Show archived bots")} hint={t("Keep archived bots in the list.")} value={ui.showArchived} onValueChange={(value) => onChange({ showArchived: value })} />

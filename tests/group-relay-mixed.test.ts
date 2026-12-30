@@ -141,7 +141,7 @@ async function fixture(bots: { id: string; name: string }[]) {
 }
 
 describe("room ask_bot and completion relay chain", () => {
-  it("checks the saved depth before a room ask and preserves a deeper completion receipt", async () => {
+  it.each([undefined, 3, 0])("checks depth before a room ask and the latest return limit (%s) before the receipt", async (returnLimit) => {
     const f = await fixture([
       { id: "bot-lead", name: "Lead" },
       { id: "bot-worker", name: "Worker" },
@@ -151,7 +151,7 @@ describe("room ask_bot and completion relay chain", () => {
     const worker = f.agentIdOf("bot-worker");
     const chain: GroupRelayChain = {
       chain: "human:deep-ask", room: "room-1", source: f.agentIdOf("bot-review"), turn: "prior-turn", target: "bot-lead",
-      depth: 6, returns: 0, visits: { "bot-review": 1 }, last: "bot-review",
+      depth: 6, returns: 2, visits: { "bot-review": 3, "bot-lead": 2, "bot-worker": 3 }, last: "bot-review",
     };
     const text = groupPrompt({ chat: f.values.groupChats![0]!, self: f.built[0]!, bots: f.built, history: [], text: "请检查", peer: "Reviewer" });
     f.setTimeline(lead, [{ turnId: "lead-ask", item: { type: "user_message", text, clientMessageId: relayMessageId(chain) } }]);
@@ -163,8 +163,9 @@ describe("room ask_bot and completion relay chain", () => {
     f.values.relayMaxDepth = 8;
     await ask();
     const sent = f.sent[0]!;
-    expect(parseRelayMessageId(sent.messageId)).toMatchObject({ chain: chain.chain, depth: 7, target: "bot-worker" });
+    expect(parseRelayMessageId(sent.messageId)).toMatchObject({ chain: chain.chain, depth: 7, returns: 2, target: "bot-worker" });
     f.values.relayMaxDepth = 2;
+    f.values.relayMaxReturns = returnLimit;
     f.setTimeline(worker, [
       { turnId: "worker-completion", item: { type: "user_message", text: sent.text, clientMessageId: sent.messageId } },
       { turnId: "worker-completion", item: { type: "assistant_message", text: "已检查" } },
@@ -173,8 +174,13 @@ describe("room ask_bot and completion relay chain", () => {
       agent: { id: worker, metadata: f.agents.get(worker)!.metadata },
       turnId: "worker-completion", outcome: { kind: "completed" },
     }, f.paseo);
-    expect(f.sent).toHaveLength(2);
-    expect(parseRelayMessageId(f.sent[1]!.messageId)).toMatchObject({ chain: chain.chain, depth: 7, target: "bot-lead", returns: 1 });
+    if (returnLimit === undefined) {
+      expect(f.sent).toHaveLength(1);
+      expect(f.appended.at(-1)?.item).toMatchObject({ kind: "group-relay-stop", data: { reason: "returns" } });
+    } else {
+      expect(f.sent).toHaveLength(2);
+      expect(parseRelayMessageId(f.sent[1]!.messageId)).toMatchObject({ chain: chain.chain, depth: 7, target: "bot-lead", returns: 3 });
+    }
     await f.notifications.stop();
   });
 
@@ -240,23 +246,52 @@ describe("room ask_bot and completion relay chain", () => {
     await f.notifications.stop();
   });
 
-  it("blocks ask_bot when the chain limit is reached and records a visible notice", async () => {
+  it.each([undefined, 10, 0])("uses the saved speaking limit for ask_bot and the latest limit (%s) for receipts", async (receiptLimit) => {
     const f = await fixture([
       { id: "bot-lead", name: "Lead" },
       { id: "bot-worker", name: "Worker" },
     ]);
     const lead = f.agentIdOf("bot-lead");
+    const worker = f.agentIdOf("bot-worker");
     const token: GroupRelayChain = {
       chain: "human:room-1:old", room: "room-1", source: "agent-worker", turn: "old-turn", target: "bot-lead",
-      depth: 1, returns: 1, visits: { "bot-lead": 1, "bot-worker": 7 }, last: "bot-worker",
+      depth: 6, returns: 7, visits: { "bot-lead": 6, "bot-worker": 7 }, last: "bot-worker",
     };
+    f.values.relayMaxReturns = 0;
     const prompt = groupPrompt({ chat: f.values.groupChats![0]!, self: f.built[0]!, bots: f.built, history: [], text: "旧请求", peer: "Worker" });
     f.setTimeline(lead, [{ turnId: "lead-turn-x", item: { type: "user_message", text: prompt, clientMessageId: relayMessageId(token), messageId: "provider-x" } }]);
-    await expect(f.askBot.run({ bot: "worker", message: "再来一次", wait: false }, f.caller)).rejects.toThrow(/relay chain limit \(visits\)/);
+    const ask = () => f.askBot.run({ bot: "worker", message: "再来一次", wait: false }, f.caller);
+    await expect(ask()).rejects.toThrow(/relay chain limit \(visits\)/);
     expect(f.sent).toHaveLength(0);
     expect(f.appended.at(-1)).toEqual(expect.objectContaining({
       agentId: lead, item: expect.objectContaining({ kind: "group-relay-stop", data: expect.objectContaining({ reason: "visits", targetName: "Worker" }) }),
     }));
+    f.values.relayMaxVisits = 0;
+    await ask();
+    expect(f.sent).toHaveLength(1);
+    const delivery = f.sent[0]!;
+    expect(parseRelayMessageId(delivery.messageId)).toMatchObject({
+      chain: token.chain, target: "bot-worker", visits: { "bot-lead": 7, "bot-worker": 7 }, returns: 8,
+    });
+    f.values.relayMaxVisits = receiptLimit;
+    f.setTimeline(worker, [
+      { turnId: "worker-turn", item: { type: "user_message", text: delivery.text, clientMessageId: delivery.messageId } },
+      { turnId: "worker-turn", item: { type: "assistant_message", text: "已检查" } },
+    ]);
+    await f.notifications.finished({
+      agent: { id: worker, metadata: f.agents.get(worker)!.metadata },
+      turnId: "worker-turn", outcome: { kind: "completed" },
+    }, f.paseo);
+    if (receiptLimit === undefined) {
+      expect(f.sent).toHaveLength(1);
+      expect(f.appended.at(-1)?.item).toMatchObject({ kind: "group-relay-stop", data: { reason: "visits", targetName: "Lead" } });
+    } else {
+      expect(f.sent).toHaveLength(2);
+      expect(parseRelayMessageId(f.sent[1]!.messageId)).toMatchObject({
+        chain: token.chain, target: "bot-lead", visits: { "bot-lead": 7, "bot-worker": 8 }, returns: 9,
+      });
+    }
+    await f.notifications.stop();
   });
 
   it("shares the per-turn fan-out between ask_bot and explicit @ mentions", async () => {

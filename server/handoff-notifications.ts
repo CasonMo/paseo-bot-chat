@@ -631,7 +631,7 @@ export class HandoffNotifications {
         const chain = usable ?? relayOriginChain({
           chain: `peer:${room.id}:${notice.id}`, room: room.id, agentId: notice.targetId, turn: notice.id, legacy: true,
         });
-        const blocked = relayBlockReason(chain, notice.requesterBotId, values.relayMaxDepth);
+        const blocked = relayBlockReason(chain, notice.requesterBotId, values);
         if (blocked) {
           await publishRelayStop(paseo, notice.requesterId, {
             roomId: room.id, reason: blocked, targetName: requesterBot?.name ?? null, turnKey: `${notice.id}:completion`,

@@ -155,43 +155,76 @@ describe("bot surface settings loading", () => {
   });
 });
 
-describe("relay chain depth settings", () => {
-  it("shows the default and saves only explicit valid or unlimited limits", async () => {
+describe("relay limit settings", () => {
+  it("saves all three relay limits independently or unlimited", async () => {
     const save = vi.fn(async () => true);
-    const screen = (relayMaxDepth?: number) => (
+    const screen = (relayMaxDepth?: number, relayMaxReturns?: number, relayMaxVisits?: number) => (
       <SettingsView
         colors={{ surface0: "#ffffff", surface1: "#eeeeee", surface2: "#dddddd", foreground: "#111111", foregroundMuted: "#666666", accent: "#0000ff", border: "#cccccc" } as never}
         ui={DEFAULT_BOT_LIST_UI}
         relayMaxDepth={relayMaxDepth}
+        relayMaxReturns={relayMaxReturns}
+        relayMaxVisits={relayMaxVisits}
         bottomInset={0}
         onChange={vi.fn()}
-        onSaveRelayMaxDepth={save}
+        onSaveRelayLimits={save}
         onBack={vi.fn()}
       />
     );
     await act(async () => { root = create(screen()); });
     const section = () => root!.root.findByProps({ title: "Group chats" });
-    const field = () => section().findByType("SettingsInput" as never);
-    const action = () => section().findByType("SettingsAction" as never);
-    expect(field().props.initialValue).toBe("6");
-    expect(action().props.disabled).toBe(true);
+    const depths = () => ({ field: section().findAllByType("SettingsInput" as never)[0]!, action: section().findAllByType("SettingsAction" as never)[0]! });
+    const returns = () => ({ field: section().findAllByType("SettingsInput" as never)[1]!, action: section().findAllByType("SettingsAction" as never)[1]! });
+    const visits = () => ({ field: section().findAllByType("SettingsInput" as never)[2]!, action: section().findAllByType("SettingsAction" as never)[2]! });
+    expect(depths().field.props.initialValue).toBe("6");
+    expect(returns().field.props.initialValue).toBe("2");
+    expect(visits().field.props.initialValue).toBe("7");
+    expect([depths().action.props.disabled, returns().action.props.disabled, visits().action.props.disabled]).toEqual([true, true, true]);
 
-    for (const invalid of ["", "-1", "1.5", "1e2", "9007199254740992"]) {
-      await act(async () => { field().props.onChangeText(invalid); });
-      expect(action().props.disabled).toBe(true);
-      await act(async () => { action().props.onPress(); });
+    for (const { field, action } of [depths(), returns(), visits()]) {
+      for (const invalid of ["", "-1", "1.5", "1e2", "9007199254740992"]) {
+        await act(async () => { field.props.onChangeText(invalid); });
+        expect(action.props.disabled).toBe(true);
+        await act(async () => { action.props.onPress(); });
+      }
     }
     expect(save).not.toHaveBeenCalled();
 
     for (const limit of [12, 0]) {
-      await act(async () => { field().props.onChangeText(String(limit)); });
-      expect(action().props.disabled).toBe(false);
-      await act(async () => { action().props.onPress(); });
-      expect(save).toHaveBeenLastCalledWith(limit);
-      await act(async () => { root!.update(screen(limit)); });
-      expect(field().props.initialValue).toBe(String(limit));
-      expect(action().props.disabled).toBe(true);
+      await act(async () => { depths().field.props.onChangeText(String(limit)); });
+      expect(depths().action.props.disabled).toBe(false);
+      expect(returns().action.props.disabled).toBe(true);
+      await act(async () => { depths().action.props.onPress(); });
+      expect(save).toHaveBeenLastCalledWith({ relayMaxDepth: limit });
+      await act(async () => { root!.update(screen(limit, 2)); });
+      expect(depths().field.props.initialValue).toBe(String(limit));
+      expect(depths().action.props.disabled).toBe(true);
     }
-    expect(action().props.label).toBe("No relay depth limit");
+    expect(depths().action.props.label).toBe("No relay depth limit");
+
+    for (const limit of [5, 0]) {
+      await act(async () => { returns().field.props.onChangeText(String(limit)); });
+      expect(returns().action.props.disabled).toBe(false);
+      expect(depths().action.props.disabled).toBe(true);
+      await act(async () => { returns().action.props.onPress(); });
+      expect(save).toHaveBeenLastCalledWith({ relayMaxReturns: limit });
+      await act(async () => { root!.update(screen(0, limit)); });
+      expect(returns().field.props.initialValue).toBe(String(limit));
+      expect(returns().action.props.disabled).toBe(true);
+    }
+    expect(returns().action.props.label).toBe("No relay return limit");
+    expect(depths().action.props.label).toBe("No relay depth limit");
+
+    for (const limit of [20, 0]) {
+      await act(async () => { visits().field.props.onChangeText(String(limit)); });
+      expect(visits().action.props.disabled).toBe(false);
+      await act(async () => { visits().action.props.onPress(); });
+      expect(save).toHaveBeenLastCalledWith({ relayMaxVisits: limit });
+      await act(async () => { root!.update(screen(0, 0, limit)); });
+      expect(visits().field.props.initialValue).toBe(String(limit));
+    }
+    expect(visits().action.props.label).toBe("No per-bot speaking limit");
+    expect(returns().action.props.label).toBe("No relay return limit");
+    expect(depths().action.props.label).toBe("No relay depth limit");
   });
 });

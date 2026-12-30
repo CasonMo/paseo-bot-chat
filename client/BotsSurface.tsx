@@ -730,9 +730,11 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
       colors={colors}
       ui={listUi}
       relayMaxDepth={settings.values.relayMaxDepth}
+      relayMaxReturns={settings.values.relayMaxReturns}
+      relayMaxVisits={settings.values.relayMaxVisits}
       bottomInset={bottomInset}
       onChange={(patch) => updateUi((current) => ({ ...current, ...patch }))}
-      onSaveRelayMaxDepth={(relayMaxDepth) => commit((values) => ({ ...values, relayMaxDepth }))}
+      onSaveRelayLimits={(patch) => commit((values) => ({ ...values, ...patch }))}
       onBack={() => setPreferencesOpen(false)}
     />
   ) : null;

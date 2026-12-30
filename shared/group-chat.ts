@@ -10,11 +10,16 @@ export const GROUP_PEER_MARKER = "【群成员消息】";
 export const GROUP_RELAY_MAX_TARGETS = 3;
 /** Default delegation steps (excluding replies back to the requester) allowed in a chain. */
 export const GROUP_RELAY_DEFAULT_MAX_DEPTH = 6;
-export const GroupRelayMaxDepthSchema = z.number().int().nonnegative();
-/** Replies back to the immediate requester allowed along one chain branch. */
-export const GROUP_RELAY_MAX_RETURNS = 2;
-/** Times one bot may author a turn in a chain branch. */
-export const GROUP_RELAY_MAX_VISITS = 7;
+/** Default replies back to the immediate requester allowed along one chain branch. */
+export const GROUP_RELAY_DEFAULT_MAX_RETURNS = 2;
+export const GROUP_RELAY_DEFAULT_MAX_VISITS = 7;
+
+export const GroupRelayLimitSchema = z.number().int().nonnegative();
+export interface GroupRelayLimits {
+  relayMaxDepth?: number;
+  relayMaxReturns?: number;
+  relayMaxVisits?: number;
+}
 
 /**
  * The bounded relay chain carried by the message id of each relayed prompt.
@@ -22,8 +27,8 @@ export const GROUP_RELAY_MAX_VISITS = 7;
  * asked, and `visits` counts turns each bot authored. Carrying the state on each
  * message keeps it per delivery instead of per agent and survives restarts
  * because Paseo stores the message id beside the prompt. Combined with the
- * per-turn fan-out cap (which includes room ask_bot calls), every branch is
- * bounded in length, revisits and width.
+ * per-turn fan-out cap (which includes room ask_bot calls), it enforces the
+ * configured limits on each branch.
  */
 export interface GroupRelayChain {
   /** Origin identity: one user-started turn and its relay branch. */
@@ -48,9 +53,9 @@ export const GroupRelayChainSchema = z.object({
   source: z.string().max(200),
   turn: z.string().max(200),
   target: z.string().max(200),
-  depth: z.number().int().nonnegative(),
-  returns: z.number().int().min(0).max(GROUP_RELAY_MAX_RETURNS),
-  visits: z.record(z.string().max(200), z.number().int().min(0).max(GROUP_RELAY_MAX_VISITS)),
+  depth: GroupRelayLimitSchema,
+  returns: GroupRelayLimitSchema,
+  visits: z.record(z.string().max(200), GroupRelayLimitSchema),
   last: z.string().max(200),
   receipt: z.string().min(1).max(64).optional(),
 });
@@ -109,16 +114,20 @@ export function relayOriginChain(input: { chain: string; room: string; agentId: 
 export type GroupRelayStopReason = "fanout" | "depth" | "returns" | "visits" | "takeover";
 
 /** Why a mention was not relayed, or null when it may be. */
-export function relayBlockReason(chain: GroupRelayChain, targetBotId: string, maxDepth = GROUP_RELAY_DEFAULT_MAX_DEPTH): GroupRelayStopReason | null {
-  if ((chain.visits[targetBotId] ?? 0) >= GROUP_RELAY_MAX_VISITS) return "visits";
+export function relayBlockReason(chain: GroupRelayChain, targetBotId: string, {
+  relayMaxDepth = GROUP_RELAY_DEFAULT_MAX_DEPTH,
+  relayMaxReturns = GROUP_RELAY_DEFAULT_MAX_RETURNS,
+  relayMaxVisits = GROUP_RELAY_DEFAULT_MAX_VISITS,
+}: GroupRelayLimits = {}): GroupRelayStopReason | null {
+  if (relayMaxVisits > 0 && (chain.visits[targetBotId] ?? 0) >= relayMaxVisits) return "visits";
   const isReturn = chain.last === targetBotId;
-  if (isReturn && chain.returns >= GROUP_RELAY_MAX_RETURNS) return "returns";
-  if (!isReturn && maxDepth > 0 && chain.depth >= maxDepth) return "depth";
+  if (isReturn && relayMaxReturns > 0 && chain.returns >= relayMaxReturns) return "returns";
+  if (!isReturn && relayMaxDepth > 0 && chain.depth >= relayMaxDepth) return "depth";
   return null;
 }
 
-export function relayTargetAllowed(chain: GroupRelayChain, targetBotId: string, maxDepth?: number): boolean {
-  return relayBlockReason(chain, targetBotId, maxDepth) === null;
+export function relayTargetAllowed(chain: GroupRelayChain, targetBotId: string, limits?: GroupRelayLimits): boolean {
+  return relayBlockReason(chain, targetBotId, limits) === null;
 }
 
 /** The state handed to the next member in the chain. */
@@ -127,8 +136,8 @@ export function relayChainStep(chain: GroupRelayChain, input: { source: string; 
   return {
     chain: chain.chain, room: chain.room, source: input.source, turn: input.turn, target: input.target,
     depth: Math.min(Number.MAX_SAFE_INTEGER, chain.depth + (isReturn ? 0 : 1)),
-    returns: chain.returns + (isReturn ? 1 : 0),
-    visits: { ...chain.visits, [input.authorBotId]: (chain.visits[input.authorBotId] ?? 0) + 1 },
+    returns: Math.min(Number.MAX_SAFE_INTEGER, chain.returns + (isReturn ? 1 : 0)),
+    visits: { ...chain.visits, [input.authorBotId]: Math.min(Number.MAX_SAFE_INTEGER, (chain.visits[input.authorBotId] ?? 0) + 1) },
     last: input.authorBotId,
   };
 }
@@ -140,10 +149,10 @@ const STOP_REASON_RANK: Record<GroupRelayStopReason, number> = { visits: 4, fano
  * every source chain allows it; the most restrictive refusal wins so the
  * visible reason is deterministic.
  */
-export function relayBlockReasonAny(chains: readonly GroupRelayChain[], targetBotId: string, maxDepth?: number): GroupRelayStopReason | null {
+export function relayBlockReasonAny(chains: readonly GroupRelayChain[], targetBotId: string, limits?: GroupRelayLimits): GroupRelayStopReason | null {
   let reason: GroupRelayStopReason | null = null;
   for (const chain of chains) {
-    const next = relayBlockReason(chain, targetBotId, maxDepth);
+    const next = relayBlockReason(chain, targetBotId, limits);
     if (next && (!reason || STOP_REASON_RANK[next] > STOP_REASON_RANK[reason])) reason = next;
   }
   return reason;

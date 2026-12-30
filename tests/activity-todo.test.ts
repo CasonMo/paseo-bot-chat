@@ -231,6 +231,7 @@ describe("turn.after Jev pending-todo dispatch", () => {
     await saveJevKey(KEY);
     await setJevMode("jev");
     const harness = makeHarness();
+    harness.values.relayMaxReturns = 0;
     const fetchImpl = vi.fn(async () => todoAnswer("needs_action", 0.9, "option_1", 0.5));
     globalThis.fetch = fetchImpl as never;
 

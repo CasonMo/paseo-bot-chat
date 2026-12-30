@@ -7,7 +7,7 @@ import { PASEO_MCP_NAME, PASEO_TOOLS_PROMPT } from "./paseo-tools";
 import { renderPlaybooks } from "./playbooks";
 import { MAX_MESSAGE_BOOKMARKS, MessageBookmarkSchema } from "./bookmarks";
 import { MAX_READ_MARKS } from "./unread";
-import { GroupRelayMaxDepthSchema } from "./group-chat";
+import { GroupRelayLimitSchema } from "./group-chat";
 
 /**
  * Agent label carrying the bot id. Chats are found by filtering on it.
@@ -375,7 +375,9 @@ export const botSettings = defineSettings({
     presets: z.array(PresetSchema).optional(),
     groups: z.array(BotGroupSchema).optional(),
     groupChats: z.array(GroupChatSchema).optional(),
-    relayMaxDepth: GroupRelayMaxDepthSchema.optional(),
+    relayMaxDepth: GroupRelayLimitSchema.optional(),
+    relayMaxReturns: GroupRelayLimitSchema.optional(),
+    relayMaxVisits: GroupRelayLimitSchema.optional(),
     /** Message references belong to this host and never travel in bot/team exports. */
     bookmarks: z.array(MessageBookmarkSchema).max(MAX_MESSAGE_BOOKMARKS).optional(),
     /** Per-chat read markers for the unread badge; host-scoped like bookmarks. */

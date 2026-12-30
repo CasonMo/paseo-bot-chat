@@ -148,14 +148,36 @@ describe("settings schema", () => {
     expect(botSettings.schema.parse({ bots }).bots).toHaveLength(BOT_TEMPLATES.length);
   });
 
-  it("persists custom and unlimited relay depth and rejects invalid input", () => {
+  it("persists relay limits independently and rejects invalid input", () => {
     expect(botSettings.schema.parse({}).relayMaxDepth).toBeUndefined();
+    expect(botSettings.schema.parse({}).relayMaxReturns).toBeUndefined();
     for (const relayMaxDepth of [0, 2, 12]) {
       const saved = JSON.stringify(botSettings.schema.parse({ relayMaxDepth }));
-      expect(botSettings.schema.parse(JSON.parse(saved)).relayMaxDepth).toBe(relayMaxDepth);
+      expect(botSettings.schema.parse(JSON.parse(saved))).toMatchObject({ relayMaxDepth });
     }
-    for (const relayMaxDepth of [null, "0", -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
-      expect(botSettings.schema.safeParse({ relayMaxDepth }).success).toBe(false);
+    for (const relayMaxReturns of [0, 1, 12]) {
+      const saved = JSON.stringify(botSettings.schema.parse({ relayMaxReturns }));
+      expect(botSettings.schema.parse(JSON.parse(saved))).toMatchObject({ relayMaxReturns });
+    }
+    expect(botSettings.schema.parse({ relayMaxDepth: 0, relayMaxReturns: 0 })).toMatchObject({ relayMaxDepth: 0, relayMaxReturns: 0 });
+    expect(botSettings.schema.parse({ relayMaxDepth: 0, relayMaxReturns: 3 })).toMatchObject({ relayMaxDepth: 0, relayMaxReturns: 3 });
+    for (const key of ["relayMaxDepth", "relayMaxReturns"]) {
+      for (const value of [null, "0", -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+        expect(botSettings.schema.safeParse({ [key]: value }).success).toBe(false);
+      }
+    }
+  });
+
+  it("persists custom and unlimited per-bot speaking limits independently", () => {
+    const legacy = botSettings.schema.parse({ relayMaxDepth: 0, relayMaxReturns: 0 });
+    expect(legacy.relayMaxVisits).toBeUndefined();
+    for (const relayMaxVisits of [0, 7, 12, 100]) {
+      const limits = { relayMaxDepth: 0, relayMaxReturns: 0, relayMaxVisits };
+      const saved = JSON.stringify(botSettings.schema.parse(limits));
+      expect(botSettings.schema.parse(JSON.parse(saved))).toMatchObject(limits);
+    }
+    for (const relayMaxVisits of [-1, 7.5, Number.MAX_SAFE_INTEGER + 1, Infinity, "10"]) {
+      expect(botSettings.schema.safeParse({ ...legacy, relayMaxVisits }).success).toBe(false);
     }
   });
 });

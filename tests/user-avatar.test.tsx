@@ -49,7 +49,7 @@ describe("user avatar", () => {
 
   it("offers a persistent selection in global settings", async () => {
     const onChange = vi.fn();
-    await act(async () => { root = create(<SettingsView colors={{} as never} ui={DEFAULT_BOT_LIST_UI} bottomInset={0} onChange={onChange} onSaveRelayMaxDepth={async () => true} onBack={() => {}} />); });
+    await act(async () => { root = create(<SettingsView colors={{} as never} ui={DEFAULT_BOT_LIST_UI} bottomInset={0} onChange={onChange} onSaveRelayLimits={async () => true} onBack={() => {}} />); });
     const choices = root!.root.findAll((node) => node.props.accessibilityRole === "button" && String(node.props.accessibilityLabel).startsWith("Portrait "));
     expect(choices.map((node) => node.props.accessibilityLabel)).toEqual(["Portrait 1", "Portrait 2", "Portrait 3"]);
     expect(choices.map((node) => node.props.accessibilityState.selected)).toEqual([true, false, false]);

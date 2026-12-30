@@ -139,8 +139,13 @@ describe("group relay chain", () => {
     expect(next.visits["bot-review"]).toBe(7);
     expect(parseRelayMessageId(relayMessageId(next))).toEqual(next);
     expect(relayBlockReason(next, "bot-review")).toBe("visits");
-    expect(relayBlockReason(next, "bot-review", 0)).toBe("visits");
-    expect(relayBlockReason({ ...next, returns: 2, visits: {} }, "bot-review", 0)).toBe("returns");
+    expect(relayBlockReason(next, "bot-review", { relayMaxVisits: 10 })).toBeNull();
+    expect(relayBlockReason(next, "bot-review", { relayMaxVisits: 0 })).toBeNull();
+    expect(relayBlockReason(next, "bot-review", { relayMaxDepth: 0 })).toBe("visits");
+    expect(relayBlockReason({ ...next, returns: 2, visits: {} }, "bot-review", { relayMaxDepth: 0 })).toBe("returns");
+    expect(relayBlockReason({ ...next, returns: 2, visits: {} }, "bot-review", { relayMaxReturns: 0 })).toBeNull();
+    expect(relayBlockReason(next, "bot-review", { relayMaxReturns: 0 })).toBe("visits");
+    expect(relayBlockReason({ ...next, depth: 6 }, "bot-other", { relayMaxReturns: 0 })).toBe("depth");
   });
 
   it("delivers the real multi-role delegation chain and stops at the return limit with visible feedback", async () => {
@@ -265,6 +270,7 @@ describe("group relay chain", () => {
     const others = Array.from({ length: 5 }, (_, index) => ({ id: `bot-b${index + 1}`, name: `B${index + 1}` }));
     const h = await harness({ roomId: "room-fanout-one", bots: [{ id: "bot-lead", name: "Lead" }, ...others] });
     h.values.relayMaxDepth = 0;
+    h.values.relayMaxReturns = 0;
     const lead = h.agentIdOf("bot-lead");
     h.deliver(lead, "t1", "@B1 @B2 @B3 @B4 @B5 都看");
     await h.end(lead, "t1");
@@ -272,6 +278,59 @@ describe("group relay chain", () => {
     expect(h.notices.at(-1)).toEqual(expect.objectContaining({
       item: expect.objectContaining({ data: expect.objectContaining({ reason: "fanout", targetName: null }) }),
     }));
+  });
+
+  it.each([
+    { limit: undefined, visits: undefined, sent: 3, stop: "returns" },
+    { limit: 1, visits: undefined, sent: 2, stop: "returns" },
+    { limit: 3, visits: undefined, sent: 4, stop: "returns" },
+    { limit: 0, visits: undefined, sent: 13, stop: "visits" },
+    { limit: 0, visits: 10, sent: 19, stop: "visits" },
+    { limit: 0, visits: 0, sent: 65, stop: null },
+  ])("limits returns to $limit and visits to $visits with depth unlimited", async ({ limit, visits, sent, stop }) => {
+    const h = await harness({ roomId: "room-returns", bots: [{ id: "bot-ann", name: "Ann" }, { id: "bot-ben", name: "Ben" }] });
+    h.values.relayMaxDepth = 0;
+    h.values.relayMaxReturns = limit;
+    h.values.relayMaxVisits = visits;
+    const ann = h.agentIdOf("bot-ann");
+    const mention = (agentId: string) => agentId === ann ? "@Ben ping" : "@Ann ping";
+    h.deliver(ann, "t1", "@Ben ping");
+    await h.end(ann, "t1");
+    const turns = stop === null ? sent - 1 : sent;
+    for (let step = 1; step <= turns; step++) {
+      expect(h.sent).toHaveLength(step);
+      const current = h.sent.at(-1)!.agentId;
+      const turnId = `turn-${step + 1}`;
+      h.deliverSent(current, turnId, mention(current));
+      await h.end(current, turnId);
+    }
+    const chains = h.sent.map(({ messageId }) => parseRelayMessageId(messageId)!);
+    expect(chains.map(({ returns: count }) => count)).toEqual(Array.from({ length: sent }, (_, index) => index));
+    expect(chains.every(({ depth }) => depth === 1)).toBe(true);
+    expect(new Set(chains.map(({ chain }) => chain)).size).toBe(1);
+    expect(h.notices).toHaveLength(stop ? 1 : 0);
+    if (stop) {
+      expect(h.notices.at(-1)).toEqual(expect.objectContaining({
+        item: expect.objectContaining({ kind: "group-relay-stop", data: expect.objectContaining({ reason: stop }) }),
+      }));
+    }
+    if (visits === 0) {
+      expect(chains.at(-1)!.visits["bot-ann"]).toBe(33);
+      h.values.relayMaxVisits = 7;
+      const current = h.sent.at(-1)!.agentId;
+      h.deliverSent(current, "turn-after-restoring-visits", mention(current));
+      await h.end(current, "turn-after-restoring-visits");
+      expect(h.sent).toHaveLength(sent);
+      expect(h.notices.at(-1)?.item).toMatchObject({ kind: "group-relay-stop", data: { reason: "visits" } });
+    }
+    if (limit !== 0) {
+      h.values.relayMaxReturns = 0;
+      const current = h.sent.at(-1)!.agentId;
+      h.deliverSent(current, "turn-after-settings-change", mention(current));
+      await h.end(current, "turn-after-settings-change");
+      expect(h.sent).toHaveLength(sent + 1);
+      expect(parseRelayMessageId(h.sent.at(-1)!.messageId)?.returns).toBe(sent);
+    }
   });
 
   it("reads a late turn by id across paginated turns instead of forwarding a newer turn", async () => {

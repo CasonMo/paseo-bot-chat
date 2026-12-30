@@ -20,19 +20,17 @@ import {
 import { relayStopMessage } from "../client/chat/stream/relay-stop-text";
 
 describe("relay stop messages", () => {
-  it("describes the per-chain speaking limit and the shared per-turn dispatch budget", () => {
-    const visits = relayStopMessage("visits", "Ben");
-    expect(visits).toContain("at most 7 times per relay chain");
-    expect(visits).toContain("Send a new message or @Ben");
+  it("describes the shared per-turn dispatch budget", () => {
     const fanout = relayStopMessage("fanout", null);
     expect(fanout).toContain("at most 3 members");
     expect(fanout).not.toMatch(/mention/i);
   });
 
-  it("points depth stops to the group chats setting and a new chain", () => {
-    const depth = relayStopMessage("depth", "Ben");
-    expect(depth).toContain("Bot Chat settings → Group chats");
-    expect(depth).toContain("send a new message to start a new chain");
+  it.each(["depth", "returns", "visits"] as const)("points %s stops to the group chats setting and a new chain", (reason) => {
+    const notice = relayStopMessage(reason, "Ben");
+    expect(notice).toContain("Relay to Ben stopped");
+    expect(notice).toContain("Bot Chat settings → Group chats");
+    expect(notice).toContain("send a new message to start a new chain");
   });
 });
 

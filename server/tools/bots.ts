@@ -197,7 +197,7 @@ export const askBot = defineTool({
         ? turnRelayChains({ roomId: room.room.id, botId: bot.id, agentId: caller.agentId, turn: turnKey, entries: latest.entries })
         : null;
       const sources = chains ?? [relayOriginChain({ chain: `peer:${room.room.id}:${turnKey}`, room: room.room.id, agentId: caller.agentId, turn: turnKey, legacy: true })];
-      const blocked = relayBlockReasonAny(sources, target.id, room.values.relayMaxDepth);
+      const blocked = relayBlockReasonAny(sources, target.id, room.values);
       if (blocked) {
         await publishRelayStop(paseo, caller.agentId, { roomId: room.room.id, reason: blocked, targetName: target.name, turnKey });
         throw new Error(`This room request would exceed the relay chain limit (${blocked}). Ask the user to start a new request.`);
