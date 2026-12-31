@@ -29,7 +29,7 @@ export function GroupChatSection({ colors, tokens, bots, groupChats, openGroupCh
           accessibilityState={{ expanded: !collapsed }}
           onPress={onToggleGroupChats}
           {...header.hoverProps}
-          style={[{ minHeight: 28, flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 4, paddingLeft: 8, paddingVertical: 4 }, noSelect]}
+          style={[{ minHeight: touch ? 44 : 28, flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 4, paddingLeft: 8, paddingVertical: 4 }, noSelect]}
         >
           <Icon name="MessagesSquare" size={12} color={colors.foregroundMuted} />
           <Text style={{ fontSize: ui(12), fontWeight: "600", color: colors.foregroundMuted }}>{t("Group chats")}</Text>
@@ -42,9 +42,10 @@ export function GroupChatSection({ colors, tokens, bots, groupChats, openGroupCh
           {...tooltip(t("Import context"), "bottom")}
           onPress={onImportAgents}
           {...importer.hoverProps}
-          style={{ width: 28, height: 28, alignItems: "center", justifyContent: "center", borderRadius: 6, backgroundColor: importer.hovered ? colors.surface1 : "transparent" }}
+          style={touch ? { minHeight: 44, paddingHorizontal: 8, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4, borderRadius: 6, backgroundColor: importer.hovered ? tokens.surfaceSidebarHover : "transparent" } : { width: 28, height: 28, alignItems: "center", justifyContent: "center", borderRadius: 6, backgroundColor: importer.hovered ? tokens.surfaceSidebarHover : "transparent" }}
         >
           <Icon name="Download" size={14} color={importer.hovered ? colors.foreground : colors.foregroundMuted} />
+          {touch ? <Text style={{ fontSize: ui(12), color: colors.foregroundMuted }}>{t("Import")}</Text> : null}
         </Pressable>
         <Pressable
           accessibilityRole="button"
@@ -52,9 +53,10 @@ export function GroupChatSection({ colors, tokens, bots, groupChats, openGroupCh
           {...tooltip(t("New room"), "bottom")}
           onPress={onNewGroupChat}
           {...plus.hoverProps}
-          style={{ width: 28, height: 28, alignItems: "center", justifyContent: "center", borderRadius: 6, backgroundColor: plus.hovered ? colors.surface1 : "transparent" }}
+          style={touch ? { minHeight: 44, paddingHorizontal: 8, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4, borderRadius: 6, backgroundColor: plus.hovered ? tokens.surfaceSidebarHover : "transparent" } : { width: 28, height: 28, alignItems: "center", justifyContent: "center", borderRadius: 6, backgroundColor: plus.hovered ? tokens.surfaceSidebarHover : "transparent" }}
         >
           <Icon name="Plus" size={14} color={plus.hovered ? colors.foreground : colors.foregroundMuted} />
+          {touch ? <Text style={{ fontSize: ui(12), color: colors.foregroundMuted }}>{t("New room")}</Text> : null}
         </Pressable>
       </View>
       {collapsed ? null : groupChats.length === 0 ? (
@@ -62,7 +64,7 @@ export function GroupChatSection({ colors, tokens, bots, groupChats, openGroupCh
           accessibilityRole="button"
           accessibilityLabel={t("New room")}
           onPress={onNewGroupChat}
-          style={({ pressed }) => ({ minHeight: 36, marginBottom: 2, paddingVertical: 8, paddingHorizontal: 8, borderRadius: 8, flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: pressed ? colors.surface2 : "transparent" })}
+          style={({ pressed }) => ({ minHeight: touch ? 44 : 36, marginBottom: 2, paddingVertical: 8, paddingHorizontal: 8, borderRadius: 8, flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: pressed ? colors.surface2 : "transparent" })}
         >
           {({ pressed }) => (
             <>
@@ -108,7 +110,7 @@ export function GroupChatSection({ colors, tokens, bots, groupChats, openGroupCh
                       onMenu={(anchor, source) => onGroupThreadMenu(chat, thread, anchor, source)}
                     />
                   ))}
-                  <NewChatGhostRow colors={colors} tokens={tokens} label={t("New topic")} indent={40} selected={false} onPress={() => onNewGroupThread(chat.id)} />
+                  <NewChatGhostRow colors={colors} tokens={tokens} label={t("New topic")} indent={40} selected={false} touch={touch} onPress={() => onNewGroupThread(chat.id)} />
                 </>
               ) : null}
             </View>
@@ -142,7 +144,7 @@ function GroupChatRow({ colors, tokens, chat, bots, running, unreadCount, touch,
           flexDirection: "row",
           alignItems: "center",
           gap: 8,
-          backgroundColor: selected ? tokens.surfaceSidebarSelected : hovered ? colors.surface1 : "transparent",
+          backgroundColor: selected ? tokens.surfaceSidebarSelected : hovered ? tokens.surfaceSidebarHover : "transparent",
         },
         noSelect,
       ]}
@@ -157,7 +159,7 @@ function GroupChatRow({ colors, tokens, chat, bots, running, unreadCount, touch,
       />
       <View pointerEvents="none" style={{ position: "relative", width: 30, height: 30, flexShrink: 0 }}>
         <GroupChatAvatar colors={colors} groupChat={chat} bots={bots} size={30} borderColor={selected ? colors.accent : colors.border} />
-        {running ? <StatusBadge colors={colors} tokens={tokens} bucket="running" backdrop={selected ? tokens.surfaceSidebarSelected : hovered ? colors.surface1 : tokens.surfaceSidebar} /> : null}
+        {running ? <StatusBadge colors={colors} tokens={tokens} bucket="running" backdrop={selected ? tokens.surfaceSidebarSelected : hovered ? tokens.surfaceSidebarHover : tokens.surfaceSidebar} /> : null}
       </View>
       <View pointerEvents="none" style={{ flex: 1, minWidth: 0 }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
@@ -176,8 +178,8 @@ function GroupChatRow({ colors, tokens, chat, bots, running, unreadCount, touch,
           accessibilityLabel={expanded ? t("Hide topics") : t("Show topics")}
           accessibilityState={{ expanded }}
           onPress={onToggleTopics}
-          hitSlop={6}
-          style={({ pressed }) => ({ width: 24, height: 24, borderRadius: 6, alignItems: "center", justifyContent: "center", backgroundColor: pressed ? colors.surface2 : "transparent" })}
+          hitSlop={12}
+          style={({ pressed }) => ({ width: touch ? 36 : 24, height: touch ? 44 : 24, borderRadius: 6, alignItems: "center", justifyContent: "center", backgroundColor: pressed ? colors.surface2 : "transparent" })}
         >
           <Icon name={expanded ? "ChevronDown" : "ChevronRight"} size={14} color={colors.foregroundMuted} />
         </Pressable>
@@ -206,7 +208,7 @@ function GroupThreadRow({ colors, tokens, title, running, unread, touch, selecte
           flexDirection: "row",
           alignItems: "center",
           gap: 6,
-          backgroundColor: selected ? tokens.surfaceSidebarSelected : hovered ? colors.surface1 : "transparent",
+          backgroundColor: selected ? tokens.surfaceSidebarSelected : hovered ? tokens.surfaceSidebarHover : "transparent",
           borderLeftWidth: 2,
           borderLeftColor: selected ? colors.accent : "transparent",
         },

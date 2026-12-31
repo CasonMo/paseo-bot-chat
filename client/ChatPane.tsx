@@ -206,6 +206,11 @@ function Header({ colors, bot, title, subtitle, teamBadge, hostBadge, compact, p
               <Text numberOfLines={1} style={{ fontSize: ui(10), letterSpacing: 0.2, color: colors.accent }}>{teamBadge}</Text>
             </View>
           ) : null}
+          {hostBadge ? (
+            <Text numberOfLines={1} style={{ minWidth: 0, flexShrink: 1, fontSize: ui(11), color: colors.foregroundMuted }}>
+              {hostBadge}
+            </Text>
+          ) : null}
         </View>
         {onFind ? <HeaderButton colors={colors} compact icon="Search" label={t("Find in chat")} onPress={onFind} /> : null}
         <View ref={menuButton} collapsable={false}>

@@ -284,7 +284,7 @@ export function ImportAgentsDialog({
           </SettingsCard>
         </SettingsSection>
 
-        <SettingsSection title={t("Agents")} info={t("Pick up to {{count}} conversations to summarize. No per-source bots or topics are created; a new room gets one main topic.", { count: MAX_SOURCES })}>
+        <SettingsSection title={t("Agents")} info={t("Pick up to {{count}} conversations to summarize. No per-source bots or topics are created; a new room gets one main topic.", { count: MAX_SOURCES })} trailing={<Text style={{ fontSize: ui(12), color: colors.foregroundMuted }}>{t("{{selected}}/{{max}} selected", { selected: selected.size, max: MAX_SOURCES })}</Text>}>
           {agentCount === 0 && !loading ? <Text style={{ padding: 12, fontSize: ui(14), color: colors.foregroundMuted }}>{t("No agents in this project.")}</Text> : null}
           {projectWorkspaces.map((workspace) => {
             const entries = byWorkspace.get(workspace.id) ?? [];
@@ -298,6 +298,7 @@ export function ImportAgentsDialog({
                       label={agent.title?.trim() || agent.id}
                       hint={`${agent.provider} · ${agent.status} · ${new Date(agent.updatedAt).toLocaleString()}`}
                       value={selected.has(agent.id)}
+                      disabled={selected.size >= MAX_SOURCES && !selected.has(agent.id)}
                       onValueChange={(on) => toggle(agent.id, on)}
                     />
                   ))}
@@ -314,6 +315,7 @@ export function ImportAgentsDialog({
                     label={agent.title?.trim() || agent.id}
                     hint={`${agent.provider} · ${agent.status} · ${new Date(agent.updatedAt).toLocaleString()}`}
                     value={selected.has(agent.id)}
+                    disabled={selected.size >= MAX_SOURCES && !selected.has(agent.id)}
                     onValueChange={(on) => toggle(agent.id, on)}
                   />
                 ))}

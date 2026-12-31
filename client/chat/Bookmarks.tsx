@@ -1,9 +1,11 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Modal, SettingsAction, SettingsCard, SettingsInput, SettingsRow, SettingsSection, useToast } from "@getpaseo/plugin/client/ui";
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { View } from "react-native";
 import { bookmarkKey, setMessageBookmark, type MessageBookmark } from "../../shared/bookmarks";
 import { errorText } from "../native";
 import { useBotSettings } from "../useBotSettings";
+import { Button } from "../panel/controls";
 import { t } from "../i18n";
 
 type Colors = PluginTheme["colors"];
@@ -28,7 +30,7 @@ export function useMessageBookmarks(botId: string, hostId: string, chatId: strin
   return { bookmarks, savedRows, ready: settings.status === "ready", change };
 }
 
-export function BookmarksSheet({ botName, bookmarks, onOpen, onRemove, onClose }: { colors: Colors; botName: string; bookmarks: readonly MessageBookmark[]; onOpen(bookmark: MessageBookmark): void; onRemove(bookmark: MessageBookmark): void; onClose(): void }) {
+export function BookmarksSheet({ colors, botName, bookmarks, onOpen, onRemove, onClose }: { colors: Colors; botName: string; bookmarks: readonly MessageBookmark[]; onOpen(bookmark: MessageBookmark): void; onRemove(bookmark: MessageBookmark): void; onClose(): void }) {
   const [query, setQuery] = useState("");
   const [limit, setLimit] = useState(50);
   useEffect(() => setLimit(50), [query]);
@@ -40,10 +42,16 @@ export function BookmarksSheet({ botName, bookmarks, onOpen, onRemove, onClose }
         <SettingsCard>
           {bookmarks.length ? <SettingsInput label={t("Find saved chats")} initialValue={query} onChangeText={setQuery} placeholder={t("Chat title or author")} /> : null}
           {!shown.length ? <SettingsRow label={search ? t("No matches") : t("No saved messages")} hint={search ? t("No saved messages match this search.") : t("Use the bookmark icon beneath a message to save it here.")} /> : null}
-          {shown.slice(0, limit).map((entry) => <Fragment key={bookmarkKey(entry)}>
-            <SettingsAction label={entry.chatTitle || t("Untitled chat")} hint={t("{{author}} · {{time}}", { author: entry.role === "user" ? t("Your message") : t("{{name}}’s reply", { name: botName }), time: entry.messageAt ? new Date(entry.messageAt).toLocaleString() : t("Message {{number}}", { number: entry.rowKey.slice(1) }) })} actionLabel={t("Open")} onPress={() => onOpen(entry)} />
-            <SettingsAction label={t("Bookmark")} hint={t("Saved from {{name}}", { name: entry.chatTitle || t("Untitled chat") })} actionLabel={t("Remove")} onPress={() => onRemove(entry)} />
-          </Fragment>)}
+          {shown.slice(0, limit).map((entry) => <SettingsRow
+            key={bookmarkKey(entry)}
+            label={entry.chatTitle || t("Untitled chat")}
+            hint={t("{{author}} · {{time}}", { author: entry.role === "user" ? t("Your message") : t("{{name}}’s reply", { name: botName }), time: entry.messageAt ? new Date(entry.messageAt).toLocaleString() : t("Message {{number}}", { number: entry.rowKey.slice(1) }) })}
+          >
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+              <Button colors={colors} variant="ghost" size="xs" label={t("Open")} onPress={() => onOpen(entry)} />
+              <Button colors={colors} variant="ghost" size="xs" label={t("Remove")} onPress={() => onRemove(entry)} />
+            </View>
+          </SettingsRow>)}
           {shown.length > limit ? <SettingsAction label={t("{{count}} more saved messages", { count: shown.length - limit })} actionLabel={t("Show more")} onPress={() => setLimit((value) => value + 50)} /> : null}
         </SettingsCard>
       </SettingsSection>

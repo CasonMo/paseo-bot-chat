@@ -79,9 +79,40 @@ export function contextMenuProps(onOpen: (anchor: LayoutRectangle) => void): obj
 
 // This plugin typechecks without the DOM library. Declare only what this module uses.
 const dom = globalThis as unknown as {
-  addEventListener?: (type: "keydown", listener: (event: { key: string; stopPropagation(): void }) => void, capture?: boolean) => void;
+  addEventListener?: (type: "keydown", listener: (event: { key: string; stopPropagation(): void; preventDefault?(): void }) => void, capture?: boolean) => void;
   removeEventListener?: (type: "keydown", listener: (event: { key: string; stopPropagation(): void }) => void, capture?: boolean) => void;
 };
+
+function selectable(entry: MenuEntry): entry is Exclude<MenuEntry, { kind: "separator" }> {
+  return entry.kind !== "separator" && !entry.disabled;
+}
+
+/** The first row the keyboard can land on (separators and disabled rows are skipped). */
+export function firstMenuEntry(entries: MenuEntry[]): number {
+  const index = entries.findIndex(selectable);
+  return index < 0 ? 0 : index;
+}
+
+/** Moves the keyboard highlight one selectable row forward or backward, wrapping around. */
+export function stepMenuEntry(entries: MenuEntry[], from: number, delta: number): number {
+  for (let step = 1; step <= entries.length; step++) {
+    const index = ((from + delta * step) % entries.length + entries.length) % entries.length;
+    if (selectable(entries[index]!)) return index;
+  }
+  return from;
+}
+
+/** Runs a row's action; one with a pendingLabel keeps the menu open until its promise settles. */
+export function runMenuEntry(entry: Exclude<MenuEntry, { kind: "separator" }>, onPending: (pending: boolean) => void, onClose: () => void): void {
+  const result = entry.onSelect();
+  if (entry.pendingLabel && result && typeof (result as Promise<void>).then === "function") {
+    onPending(true);
+    void (result as Promise<void>).finally(() => {
+      onPending(false);
+      onClose();
+    });
+  } else onClose();
+}
 
 export function MenuProvider({ colors, compact, children }: { colors: Colors; compact: boolean; children: ReactNode }) {
   const [spec, setSpec] = useState<MenuSpec | null>(null);
@@ -132,6 +163,29 @@ export function MenuProvider({ colors, compact, children }: { colors: Colors; co
 function Popover({ colors, spec, origin, onClose }: { colors: Colors; spec: MenuSpec; origin: LayoutRectangle; onClose(): void }) {
   const tokens = nativeTokens(colors);
   const [height, setHeight] = useState(0);
+  const [active, setActive] = useState(() => firstMenuEntry(spec.entries));
+  const [pendingIndex, setPendingIndex] = useState<number | null>(null);
+  useEffect(() => setActive(firstMenuEntry(spec.entries)), [spec]);
+  useEffect(() => {
+    if (Platform.OS !== "web" || !dom.addEventListener) return;
+    const onKey = (event: { key: string; stopPropagation(): void; preventDefault?(): void }) => {
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault?.();
+        setActive((current) => stepMenuEntry(spec.entries, current, event.key === "ArrowDown" ? 1 : -1));
+        return;
+      }
+      if (event.key === "Enter") {
+        const index = active;
+        const entry = spec.entries[index];
+        if (entry && selectable(entry)) {
+          event.preventDefault?.();
+          runMenuEntry(entry, (pending) => setPendingIndex(pending ? index : null), onClose);
+        }
+      }
+    };
+    dom.addEventListener("keydown", onKey);
+    return () => dom.removeEventListener?.("keydown", onKey);
+  }, [spec, active, onClose]);
   const width = spec.width ?? 220;
   const anchor = { ...spec.anchor, x: spec.anchor.x - origin.x, y: spec.anchor.y - origin.y };
   const rawLeft = spec.align === "end" ? anchor.x + anchor.width - width : anchor.x;
@@ -162,13 +216,13 @@ function Popover({ colors, spec, origin, onClose }: { colors: Colors; spec: Menu
           elevation: 8,
         }}
       >
-        <Entries colors={colors} entries={spec.entries} compact={false} onClose={onClose} />
+        <Entries colors={colors} entries={spec.entries} compact={false} activeIndex={active} pendingIndex={pendingIndex} onClose={onClose} />
       </View>
     </View>
   );
 }
 
-function Entries({ colors, entries, compact, onClose }: { colors: Colors; entries: MenuEntry[]; compact: boolean; onClose(): void }) {
+function Entries({ colors, entries, compact, activeIndex, pendingIndex, onClose }: { colors: Colors; entries: MenuEntry[]; compact: boolean; activeIndex?: number; pendingIndex?: number | null; onClose(): void }) {
   const tokens = nativeTokens(colors);
   return (
     <>
@@ -176,27 +230,19 @@ function Entries({ colors, entries, compact, onClose }: { colors: Colors; entrie
         entry.kind === "separator" ? (
           <View key={`sep-${index}`} style={{ height: 1, marginVertical: 4, backgroundColor: tokens.borderAccent }} />
         ) : (
-          <MenuRow key={`${entry.label}-${index}`} colors={colors} entry={entry} compact={compact} onClose={onClose} />
+          <MenuRow key={`${entry.label}-${index}`} colors={colors} entry={entry} compact={compact} active={index === activeIndex} pending={pendingIndex === index} onClose={onClose} />
         ),
       )}
     </>
   );
 }
 
-function MenuRow({ colors, entry, compact, onClose }: { colors: Colors; entry: Exclude<MenuEntry, { kind: "separator" }>; compact: boolean; onClose(): void }) {
+function MenuRow({ colors, entry, compact, active = false, pending: externalPending = false, onClose }: { colors: Colors; entry: Exclude<MenuEntry, { kind: "separator" }>; compact: boolean; active?: boolean; pending?: boolean; onClose(): void }) {
   const { hovered, hoverProps } = useHover();
-  const [pending, setPending] = useState(false);
+  const [localPending, setLocalPending] = useState(false);
+  const pending = localPending || externalPending;
   const tint = entry.destructive ? colors.statusDanger : colors.foreground;
-  const select = () => {
-    const result = entry.onSelect();
-    if (entry.pendingLabel && result && typeof (result as Promise<void>).then === "function") {
-      setPending(true);
-      void (result as Promise<void>).finally(() => {
-        setPending(false);
-        onClose();
-      });
-    } else onClose();
-  };
+  const select = () => runMenuEntry(entry, setLocalPending, onClose);
   return (
     <Pressable
       accessibilityRole="menuitem"
@@ -216,7 +262,7 @@ function MenuRow({ colors, entry, compact, onClose }: { colors: Colors; entry: E
         borderWidth: 1,
         borderColor: "transparent",
         borderRadius: 6,
-        backgroundColor: hovered || pressed ? colors.surface2 : "transparent",
+        backgroundColor: hovered || pressed || active ? colors.surface2 : "transparent",
         opacity: entry.disabled ? 0.5 : 1,
       })}
     >

@@ -7,7 +7,7 @@ import { skillImportRpc, skillWriteRpc } from "../../shared/rpc";
 import { parseSkillFrontmatter, parseSkillSource, sanitizeSkillName, scanSkillText, skillMarkdown } from "../../shared/skills";
 import { Alert, Button, FormTextArea, InputField, SheetActions, SheetFooter, TextAreaField } from "../panel/controls";
 import { code, codeLine, ui } from "../typography";
-import { errorText, MONO_FONT, MONO_PROPS } from "../native";
+import { confirmDialog, errorText, MONO_FONT, MONO_PROPS } from "../native";
 import { t } from "../i18n";
 
 type Colors = PluginTheme["colors"];
@@ -48,7 +48,7 @@ export function ImportSkillsSheet({ colors, onClose, onImported }: { colors: Col
       const { skills } = await importSkills({ source: source.trim() });
       onImported(skills);
     } catch (caught) {
-      setError(`Couldn't import: ${errorText(caught)}`);
+      setError(t("Couldn't import: {{error}}", { error: errorText(caught) }));
     } finally {
       setBusy(false);
     }
@@ -80,7 +80,7 @@ export function NewSkillSheet({ colors, taken, onClose, onCreated }: { colors: C
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const id = name.trim() ? sanitizeSkillName(name) : "";
-  const nameError = id && taken.includes(id) ? `"${id}" is already in the library` : null;
+  const nameError = id && taken.includes(id) ? t("\"{{id}}\" is already in the library", { id }) : null;
   const nameHint = id && id !== name.trim() ? t("Saved as \"{{id}}\"", { id }) : t("Lowercase letters, numbers and dashes");
   const canCreate = !!id && !nameError && !!description.trim() && !!body.trim();
 
@@ -91,7 +91,7 @@ export function NewSkillSheet({ colors, taken, onClose, onCreated }: { colors: C
       const saved = await write({ id, text: skillMarkdown(id, description, body) });
       onCreated({ id, description: saved.description, source: "", reviewedSha: saved.sha });
     } catch (caught) {
-      setError(`Couldn't save: ${errorText(caught)}`);
+      setError(t("Couldn't save: {{error}}", { error: errorText(caught) }));
       setBusy(false);
     }
   };
@@ -115,6 +115,7 @@ export function NewSkillSheet({ colors, taken, onClose, onCreated }: { colors: C
           </SettingsCard>
         </View>
         <ErrorLine colors={colors} text={error} />
+        {!canCreate ? <Text style={{ fontSize: ui(12), color: colors.foregroundMuted, marginLeft: 4, marginBottom: 8 }}>{t("Add a name, when to use it and the instructions to create the skill.")}</Text> : null}
         <SheetFooter>
           <Button colors={colors} size="md" label={t("Cancel")} disabled={busy} onPress={onClose} style={{ flex: 1 }} />
           <Button colors={colors} size="md" variant="default" label={t("Create skill")} loading={busy} disabled={!canCreate} onPress={() => void create()} style={{ flex: 1 }} />
@@ -134,6 +135,11 @@ export function EditSkillSheet({ colors, id, saved, onClose, onSaved }: { colors
   const meta = parseSkillFrontmatter(draft);
   const warning = !meta.description ? t("Add a description: line to the frontmatter so bots know when to use it") : meta.name && meta.name !== id ? t("The name in the frontmatter should be \"{{id}}\"", { id }) : null;
 
+  const close = async () => {
+    if (changed && !(await confirmDialog({ title: t("Discard changes"), message: t("Discard your changes to {{name}}?", { name: id }), confirmLabel: t("Discard"), destructive: true }))) return;
+    onClose();
+  };
+
   const save = async () => {
     setBusy(true);
     setError(null);
@@ -141,13 +147,13 @@ export function EditSkillSheet({ colors, id, saved, onClose, onSaved }: { colors
       const result = await write({ id, text: draft });
       onSaved(result.description, result.sha);
     } catch (caught) {
-      setError(`Couldn't save: ${errorText(caught)}`);
+      setError(t("Couldn't save: {{error}}", { error: errorText(caught) }));
       setBusy(false);
     }
   };
 
   return (
-    <Modal title={`${id} · SKILL.md`} open onOpenChange={(open) => !open && !busy && onClose()}>
+    <Modal title={`${id} · SKILL.md`} open onOpenChange={(open) => !open && !busy && void close()}>
       <Modal.Content>
         <FormTextArea colors={colors} monospace accessibilityLabel="SKILL.md" value={draft} onChangeText={setDraft} autoCapitalize="none" autoCorrect={false} minHeight={360} />
         {error ? <ErrorLine colors={colors} text={error} /> : <ErrorLine colors={colors} text={warning} tone="warning" />}

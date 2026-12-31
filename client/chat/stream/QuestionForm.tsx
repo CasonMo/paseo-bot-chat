@@ -3,8 +3,9 @@ import type { PaseoAgentPermissionResponse } from "../../paseo";
 import { Icon, TextInput } from "@getpaseo/plugin/client/ui";
 import { useMemo, useState } from "react";
 import { Pressable, Text, View, type TextStyle } from "react-native";
-import { nativeTokens } from "../../native";
+import { nativeTokens, placeholderColor } from "../../native";
 import { ui } from "../../typography";
+import { t } from "../../i18n";
 import {
   areQuestionsAnswered,
   buildQuestionFormAnswers,
@@ -36,6 +37,7 @@ export function QuestionFormCard({ colors, input, compact, isResponding, onRespo
   const [activeIndex, setActiveIndex] = useState(0);
   const [respondingAction, setRespondingAction] = useState<"submit" | "dismiss" | null>(null);
   const [dismissHovered, setDismissHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
 
   if (!questions) return null;
 
@@ -45,7 +47,7 @@ export function QuestionFormCard({ colors, input, compact, isResponding, onRespo
   const activeAnswered = isQuestionAnswered(question, index, selections, otherTexts);
   const isLast = index === questions.length - 1;
   const primaryDisabled = isResponding || (isLast ? !allAnswered : !activeAnswered);
-  const primaryLabel = isLast ? "Submit" : "Next";
+  const primaryLabel = isLast ? t("Submit") : t("Next");
   const dismissLabel = resolveDismissLabel(questions);
   const selected = selections[index] ?? new Set<number>();
   const otherText = otherTexts[index] ?? "";
@@ -103,7 +105,7 @@ export function QuestionFormCard({ colors, input, compact, isResponding, onRespo
     submit();
   };
 
-  const placeholder = question.placeholder ?? (question.options.length === 0 ? "Type your answer..." : "Other...");
+  const placeholder = question.placeholder ?? (question.options.length === 0 ? t("Type your answer...") : t("Other..."));
 
   return (
     <View style={{ padding: 12, borderRadius: 8, borderWidth: 1, gap: 12, backgroundColor: colors.surface1, borderColor: colors.border }}>
@@ -113,6 +115,7 @@ export function QuestionFormCard({ colors, input, compact, isResponding, onRespo
             <NavButton
               key={`${entry.header}-${entryIndex}`}
               colors={colors}
+              compact={compact}
               label={entry.header}
               total={questions.length}
               index={entryIndex}
@@ -149,9 +152,11 @@ export function QuestionFormCard({ colors, input, compact, isResponding, onRespo
             accessibilityLabel={question.question}
             value={otherText}
             onChangeText={setOther}
+            onFocus={() => setFocused(true)}
+            onBlur={() => setFocused(false)}
             onSubmitEditing={primary}
             placeholder={placeholder}
-            placeholderTextColor={colors.foregroundMuted}
+            placeholderTextColor={placeholderColor(colors)}
             editable={!isResponding}
             blurOnSubmit={false}
             style={{
@@ -160,7 +165,7 @@ export function QuestionFormCard({ colors, input, compact, isResponding, onRespo
               paddingHorizontal: 12,
               paddingVertical: 12,
               fontSize: ui(14),
-              borderColor: otherText.length > 0 ? tokens.borderAccent : colors.border,
+              borderColor: focused ? colors.accent : otherText.length > 0 ? tokens.borderAccent : colors.border,
               color: colors.foreground,
               backgroundColor: colors.surface2,
               ...(isWeb ? ({ outlineStyle: "none", outlineWidth: 0 } as unknown as TextStyle) : {}),
@@ -177,6 +182,8 @@ export function QuestionFormCard({ colors, input, compact, isResponding, onRespo
           onHoverIn={() => setDismissHovered(true)}
           onHoverOut={() => setDismissHovered(false)}
           style={({ pressed }) => ({
+            minHeight: compact ? 44 : undefined,
+            justifyContent: "center",
             paddingVertical: 8,
             paddingHorizontal: 12,
             borderRadius: 6,
@@ -203,6 +210,8 @@ export function QuestionFormCard({ colors, input, compact, isResponding, onRespo
           onPress={primary}
           disabled={primaryDisabled}
           style={({ pressed }) => ({
+            minHeight: compact ? 44 : undefined,
+            justifyContent: "center",
             paddingVertical: 8,
             paddingHorizontal: 12,
             borderRadius: 6,
@@ -227,12 +236,12 @@ export function QuestionFormCard({ colors, input, compact, isResponding, onRespo
   );
 }
 
-function NavButton({ colors, label, index, total, active, answered, disabled, onPress }: { colors: Colors; label: string; index: number; total: number; active: boolean; answered: boolean; disabled: boolean; onPress(): void }) {
+function NavButton({ colors, compact, label, index, total, active, answered, disabled, onPress }: { colors: Colors; compact: boolean; label: string; index: number; total: number; active: boolean; answered: boolean; disabled: boolean; onPress(): void }) {
   const [hovered, setHovered] = useState(false);
   return (
     <Pressable
       accessibilityRole="tab"
-      accessibilityLabel={`Question ${index + 1} of ${total}`}
+      accessibilityLabel={t("Question {{index}} of {{total}}", { index: index + 1, total })}
       accessibilityState={{ selected: active }}
       onPress={onPress}
       disabled={disabled}
@@ -242,7 +251,7 @@ function NavButton({ colors, label, index, total, active, answered, disabled, on
         flexDirection: "row",
         alignItems: "center",
         gap: 4,
-        minHeight: 28,
+        minHeight: compact ? 44 : 28,
         paddingHorizontal: 8,
         paddingVertical: 4,
         borderRadius: 6,

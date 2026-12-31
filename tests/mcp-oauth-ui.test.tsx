@@ -13,7 +13,7 @@ vi.mock("@getpaseo/plugin/client", () => ({
 vi.mock("@getpaseo/plugin/client/ui", () => ({
   SettingsAction: "SettingsAction", SettingsCard: "SettingsCard", SettingsInput: "SettingsInput", SettingsRow: "SettingsRow", SettingsSection: "SettingsSection", copyText: rpc.copy,
 }));
-vi.mock("../client/native", () => ({ errorText: (error: unknown) => error instanceof Error ? error.message : String(error) }));
+vi.mock("../client/native", () => ({ confirmDialog: async () => true, errorText: (error: unknown) => error instanceof Error ? error.message : String(error) }));
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const disconnected: McpOAuthStatus = { connected: false, clientId: null, hasClientSecret: false, error: null, redirectUrl: "http://127.0.0.1:1234/callback", login: null };

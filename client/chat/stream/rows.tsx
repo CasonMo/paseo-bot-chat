@@ -13,7 +13,7 @@ import { AttachmentPill } from "../../AttachmentPill";
 import { Avatar } from "../../Avatar";
 import { UserAvatar } from "../../UserAvatar";
 import { Markdown } from "../../Markdown";
-import { CONTENT_MAX_WIDTH, nativeTokens } from "../../native";
+import { CONTENT_MAX_WIDTH, nativeTokens, withAlpha } from "../../native";
 import { canSpeak } from "../../speech";
 import { scrollIntoView } from "../../web";
 import { content, contentLine, ui } from "../../typography";
@@ -149,10 +149,11 @@ function ForeignPluginCard({ colors, row }: { colors: Colors; row: Extract<Strea
 function MessageActions({ row, context }: { row: Extract<StreamRow, { kind: "user" | "assistant" }>; context: RowContext }) {
   const saved = context.bookmarkedRows?.has(row.key) ?? false;
   const hasText = row.text.trim().length > 0;
+  const compact = context.compact;
   return <>
-    {hasText ? <CopyButton colors={context.colors} getContent={() => row.text} label={t("Copy message")} style={{ alignSelf: "center", marginLeft: -4 }} /> : null}
-    {context.quoteMessage && hasText && row.text.length <= 64_000 ? <MessageAction colors={context.colors} icon="Reply" label={t("Quote in reply")} onPress={() => context.quoteMessage?.(row)} /> : null}
-    {context.bookmarkMessage ? <MessageAction colors={context.colors} icon={saved ? "BookmarkCheck" : "Bookmark"} label={saved ? t("Remove bookmark") : t("Save message")} active={saved} onPress={() => context.bookmarkMessage?.(row, !saved)} /> : null}
+    {hasText ? <CopyButton colors={context.colors} compact={compact} getContent={() => row.text} label={t("Copy message")} style={{ alignSelf: "center", marginLeft: compact ? 0 : -4 }} /> : null}
+    {context.quoteMessage && hasText && row.text.length <= 64_000 ? <MessageAction colors={context.colors} compact={compact} icon="Reply" label={t("Quote in reply")} onPress={() => context.quoteMessage?.(row)} /> : null}
+    {context.bookmarkMessage ? <MessageAction colors={context.colors} compact={compact} icon={saved ? "BookmarkCheck" : "Bookmark"} label={saved ? t("Remove bookmark") : t("Save message")} active={saved} onPress={() => context.bookmarkMessage?.(row, !saved)} /> : null}
   </>;
 }
 
@@ -176,7 +177,7 @@ const UserMessage = memo(function UserMessage({ colors, compact, text, cardReply
       <HoverArea onHover={setHovered} style={{ flex: 1, minWidth: 0, maxWidth: "88%", alignItems: "flex-end", cursor: "auto" }}>
         <View
           style={{
-            backgroundColor: nativeTokens(colors).surfaceSidebarSelected,
+            backgroundColor: nativeTokens(colors).surface3,
             borderRadius: 14,
             paddingHorizontal: 14,
             paddingVertical: 12,
@@ -214,7 +215,7 @@ const UserMessage = memo(function UserMessage({ colors, compact, text, cardReply
           {cardReply ? <Pressable accessibilityRole="button" accessibilityLabel={showOriginal ? t("Show readable answer") : t("Show original response")} accessibilityState={{ expanded: showOriginal }} aria-expanded={showOriginal} onPress={() => setShowOriginal((value) => !value)} style={{ alignSelf: "flex-start", flexDirection: "row", alignItems: "center", gap: 5, paddingTop: 12, minHeight: 36 }}><Icon name={showOriginal ? "ChevronUp" : "Code"} size={13} color={colors.foregroundMuted} /><Text style={{ color: colors.foregroundMuted, fontSize: ui(12) }}>{showOriginal ? t("Show readable answer") : t("Show original response")}</Text></Pressable> : null}
         </View>
         {hasText || actions ? (
-          <View pointerEvents={showTrailing ? "auto" : "none"} style={{ alignSelf: "flex-end", flexDirection: "row", alignItems: "center", height: 24, gap: 8, marginTop: 8, opacity: showTrailing ? 1 : 0 }}>
+          <View pointerEvents={showTrailing ? "auto" : "none"} style={{ alignSelf: "flex-end", flexDirection: "row", alignItems: "center", height: compact ? 44 : 24, gap: compact ? 0 : 8, marginTop: 8, opacity: showTrailing ? 1 : 0 }}>
             <Text style={{ color: colors.foregroundMuted, fontSize: METADATA_SIZE }}>{formatMessageTimestamp(new Date(timestamp))}</Text>
             {actions}
           </View>
@@ -338,6 +339,7 @@ const ToolCallRow = memo(function ToolCallRow({ colors, compact, cwd, name, stat
         label={presentation.displayName}
         secondaryLabel={presentation.summary}
         icon={presentation.icon}
+        compact={compact}
         isExpanded={!compact && expanded}
         onToggle={presentation.canOpenDetails ? toggle : undefined}
         renderDetails={presentation.canOpenDetails && !compact ? renderDetails : undefined}
@@ -433,7 +435,7 @@ function TaskListRow({ colors, task }: { colors: Colors; task: TaskEntry }) {
   const text = running && task.activeForm ? task.activeForm : task.text;
   return (
     <View accessibilityLabel={text} style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-      <Icon name={completed ? "CircleCheck" : running ? "CircleDot" : "Circle"} size={16} color={running ? tokens.statusDotRunning : tokens.foregroundExtraMuted} />
+      <Icon name={completed ? "CircleCheck" : running ? "CircleDot" : "Circle"} size={16} color={running ? tokens.statusTextRunning : tokens.foregroundExtraMuted} />
       <Text
         numberOfLines={1}
         style={{
@@ -453,20 +455,19 @@ function TaskListRow({ colors, task }: { colors: Colors; task: TaskEntry }) {
 
 // ---------------------------------------------------------------- notices
 
-const NOTIFICATION_STYLES = {
-  info: { background: "rgba(147, 197, 253, 0.1)", icon: "Info", tint: "#93c5fd" },
-  warning: { background: "rgba(245, 158, 11, 0.1)", icon: "TriangleAlert", tint: "#f59e0b" },
-  error: { background: "rgba(239, 68, 68, 0.1)", icon: "CircleX", tint: "" },
-} as const;
-
 const Notification = memo(function Notification({ colors, level, message }: { colors: Colors; level: "info" | "warning" | "error"; message: string }) {
-  const style = NOTIFICATION_STYLES[level];
+  const style =
+    level === "warning"
+      ? { background: withAlpha(colors.statusWarning, 0.12), icon: "TriangleAlert", tint: colors.statusWarning }
+      : level === "error"
+        ? { background: withAlpha(colors.statusDanger, 0.12), icon: "CircleX", tint: colors.statusDanger }
+        : { background: withAlpha(colors.accent, 0.1), icon: "Info", tint: colors.accent };
   return (
     <View style={{ borderRadius: 6, overflow: "hidden", backgroundColor: style.background }}>
       <View style={{ paddingHorizontal: 12, paddingVertical: 10 }}>
         <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
           <View style={{ flexShrink: 0, height: 20, justifyContent: "center" }}>
-            <Icon name={style.icon} size={16} color={style.tint || colors.statusDanger} />
+            <Icon name={style.icon} size={16} color={style.tint} />
           </View>
           <View style={{ flex: 1 }}>
             <Text selectable style={{ color: colors.foreground, fontSize: ui(14), lineHeight: 20 }}>
@@ -492,7 +493,7 @@ const CompactionMarker = memo(function CompactionMarker({ colors, status, trigge
     <View style={{ flexDirection: "row", alignItems: "center", paddingVertical: 12, paddingHorizontal: 16, gap: 8 }}>
       <View style={{ flex: 1, height: 1, backgroundColor: colors.border }} />
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-        {status === "loading" ? <Spinner color="#a1a1aa" /> : <Icon name="Scissors" size={12} color="#a1a1aa" />}
+        {status === "loading" ? <Spinner color={colors.foregroundMuted} /> : <Icon name="Scissors" size={12} color={colors.foregroundMuted} />}
         <Text style={{ fontSize: METADATA_SIZE, color: colors.foregroundMuted }}>{compactionLabel(status, trigger, preTokens)}</Text>
       </View>
       <View style={{ flex: 1, height: 1, backgroundColor: colors.border }} />
@@ -512,7 +513,7 @@ function TurnFooterRow({ children }: { children: ReactNode }) {
 }
 
 /** Paseo's AssistantTurnFooter: copy, then "Worked for 2m 12s", swapping to the end time on hover or tap. */
-export const CompletedTurnFooter = memo(function CompletedTurnFooter({ colors, footer, voice }: { colors: Colors; footer: TurnFooterInfo; voice?: string | null }) {
+export const CompletedTurnFooter = memo(function CompletedTurnFooter({ colors, footer, voice, compact = false }: { colors: Colors; footer: TurnFooterInfo; voice?: string | null; compact?: boolean }) {
   const [hovered, setHovered] = useState(false);
   const [revealed, setRevealed] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -521,9 +522,9 @@ export const CompletedTurnFooter = memo(function CompletedTurnFooter({ colors, f
   const timestampLabel = footer.completedAt !== null ? formatMessageTimestamp(new Date(footer.completedAt)) : "";
   const primary = durationLabel || timestampLabel;
   const canSwap = Boolean(durationLabel && timestampLabel);
-  const showTimestamp = canSwap && (isWeb ? hovered : revealed);
+  const showTimestamp = canSwap && (hovered || revealed);
   const press = () => {
-    if (isWeb || !canSwap) return;
+    if (!canSwap) return;
     if (timer.current) clearTimeout(timer.current);
     setRevealed((value) => !value);
     timer.current = setTimeout(() => {
@@ -535,7 +536,7 @@ export const CompletedTurnFooter = memo(function CompletedTurnFooter({ colors, f
   return (
     <TurnFooterRow>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-        {canSpeak && voice !== undefined && footer.copy ? <SpeakButton colors={colors} text={footer.copy} voice={voice} /> : null}
+        {canSpeak && voice !== undefined && footer.copy ? <SpeakButton colors={colors} compact={compact} text={footer.copy} voice={voice} /> : null}
         {primary ? (
           <Pressable
             onPress={press}

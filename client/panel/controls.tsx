@@ -2,7 +2,7 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon, TextInput } from "@getpaseo/plugin/client/ui";
 import { useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, Platform, Pressable, Text, View, useWindowDimensions, type LayoutRectangle, type StyleProp, type TextInputProps, type ViewStyle } from "react-native";
-import { MONO_FONT, MONO_PROPS, nativeTokens, useHover, withAlpha } from "../native";
+import { MONO_FONT, MONO_PROPS, nativeTokens, placeholderColor, useHover, withAlpha } from "../native";
 import { fieldStateStyle, multilineStyle } from "../theme";
 import { code, ui } from "../typography";
 import { measureAnchor } from "../ui/Menu";
@@ -21,7 +21,9 @@ const isWeb = Platform.OS === "web";
 
 /** Paseo's compact form factor (unistyles xs/sm: under 720 wide) when the caller doesn't know. */
 export function useCompact(compact?: boolean): boolean {
-  const { width } = useWindowDimensions();
+  // Tests mock react-native without useWindowDimensions; the real app always provides it.
+  const measure = useWindowDimensions as (() => { width: number }) | undefined;
+  const width = typeof measure === "function" ? measure().width : 1200;
   return compact ?? width < 720;
 }
 
@@ -52,6 +54,8 @@ export function Button({
 }) {
   const tokens = nativeTokens(colors);
   const { hovered, hoverProps } = useHover();
+  const compact = useCompact();
+  const resolvedSize = compact && size !== "md" ? "md" : size ?? "sm";
   const inactive = disabled || loading;
   const fill = variant === "default" ? colors.accent : variant === "secondary" ? tokens.surface3 : "transparent";
   const border = variant === "default" ? colors.accent : variant === "secondary" ? tokens.surface3 : variant === "outline" ? tokens.borderAccent : "transparent";
@@ -73,16 +77,16 @@ export function Button({
           borderWidth: 1,
           borderColor: border,
           backgroundColor: fill,
-          minHeight: size === "md" ? 44 : size === "sm" ? 32 : 28,
-          paddingHorizontal: size === "md" ? 16 : 12,
-          borderRadius: size === "md" ? 16 : 12,
+          minHeight: resolvedSize === "md" ? 44 : resolvedSize === "sm" ? 32 : 28,
+          paddingHorizontal: resolvedSize === "md" ? 16 : 12,
+          borderRadius: resolvedSize === "md" ? 16 : 12,
           opacity: inactive ? 0.5 : pressed ? 0.85 : 1,
         },
         style,
       ]}
     >
-      {loading ? <ActivityIndicator size="small" color={tint} /> : icon ? <Icon name={icon} size={size === "md" ? 16 : 14} color={tint} /> : null}
-      <Text numberOfLines={1} style={{ fontSize: ui(size === "xs" ? 12 : 14), color: tint }}>
+      {loading ? <ActivityIndicator size="small" color={tint} /> : icon ? <Icon name={icon} size={resolvedSize === "md" ? 16 : 14} color={tint} /> : null}
+      <Text numberOfLines={1} style={{ fontSize: ui(resolvedSize === "xs" ? 12 : 14), color: tint }}>
         {label}
       </Text>
     </Pressable>
@@ -123,7 +127,7 @@ export function FormTextArea({ colors, minHeight = 96, monospace, onFocus, onBlu
         {...(monospace ? MONO_PROPS : {})}
         editable={editable}
         multiline
-        placeholderTextColor={colors.foregroundMuted}
+        placeholderTextColor={placeholderColor(colors)}
         onFocus={(event) => {
           setFocused(true);
           onFocus?.(event);
@@ -190,7 +194,7 @@ export function InputField({ colors, label, hint, error, initialValue, monospace
           {...(monospace ? MONO_PROPS : {})}
           defaultValue={initialValue}
           editable={!disabled}
-          placeholderTextColor={colors.foregroundMuted}
+          placeholderTextColor={placeholderColor(colors)}
           onFocus={(event) => {
             setFocused(true);
             onFocus?.(event);
@@ -255,7 +259,7 @@ export function SearchField({ colors, value, onChangeText, placeholder }: { colo
         onFocus={() => setFocused(true)}
         onBlur={() => setFocused(false)}
         placeholder={placeholder}
-        placeholderTextColor={colors.foregroundMuted}
+        placeholderTextColor={placeholderColor(colors)}
         selectionColor={colors.foreground}
         autoCapitalize="none"
         autoCorrect={false}
@@ -263,7 +267,7 @@ export function SearchField({ colors, value, onChangeText, placeholder }: { colo
         style={{ flex: 1, minWidth: 0, padding: 0, height: 20, fontSize: ui(14), color: colors.foreground, outlineWidth: 0 }}
       />
       {value.length > 0 ? (
-        <Pressable accessibilityRole="button" accessibilityLabel={t("Clear search")} {...tooltip(t("Clear search"))} hitSlop={8} onPress={() => onChangeText("")}>
+        <Pressable accessibilityRole="button" accessibilityLabel={t("Clear search")} {...tooltip(t("Clear search"))} hitSlop={12} onPress={() => onChangeText("")}>
           <Icon name="X" size={14} color={colors.foregroundMuted} />
         </Pressable>
       ) : null}
@@ -276,7 +280,7 @@ export function SearchField({ colors, value, onChangeText, placeholder }: { colo
 /** Paseo's Alert at size sm: 1px tinted border, transparent fill, 14pt icon, muted body. */
 export function Alert({ colors, variant = "default", title, description, actionLabel, onAction }: { colors: Colors; variant?: "default" | "warning" | "error"; title?: string; description?: string | string[]; actionLabel?: string; onAction?(): void }) {
   const tokens = nativeTokens(colors);
-  const accent = variant === "warning" ? tokens.statusDotWarning : variant === "error" ? tokens.statusDotDanger : null;
+  const accent = variant === "warning" ? tokens.statusTextWarning : variant === "error" ? tokens.statusTextDanger : null;
   const icon = variant === "warning" ? "AlertTriangle" : variant === "error" ? "CircleX" : null;
   const lines = description === undefined ? [] : Array.isArray(description) ? description : [description];
   const body = lines.map((line, index) => (
@@ -305,7 +309,7 @@ export type BadgeVariant = "running" | "success" | "warning" | "error" | "muted"
 /** Paseo's StatusBadge: surface3 pill, or the status tint (12% light / 16% dark) with the status text. */
 export function StatusBadge({ colors, label, variant = "muted" }: { colors: Colors; label: string; variant?: BadgeVariant }) {
   const tokens = nativeTokens(colors);
-  const status = variant === "running" ? tokens.statusDotRunning : variant === "success" ? tokens.statusDotSuccess : variant === "warning" ? tokens.statusDotWarning : variant === "error" ? tokens.statusDotDanger : null;
+  const status = variant === "running" ? tokens.statusTextRunning : variant === "success" ? tokens.statusTextSuccess : variant === "warning" ? tokens.statusTextWarning : variant === "error" ? tokens.statusTextDanger : null;
   return (
     <View
       style={{
@@ -478,7 +482,7 @@ export function KebabButton({ colors, label, onOpen }: { colors: Colors; label: 
       accessibilityRole="button"
       accessibilityLabel={label}
       {...tooltip(label)}
-      hitSlop={8}
+      hitSlop={12}
       onPressIn={(event) => event.stopPropagation()}
       onPress={() => void measureAnchor(ref).then((anchor) => anchor && onOpen(anchor))}
       {...hoverProps}
@@ -499,10 +503,10 @@ export function SectionLink({ colors, label, icon = "Plus", onPress }: { colors:
       ref={ref}
       accessibilityRole="button"
       accessibilityLabel={label}
-      hitSlop={8}
+      hitSlop={12}
       onPress={() => void measureAnchor(ref).then(onPress)}
       {...hoverProps}
-      style={{ flexDirection: "row", alignItems: "center", gap: 4 }}
+      style={{ flexDirection: "row", alignItems: "center", gap: 4, paddingVertical: 10, marginVertical: -10 }}
     >
       <Icon name={icon} size={12} color={tint} />
       <Text style={{ fontSize: ui(12), color: tint }}>{label}</Text>
@@ -513,6 +517,6 @@ export function SectionLink({ colors, label, icon = "Plus", onPress }: { colors:
 /** Muted 12pt text for a section header's trailing slot (counters, totals). */
 export function SectionMeta({ colors, text, tone }: { colors: Colors; text: string; tone?: "warning" | "danger" }) {
   const tokens = nativeTokens(colors);
-  const color = tone === "danger" ? tokens.statusDotDanger : tone === "warning" ? tokens.statusDotWarning : colors.foregroundMuted;
+  const color = tone === "danger" ? tokens.statusTextDanger : tone === "warning" ? tokens.statusTextWarning : colors.foregroundMuted;
   return <Text style={{ fontSize: ui(12), color }}>{text}</Text>;
 }

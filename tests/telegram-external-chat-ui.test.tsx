@@ -36,6 +36,7 @@ vi.mock("@getpaseo/plugin/client", () => ({
 
 vi.mock("@getpaseo/plugin/client/ui", () => ({
   ScrollView: "ScrollView",
+  Icon: "Icon",
   SettingsAction: "SettingsAction",
   SettingsCard: "SettingsCard",
   SettingsInput: "SettingsInput",

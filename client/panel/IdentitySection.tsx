@@ -24,7 +24,18 @@ export function IdentitySection({ colors, bot, onPatch }: PanelProps) {
   };
   const [sheet, setSheet] = useState(false);
   const [nameEmpty, setNameEmpty] = useState(!bot.name.trim());
+  const [nameBlurred, setNameBlurred] = useState(false);
   const length = bot.description.length;
+  const initial = useRef(JSON.stringify(bot));
+  const [saved, setSaved] = useState(false);
+  useEffect(() => {
+    const current = JSON.stringify(bot);
+    if (current === initial.current) return;
+    initial.current = current;
+    setSaved(true);
+    const timer = setTimeout(() => setSaved(false), 1500);
+    return () => clearTimeout(timer);
+  }, [bot]);
 
   return (
     <View style={{ gap: 14 }}>
@@ -36,6 +47,7 @@ export function IdentitySection({ colors, bot, onPatch }: PanelProps) {
           <Text style={{ fontSize: ui(20), fontWeight: "600", letterSpacing: -0.3, color: colors.foreground }}>{t("Identity")}</Text>
           <Text style={{ fontSize: ui(12), color: colors.foregroundMuted }}>{t("The name, face and voice your bot shows up with.")}</Text>
         </View>
+        {saved ? <Text style={{ fontSize: ui(12), color: colors.foregroundMuted }}>{t("Saved")}</Text> : null}
       </View>
       <SettingsSection title={t("Avatar")}>
         <SettingsCard>
@@ -47,9 +59,10 @@ export function IdentitySection({ colors, bot, onPatch }: PanelProps) {
         <SettingsCard>
           <InputField colors={colors}
             label={t("Name")}
-            error={nameEmpty ? t("Give the bot a name") : null}
+            error={nameEmpty && nameBlurred ? t("Give the bot a name") : null}
             initialValue={bot.name}
             placeholder={t("Email Manager")}
+            onBlur={() => setNameBlurred(true)}
             onChangeText={(name) => {
               setNameEmpty(!name.trim());
               onPatch({ name: name.replace(/\n/g, " ").slice(0, 100) });
@@ -66,7 +79,7 @@ export function IdentitySection({ colors, bot, onPatch }: PanelProps) {
             colors={colors}
             label={t("Blurb")}
             hint={t("Who the bot is. Shown in the bot list and given to the agent.")}
-            error={length >= DESCRIPTION_MAX ? `At the ${DESCRIPTION_MAX} character limit` : null}
+            error={length >= DESCRIPTION_MAX ? t("At the {{count}} character limit", { count: DESCRIPTION_MAX }) : null}
             defaultValue={bot.description}
             maxLength={DESCRIPTION_MAX}
             onChangeText={(description) => onPatch({ description: description.slice(0, DESCRIPTION_MAX) })}

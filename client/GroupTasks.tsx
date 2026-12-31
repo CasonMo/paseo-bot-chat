@@ -31,10 +31,10 @@ const STATUS_LABEL: Record<GroupTaskStatus, string> = {
 function statusColor(colors: Colors, status: GroupTaskStatus): string {
   const tokens = nativeTokens(colors);
   switch (status) {
-    case "doing": return tokens.statusDotRunning;
-    case "review": return tokens.statusDotWarning;
-    case "done": return tokens.statusDotSuccess;
-    case "blocked": return tokens.statusDotDanger;
+    case "doing": return tokens.statusTextRunning;
+    case "review": return tokens.statusTextWarning;
+    case "done": return tokens.statusTextSuccess;
+    case "blocked": return tokens.statusTextDanger;
     case "todo": return colors.foregroundMuted;
   }
 }
@@ -266,7 +266,7 @@ export function TasksPanel({ colors, room, sourceThread, bots, tasks, loading, e
                 })}
               </View>
               {members.length === 0 ? <Text style={{ fontSize: ui(12), color: colors.statusDanger }}>{t("This room has no available bots to assign.")}</Text> : null}
-              <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
+              <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", gap: 8 }}>
                 <Button colors={colors} label={t("Cancel")} variant="ghost" onPress={() => setCreating(false)} />
                 <Button colors={colors} label={t("Create task")} variant="secondary" onPress={() => void submit(false)} loading={busy} disabled={members.length === 0} />
                 <Button colors={colors} label={t("Create and start")} variant="default" onPress={() => void submit(true)} loading={busy} disabled={members.length === 0} />
@@ -307,13 +307,13 @@ function TaskRow({ colors, task, owner, members, note, sourceTitle, onOpenSource
   return (
     <View style={{ borderWidth: 1, borderColor: colors.border, borderRadius: 12, backgroundColor: colors.surface1, overflow: "hidden" }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 12, paddingTop: 12 }}>
-        <Pressable accessibilityRole="button" accessibilityLabel={t("Task status")} onPress={() => setOpen(open === "status" ? null : "status")} style={{ paddingVertical: 2, paddingHorizontal: 7, borderRadius: 999, backgroundColor: colors.surface2, borderWidth: 1, borderColor: colors.border }}>
+        <Pressable accessibilityRole="button" accessibilityLabel={t("Task status")} hitSlop={10} onPress={() => setOpen(open === "status" ? null : "status")} style={{ paddingVertical: 2, paddingHorizontal: 7, borderRadius: 999, backgroundColor: colors.surface2, borderWidth: 1, borderColor: colors.border }}>
           <Text style={{ fontSize: ui(10.5), fontWeight: "600", color: statusColor(colors, task.status) }}>{t(STATUS_LABEL[task.status])}</Text>
         </Pressable>
         <Pressable accessibilityRole="button" accessibilityLabel={task.title} onPress={onOpen} style={{ flex: 1, minWidth: 0 }}>
           <Text numberOfLines={2} style={{ flex: 1, minWidth: 0, fontSize: ui(13.5), fontWeight: "600", color: colors.foreground }}>{task.title}</Text>
         </Pressable>
-        <Pressable accessibilityRole="button" accessibilityLabel={t("Delete task")} onPress={onDelete} hitSlop={8} style={({ pressed }) => ({ padding: 4, borderRadius: 6, backgroundColor: pressed ? colors.surface2 : "transparent" })}>
+        <Pressable accessibilityRole="button" accessibilityLabel={t("Delete task")} onPress={onDelete} hitSlop={12} style={({ pressed }) => ({ padding: 4, borderRadius: 6, backgroundColor: pressed ? colors.surface2 : "transparent" })}>
           <Icon name="Trash2" size={14} color={colors.foregroundMuted} />
         </Pressable>
       </View>
@@ -322,14 +322,14 @@ function TaskRow({ colors, task, owner, members, note, sourceTitle, onOpenSource
           {owner ? <Avatar avatar={owner.avatar} size={18} /> : null}
           <Text numberOfLines={1} style={{ minWidth: 0, fontSize: ui(11.5), color: colors.foregroundMuted }}>{ownerLabel}{task.threadId ? "" : ` · ${t("No topic yet")}`}</Text>
         </Pressable>
-        <Pressable accessibilityRole="button" accessibilityLabel={t("Reassign")} onPress={() => setOpen(open === "assign" ? null : "assign")} style={({ pressed }) => ({ padding: 3, borderRadius: 6, backgroundColor: pressed ? colors.surface2 : "transparent" })}>
+        <Pressable accessibilityRole="button" accessibilityLabel={t("Reassign")} hitSlop={12} onPress={() => setOpen(open === "assign" ? null : "assign")} style={({ pressed }) => ({ padding: 3, borderRadius: 6, backgroundColor: pressed ? colors.surface2 : "transparent" })}>
           <Icon name={open === "assign" ? "ChevronUp" : "ChevronDown"} size={12} color={colors.foregroundMuted} />
         </Pressable>
       </View>
       {open === "status" ? (
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, paddingHorizontal: 12, paddingTop: 8 }}>
           {GROUP_TASK_STATUSES.map((status) => (
-            <Pressable key={status} accessibilityRole="button" onPress={() => { setOpen(null); onStatus(status); }} style={{ paddingVertical: 3, paddingHorizontal: 8, borderRadius: 999, borderWidth: 1, borderColor: status === task.status ? colors.accent : colors.border, backgroundColor: colors.surface2 }}>
+            <Pressable key={status} accessibilityRole="button" onPress={() => { setOpen(null); onStatus(status); }} style={{ paddingVertical: 8, paddingHorizontal: 10, borderRadius: 999, borderWidth: 1, borderColor: status === task.status ? colors.accent : colors.border, backgroundColor: colors.surface2 }}>
               <Text style={{ fontSize: ui(10.5), color: statusColor(colors, status) }}>{t(STATUS_LABEL[status])}</Text>
             </Pressable>
           ))}
@@ -338,7 +338,7 @@ function TaskRow({ colors, task, owner, members, note, sourceTitle, onOpenSource
       {open === "assign" ? (
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, paddingHorizontal: 12, paddingTop: 8 }}>
           {members.map((bot) => (
-            <Pressable key={bot.id} accessibilityRole="button" onPress={() => { setOpen(null); onAssign(bot.id); }} style={{ flexDirection: "row", alignItems: "center", gap: 5, paddingVertical: 3, paddingHorizontal: 8, borderRadius: 999, borderWidth: 1, borderColor: bot.id === task.assigneeBotId ? colors.accent : colors.border, backgroundColor: colors.surface2 }}>
+            <Pressable key={bot.id} accessibilityRole="button" onPress={() => { setOpen(null); onAssign(bot.id); }} style={{ flexDirection: "row", alignItems: "center", gap: 5, paddingVertical: 8, paddingHorizontal: 10, borderRadius: 999, borderWidth: 1, borderColor: bot.id === task.assigneeBotId ? colors.accent : colors.border, backgroundColor: colors.surface2 }}>
               <Avatar avatar={bot.avatar} size={16} />
               <Text style={{ fontSize: ui(10.5), color: colors.foreground }}>{bot.name}</Text>
             </Pressable>
@@ -351,7 +351,7 @@ function TaskRow({ colors, task, owner, members, note, sourceTitle, onOpenSource
       {run?.deliveryError ? <Text numberOfLines={2} style={{ paddingHorizontal: 12, paddingTop: 6, fontSize: ui(11.5), color: colors.statusDanger }}>{t("Couldn't update the source topic: {{error}}", { error: run.deliveryError })}</Text> : null}
       {run?.sourceThreadId && run.noticeVersion > run.deliveredVersion ? <Text style={{ paddingHorizontal: 12, paddingTop: 4, fontSize: ui(11.5), color: colors.foregroundMuted }}>{t("Waiting to update the source topic")}</Text> : null}
       {onOpenSource ? <Pressable accessibilityRole="button" accessibilityLabel={t("Open source topic")} onPress={onOpenSource} style={{ alignSelf: "flex-start", paddingHorizontal: 12, paddingTop: 8 }}><Text style={{ fontSize: ui(11.5), color: colors.accent }}>{t("Source: {{title}}", { title: sourceTitle || t("Untitled topic") })}</Text></Pressable> : null}
-      {!active && task.assigneeBotId ? <View style={{ paddingHorizontal: 12, paddingTop: 8, alignItems: "flex-start" }}><Button colors={colors} label={t("Start task")} variant="secondary" onPress={onStart} /></View> : null}
+      {!active && task.assigneeBotId && task.status !== "done" ? <View style={{ paddingHorizontal: 12, paddingTop: 8, alignItems: "flex-start" }}><Button colors={colors} label={t("Start task")} variant="secondary" onPress={onStart} /></View> : null}
       <Pressable accessibilityRole="button" accessibilityLabel={task.title} onPress={onOpen} style={({ pressed }) => ({ paddingHorizontal: 12, paddingTop: note ? 6 : 0, paddingBottom: 12, backgroundColor: pressed ? colors.surface2 : "transparent" })}>
         {note ? <Text numberOfLines={2} style={{ fontSize: ui(11.5), color: colors.foregroundMuted }}>{note}</Text> : null}
         <View style={{ flexDirection: "row", justifyContent: "flex-end" }}><Icon name="ChevronRight" size={14} color={colors.foregroundMuted} /></View>

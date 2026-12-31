@@ -25,6 +25,7 @@ interface AgentState {
 
 const ui = vi.hoisted(() => ({
   agents: {} as Record<string, AgentState>,
+  alertAnswer: "confirm" as "confirm" | "cancel",
   refresh: {} as Record<string, unknown>,
   handles: new Map<string, any>(),
   hostQueues: new Map<string, unknown[]>(),
@@ -59,6 +60,7 @@ const ui = vi.hoisted(() => ({
 vi.mock("react-native", () => ({
   Platform: { OS: "ios", select: (options: Record<string, unknown>) => options.ios ?? options.default },
   View: "View", Text: "Text", Image: "Image", Pressable: "Pressable", ActivityIndicator: "ActivityIndicator",
+  Alert: { alert: (_title: string, _message: string, buttons?: { style?: string; onPress?: () => void }[]) => buttons?.find((button) => (ui.alertAnswer === "cancel" ? button.style === "cancel" : button.style !== "cancel"))?.onPress?.() },
   useWindowDimensions: () => ({ width: 1200, height: 880 }),
 }));
 
@@ -1264,6 +1266,19 @@ describe("group room queue safety", () => {
     await act(async () => { confirm(); await Promise.resolve(); });
     await advance(100);
     expect(readGroupQueuedMessages(room.queueKey)).toHaveLength(0);
+  });
+
+  it("keeps a queued room message when its removal is not confirmed", async () => {
+    const room = await mountRoom({ running: ["Alice"] });
+    await type("@Alice keep this");
+    await pressEnter();
+    ui.alertAnswer = "cancel";
+    try {
+      await press("移除排队消息");
+      expect(readGroupQueuedMessages(room.queueKey)).toHaveLength(1);
+    } finally {
+      ui.alertAnswer = "confirm";
+    }
   });
 
   it("keeps a Stop pause made while a slow partial send has not enqueued the busy target yet", async () => {

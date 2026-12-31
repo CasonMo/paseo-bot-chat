@@ -27,6 +27,13 @@
 - 导航：Paseo 侧边栏中只有一个 Bots 入口，Bots 列表中包含搜索和固定 Bot。点击 Bot 会打开其最新聊天，点击群聊会打开其最新话题；箭头会展开完整的聊天或话题列表。从 Paseo 侧边栏或命令中心重新打开 Bot Chat 时，会恢复这台设备上最后打开的群聊话题或私聊；显式返回列表时则停留在列表。在手机上，私聊和群聊话题使用 Paseo 的屏幕导航，只有一行 48pt 的头部：列表图标打开列表，Paseo 返回可以回到对话；在通过路由打开的群聊中切换话题会更新路由（明确指定的话题永远不会静默回退到其他话题），Paseo 时间线中的任务卡片会带着 `roomId`/`threadId` 打开对应的群聊话题路由。点击群聊名称会切换一个高度受限的成员列表，成员来自群聊配置的成员；任务按钮打开群聊任务面板并显示未完成数量；私聊的 More 菜单包含已保存消息和 Bot 操作（包括 Bot 设置）。Bot Chat 会测量 Paseo 保留的底部空间并让背景延伸过去。列表 footer 和聊天输入框在键盘隐藏时共用同一块安全区。Bots 头部有 New bot 和列表选项（Manage routines、显示偏好）；footer 用于切换团队、导入或导出团队文件，并打开 Skills & Tools 和 Bot Chat 设置。
 - 未读：Bots 侧边栏入口会显示有多少 Bot 聊天和群聊话题有尚未打开过的回复。打开聊天或话题会标记为已读；权限请求和错误也会计入，并让徽章变红。Bot 或群聊头像上的蓝色圆环，或话题上的蓝点，表示对应 agent 正在工作。Paseo 的 Bot Chat 侧边栏入口在任何聊天工作时显示蓝色圆环，在回复就绪时显示绿点。
 
+## 界面
+
+- 触控与键盘：手机上的消息操作、排队行、侧边栏标题和设置按钮使用 44pt 触控目标；桌面保留较小的 Paseo 几何尺寸。菜单用方向键移动、Enter 选择、Escape 关闭。
+- 确认与恢复：排队消息可以编辑、引导、立即发送或移除；命令审批卡上的「始终允许」会先写明将免确认执行的确切命令与目录；关闭有未保存修改的编辑器会先询问是否放弃；断开 MCP 账号和删除排队消息前都会先确认。加载失败（技能文本、记忆日志、聊天列表、导出、外部渠道、定时任务）会显示错误和「重试」，而不是空状态。
+- 折叠说明：较长的消息路由和推荐回复说明默认折叠在「路由如何工作」和「推荐回复如何工作」下；连接错误显示在所属分区的顶部。
+- 搜索覆盖 Bot、群聊和话题。已完成的任务不再提供「启动任务」，较长的任务或定时任务结果按需展开。
+
 ## 架构
 
 - `shared/` 存放纯 schema 与领域逻辑：Bot、群聊、定时任务、队列和提议规则，文本/时间辅助函数，以及离线图片选择与渲染规则。它不依赖 React，也不依赖 Paseo API。 `shared/message-delivery.ts` 统一把发给已有 agent 的用户请求排队。`shared/room-routing.ts` 存放客户端、外部渠道与服务端共用的主机级消息路由模式与判定、追问识别、Jev 请求/响应规则、URL/模型校验和插件 RPC 契约；`shared/recommendations.ts` 定义推荐回复的 RPC 契约、网关校验以及请求/响应规则。`shared/timeline.ts` 按游标读取完整的导出历史和导入上下文，遇到缺口或重置时提示重试。
@@ -36,7 +43,7 @@
 - `client/chat/` 共享输入框原语：`useAttachmentUpload` 负责一次性读取、分类和上传文件；`host-queue` 通过插件的 host 数据镜像内存中的聊天和群聊队列，使所有设备共享它们，并用可选的 mutation id 识别本端回显、让未确认的本地编辑优先于旧回显、按 key 保留最近一次已同步的 host 副本，使重挂载时以 host 首个快照为准且只合并确实未保存的本地编辑与新增项；输入框会等待该首个快照后再自动出队；`useQueueDrain` 每次发送一条排队消息，只有确认成功后才移除，并在失败时用稳定 id 保留在队列中。 `room-agents` 负责成员订阅与查找，`useRoomDelivery` 负责群聊分发，`usePrivateQueue` 协调私聊发送，`queue-merge` 按收件人合并变更。`useTaskThreads` 从共享任务查询中生成话题视图。
 - 聊天文本由 Paseo 渲染。`shared/text.ts` 只去除独立的 `---` 分隔线，并在渲染前限制超长消息。
 - `shared/robot-portrait.ts` 从 `assets/avatars/` 的 60 张透明 192×192 PNG 中选择一张，并内嵌在 `client/robot-art.ts` 中以支持离线客户端。`shared/team-emblem.ts` 生成几何团队 SVG。`shared/bot-avatar.ts` 为固定聊天标记绘制像素脸。`assets/icon.svg` 与 `client/brand-icon.ts` 共享插件标志，并有一个 PNG 供插件清单使用。
-- `client/user-art.ts` 内嵌 `assets/avatars/` 中的三张离线用户头像。按主机区分的 Bot Chat UI 设置会保存所选头像。`client/workbench-theme.ts` 根据 Paseo 外观选择浅色或深色工作台配色。
+- `client/user-art.ts` 内嵌 `assets/avatars/` 中的三张离线用户头像。按主机区分的 Bot Chat UI 设置会保存所选头像。界面直接使用 Paseo 传入的主题色（浅色、深色或自定义 Paseo 主题）绘制表面、侧边栏状态、文本、强调色和状态色；插件主题未提供的 token 在 `client/paseo-colors.ts` 中按 Paseo 的对比度阶梯规则推导。
 
 ## 安装与配置
 

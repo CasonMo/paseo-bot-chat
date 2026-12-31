@@ -16,7 +16,6 @@ import { deviceStorage as deviceStorageSettings } from "../shared/device-storage
 import { botFromPreset, newAdminBot, newBot } from "../shared/templates";
 import { AvatarTheme } from "./Avatar";
 import { UserAvatarProvider } from "./UserAvatar";
-import { workbenchColors } from "./workbench-theme";
 import { ExportDialog, NewBotDialog, RenameDialog } from "./BotDialogs";
 import { BotSidebar } from "./BotSidebar";
 import { GroupChatPane } from "./GroupChatPane";
@@ -74,7 +73,7 @@ interface BotsSurfaceProps extends PluginScreenProps {
 }
 
 export function BotsSurface(props: BotsSurfaceProps) {
-  const colors = workbenchColors(props.theme.colors);
+  const colors = props.theme.colors;
   useTooltipTheme(colors);
   const frame = useRef<View>(null);
   const [hostBottom, setHostBottom] = useState(0);
@@ -82,7 +81,7 @@ export function BotsSurface(props: BotsSurfaceProps) {
     <MenuProvider colors={colors} compact={props.layout.compact}>
       <AvatarTheme dark={nativeTokens(colors).dark}>
         <AppI18n>
-          <BotsSurfaceContent {...props} hostBottom={hostBottom} theme={{ ...props.theme, colors }} />
+          <BotsSurfaceContent {...props} hostBottom={hostBottom} />
         </AppI18n>
       </AvatarTheme>
     </MenuProvider>

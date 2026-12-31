@@ -29,6 +29,7 @@ const statusOf = () => ({
   debug: state.debug,
 });
 
+vi.mock("react-native", () => ({ Pressable: "Pressable", Text: "Text", View: "View", Platform: { OS: "web" }, AppState: { addEventListener: () => ({ remove() {} }) }, NativeModules: {}, TurboModuleRegistry: { get: () => null } }));
 vi.mock("@getpaseo/plugin/client", () => ({
   useRpc: (contract: { name: string }) => async (input: unknown) => {
     state.calls.push(contract.name);
@@ -70,6 +71,7 @@ vi.mock("@getpaseo/plugin/client", () => ({
   defineTranslations: ({ resources }: { resources: unknown }) => ({ resources, message: () => "" }),
 }));
 vi.mock("@getpaseo/plugin/client/ui", () => ({
+  Icon: "Icon",
   SettingsSection: ({ children }: { children?: React.ReactNode }) => React.createElement("SettingsSection", null, children),
   SettingsCard: ({ children }: { children?: React.ReactNode }) => React.createElement("SettingsCard", null, children),
   SettingsRow: (props: Record<string, unknown>) => React.createElement("SettingsRow", props),
@@ -135,7 +137,9 @@ describe("Jev routing settings section", () => {
     expect(inputByLabel("Jev model")!.props.initialValue).toBe("provider/model");
     expect(inputByLabel("Jev API key")!.props.initialValue).toBe("");
     expect(rowByLabel("Current destination").props.hint).toBe("http://127.0.0.1:3425/v1/systemone · provider/model");
-    const data = rowByLabel("Data sent to Jev").props.hint as string;
+    const dataToggle = root!.root.findAll((node) => node.props?.accessibilityLabel === "Data sent to Jev" && typeof node.props?.onPress === "function")[0]!;
+    await act(async () => dataToggle.props.onPress());
+    const data = root!.root.findAll((node) => (node.type as unknown) === "Text" && typeof node.props.children === "string" && node.props.children.includes("up to 6 recent user/assistant messages from this topic"))[0]!.props.children as string;
     expect(data).toContain("http://127.0.0.1:3425/v1/systemone");
     expect(data).toContain("provider/model");
     expect(data).toContain("up to 6 recent user/assistant messages from this topic");

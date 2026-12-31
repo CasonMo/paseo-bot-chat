@@ -118,7 +118,7 @@ function CardContent({ colors, initial, onUseDraft }: { colors: Colors; compact:
 
   const status = settled ? card.status === "dismissed" ? t("Dismissed") : t("Answered") : card.status === "submitting" ? t("Sending answer") : t("Your input");
   const fields = spec.kind === "form" || spec.kind === "draft" ? spec.fields : [];
-  const shownError = settled ? null : card.error ?? error ?? (query.isError ? `Couldn't check this card: ${errorText(query.error)}` : null);
+  const shownError = settled ? null : card.error ?? error ?? (query.isError ? t("Couldn't check this card: {{error}}", { error: errorText(query.error) }) : null);
 
   return (
     <SettingsSection title={spec.title} info={spec.description || undefined}>
@@ -138,11 +138,12 @@ function CardContent({ colors, initial, onUseDraft }: { colors: Colors; compact:
         {settled && card.response ? <SettingsRow label={t("Response")} hint={card.status === "dismissed" ? t("You dismissed this card. The bot was told not to perform the proposed action.") : spec.kind === "confirm" ? t("You chose \"{{choice}}\". Your answer was sent to the bot.", { choice: spec.actions.find((action) => action.id === card.response?.action)?.label ?? card.response.action }) : t("Your answer was sent to the bot in this chat.")} /> : null}
         {shownError ? <SettingsRow label={t("Could not send answer")} error={shownError} /> : null}
         {missing && !settled ? <SettingsRow label={t("Card unavailable")} hint={t("Ask the bot for a new one.")} /> : null}
+        {query.isLoading && !settled ? <SettingsRow label={t("Loading…")} hint={t("The card unlocks when its current state is confirmed.")} /> : null}
         {query.isError ? <SettingsAction label={t("Check card status")} actionLabel={t("Check again")} onPress={() => void query.refetch()} /> : null}
         {!settled && !missing ? <>
           <SettingsRow label={t("Your response")} hint={card.status === "submitting" ? t("Your answer is saved. Retrying delivers the same answer without changing it.") : spec.kind === "draft" ? t("Edit the draft before approving. Your bot receives the exact text you approve.") : t("Your response goes to the bot in this chat.")} />
           {card.status === "submitting" ? <SettingsAction label={t("Deliver saved answer")} actionLabel={busy ? t("Sending…") : t("Retry delivery")} disabled={busy || !query.isSuccess} onPress={() => void submit()} /> : <>
-            {spec.kind === "confirm" ? spec.actions.map((action) => <SettingsAction key={action.id} label={action.label} actionLabel={busy ? t("Sending…") : action.label} disabled={!editable} onPress={() => void submit({ ...draft, action: action.id })} />) : <SettingsAction label={t("Send response")} actionLabel={busy ? t("Sending…") : spec.submitLabel} disabled={!editable} onPress={() => void submit({ ...draft, action: "submit" })} />}
+            {spec.kind === "confirm" ? spec.actions.map((action) => <SettingsAction key={action.id} label={t("Proposed action")} actionLabel={busy ? t("Sending…") : action.label} disabled={!editable} onPress={() => void submit({ ...draft, action: action.id })} />) : <SettingsAction label={t("Send response")} actionLabel={busy ? t("Sending…") : spec.submitLabel} disabled={!editable} onPress={() => void submit({ ...draft, action: "submit" })} />}
             <SettingsAction label={t("Dismiss card")} actionLabel={t("Dismiss")} disabled={!editable} onPress={() => void submit({ action: "dismiss", values: {}, selected: [], text: "" })} />
           </>}
         </> : null}

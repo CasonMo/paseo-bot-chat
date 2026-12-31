@@ -110,6 +110,7 @@ export function ProposalCard({ colors, compact, proposalId }: { colors: Colors; 
             {note}
           </Text>
         ))}
+        {!values ? <Text style={{ fontSize: ui(14), color: colors.foregroundMuted }}>{t("Reading bot settings…")}</Text> : null}
         <View style={compact ? { gap: 8, marginTop: 4 } : { gap: 8, marginTop: 4, flexDirection: "row", flexWrap: "wrap", alignItems: "center" }}>
           {receipt ? <CardButton colors={colors} label={receipt.status === "accepted" ? t("Finish saving") : t("Finish dismissal")} icon="RefreshCw" primary busy={!!busy || !values} spinning={!!busy} onPress={() => void decide(receipt.status)} /> : <>
             <CardButton colors={colors} label={t("Dismiss")} icon="X" busy={!!busy || !values} spinning={busy === "dismiss"} onPress={() => void decide("dismissed")} />

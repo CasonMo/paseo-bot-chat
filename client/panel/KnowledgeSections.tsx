@@ -342,8 +342,13 @@ function PlaybookSheet({ colors, playbook, onClose, onSave, onDelete }: { colors
   const [instructions, setInstructions] = useState(playbook?.instructions ?? "");
   const parsed = parseTriggers(triggers);
   const canSave = !!name.trim() && parsed.length > 0 && !!instructions.trim();
+  const dirty = name !== (playbook?.name ?? "") || triggers !== (playbook?.triggers.join(", ") ?? "") || instructions !== (playbook?.instructions ?? "");
+  const close = async () => {
+    if (dirty && !(await confirmDialog({ title: t("Discard changes"), message: t("Discard your changes to {{name}}?", { name: playbook ? playbook.name : name.trim() || t("New playbook") }), confirmLabel: t("Discard"), destructive: true }))) return;
+    onClose();
+  };
   return (
-    <Modal title={playbook ? t("Edit playbook") : t("New playbook")} open onOpenChange={(open) => !open && onClose()}>
+    <Modal title={playbook ? t("Edit playbook") : t("New playbook")} open onOpenChange={(open) => !open && void close()}>
       <Modal.Content contentContainerStyle={{ gap: 0 }}>
         <View style={{ marginBottom: 24 }}>
           <SettingsCard>
@@ -352,8 +357,9 @@ function PlaybookSheet({ colors, playbook, onClose, onSave, onDelete }: { colors
             <TextAreaField colors={colors} label={t("Steps")} hint={t("Markdown. The bot follows these when a chat matches.")} value={instructions} onChangeText={setInstructions} minHeight={240} placeholder={t("1. Export last month's transactions.\n2. Reconcile them against the bank statement.\n3. ...")} />
           </SettingsCard>
         </View>
+        {!canSave ? <Text style={{ fontSize: ui(12), color: colors.foregroundMuted, marginBottom: 8 }}>{t("Add a name, at least one trigger word and the steps to save.")}</Text> : null}
         <SheetActions leading={onDelete ? <Button colors={colors} variant="ghost" label={t("Delete")} icon="Trash2" onPress={onDelete} /> : null}>
-          <Button colors={colors} variant="ghost" label={t("Cancel")} onPress={onClose} />
+          <Button colors={colors} variant="ghost" label={t("Cancel")} onPress={() => void close()} />
           <Button
             colors={colors}
             variant="default"

@@ -2,7 +2,7 @@ import { useToast } from "@getpaseo/plugin/client/ui";
 import { useEffect, useRef, useState } from "react";
 import type { BotHost } from "../../data";
 import { t } from "../../i18n";
-import { errorText } from "../../native";
+import { confirmDialog, errorText } from "../../native";
 import type { PaseoAgent } from "../../paseo";
 import { stopAgent } from "../../stop-agent";
 import { queueErrorMessage } from "../queue-error";
@@ -156,6 +156,18 @@ export function usePrivateQueue({
     focusInput();
   };
 
+  const removeQueued = async (item: QueuedMessage) => {
+    if (sendingQueueIds.has(item.id)) return;
+    const confirmed = await confirmDialog({
+      title: t("Remove queued message?"),
+      message: t("This deletes the unsent message from the queue. This cannot be undone."),
+      confirmLabel: t("Remove"),
+      cancelLabel: t("Cancel"),
+      destructive: true,
+    });
+    if (confirmed) removeQueuedMessage(draftKey, item.id);
+  };
+
   // ------------------------------------------------------------ stop
 
   const requestStop = () => {
@@ -197,6 +209,7 @@ export function usePrivateQueue({
     stopDialog, stopping, requestStop, confirmStop, cancelStop: () => setStopDialog(null),
     priorityDialog, requestSteer, requestSendNow, confirmPriority, cancelPriority: () => setPriorityDialog(null),
     resumeQueue,
+    removeQueued,
     canSendDirect: queueReady && knownIdle && !queue.length && !queueBlocked && !directAwaiting && !processing,
   };
 }

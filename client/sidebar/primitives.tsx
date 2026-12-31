@@ -32,7 +32,7 @@ export function KebabButton({ colors, buttonRef, label, box, onPress }: { colors
       accessibilityRole="button"
       accessibilityLabel={label}
       {...tooltip(label, "bottom")}
-      hitSlop={8}
+      hitSlop={12}
       onPress={onPress}
       {...hoverProps}
       style={

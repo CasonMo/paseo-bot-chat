@@ -80,8 +80,8 @@ function Setup({ colors, legacy = false }: { colors: Colors; legacy?: boolean })
     <SettingsSection
       title={t("Composio")}
       info={legacy
-        ? "This host uses a saved project key. Sign in to switch to your personal Composio account and its apps. Existing project connections stay in their original project."
-        : "Sign in to your Composio account in your browser, then choose which apps your bots can use. Your credentials stay on this host."}
+        ? t("This host uses a saved project key. Sign in to switch to your personal Composio account and its apps. Existing project connections stay in their original project.")
+        : t("Sign in to your Composio account in your browser, then choose which apps your bots can use. Your credentials stay on this host.")}
     >
       <SettingsCard>
         {login ? (
@@ -132,7 +132,7 @@ function Catalog({ colors, pending, onConnect, accountLabel }: { colors: Colors;
               )}
             </View>
           ))}
-          {matches.length > SHOWN ? <CardNote colors={colors} text={`Showing ${SHOWN} of ${matches.length.toLocaleString()}. Search to find more.`} /> : null}
+          {matches.length > SHOWN ? <CardNote colors={colors} text={t("Showing {{shown}} of {{total}}. Search to find more.", { shown: SHOWN, total: matches.length.toLocaleString() })} /> : null}
         </SettingsCard>
       </SettingsSection>
       <DangerZone
@@ -140,7 +140,7 @@ function Catalog({ colors, pending, onConnect, accountLabel }: { colors: Colors;
         hint={accountLabel ?? t("Connected with a saved project key")}
         actionLabel={t("Sign out")}
         confirmTitle={t("Sign out of Composio?")}
-        confirmMessage="Bots lose access to connected apps on this host until you sign in again. Your app connections stay in Composio."
+        confirmMessage={t("Bots lose access to connected apps on this host until you sign in again. Your app connections stay in Composio.")}
         onConfirm={() => void removeKey({}).then(invalidate)}
       />
     </>

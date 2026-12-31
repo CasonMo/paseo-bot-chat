@@ -8,7 +8,7 @@ import { skillNeedsReview, type Bot, type LibrarySkill } from "../../shared/bot"
 import { skillImportRpc, skillReadRpc } from "../../shared/rpc";
 import { errorText, MONO_FONT, MONO_PROPS } from "../native";
 import { Alert, Button, CardNote, SectionLink } from "../panel/controls";
-import { code, codeLine } from "../typography";
+import { code, codeLine, ui } from "../typography";
 import { BotsCard, DangerZone, PageTitle } from "./parts";
 import { EditSkillSheet, ReviewSkillSheet, type SavedSkill } from "./SkillSheets";
 import { t } from "../i18n";
@@ -75,7 +75,7 @@ export function SkillPage({ colors, skill, bots, showTitle, onPatch, onToggleBot
             description={changedSinceReview ? t("Bots stop using it until you read the new version.") : t("Skills from outside arrive switched off. Read it, then turn it on.")}
           />
           <View style={{ alignItems: "flex-start" }}>
-            <Button colors={colors} variant="outline" icon="ScanEye" label={t("Review")} onPress={() => setReviewing(true)} />
+            <Button colors={colors} variant="outline" icon="ScanEye" label={t("Review")} disabled={!file.data.sha} onPress={() => setReviewing(true)} />
           </View>
         </View>
       ) : null}
@@ -83,8 +83,9 @@ export function SkillPage({ colors, skill, bots, showTitle, onPatch, onToggleBot
         <SettingsCard>
           <SettingsSwitch
             label={t("Enabled")}
-            hint={needsReview ? t("Review it to turn it on") : t("When off, no bot gets this skill")}
+            hint={needsReview ? (file.data?.sha ? t("Review it to turn it on") : file.isError ? t("Couldn't read SKILL.md") : t("Loading…")) : t("When off, no bot gets this skill")}
             value={skill.enabled && !needsReview}
+            disabled={needsReview && !file.data?.sha}
             onValueChange={(enabled) => (enabled && needsReview ? setReviewing(true) : onPatch({ enabled }))}
           />
           {source ? <SettingsAction label={t("Source")} hint={skill.source} actionLabel={updating ? t("Updating...") : t("Update")} disabled={updating} onPress={() => void update()} /> : null}
@@ -102,6 +103,15 @@ export function SkillPage({ colors, skill, bots, showTitle, onPatch, onToggleBot
           {file.isLoading ? (
             <View style={{ padding: 16, alignItems: "center" }}>
               <ActivityIndicator size="small" color={colors.foregroundMuted} />
+            </View>
+          ) : file.isError ? (
+            <View style={{ padding: 16, gap: 10 }}>
+              <Text accessibilityRole="alert" style={{ fontSize: ui(13), color: colors.statusDanger }}>
+                {t("Couldn't read SKILL.md: {{error}}", { error: errorText(file.error) })}
+              </Text>
+              <View style={{ alignItems: "flex-start" }}>
+                <Button colors={colors} label={t("Retry")} onPress={() => void file.refetch()} />
+              </View>
             </View>
           ) : file.data?.missing ? (
             <CardNote colors={colors} text={source ? t("SKILL.md is missing. Update the skill to fetch it again.") : t("SKILL.md is missing.")} />

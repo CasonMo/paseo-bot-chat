@@ -10,6 +10,7 @@ import { commandAllowRpc } from "../../shared/rpc";
 import { humanizeToolName, type ToolCallDetail } from "../../shared/tools";
 import { errorText } from "../native";
 import { ui } from "../typography";
+import { ActionDialog } from "./ActionDialog";
 import { ToolCallDetailsContent } from "./stream/details";
 import { PlanCard } from "./stream/PlanCard";
 import { QuestionFormCard } from "./stream/QuestionForm";
@@ -39,6 +40,7 @@ export function PermissionCard({ colors, permission, api, agentId, compact = fal
   const shell = botId && cwd && permission.kind === "tool" ? shellCommand(permission, cwd) : null;
   const [respondingId, setRespondingId] = useState<string | null>(null);
   const [responding, setResponding] = useState(false);
+  const [alwaysConfirm, setAlwaysConfirm] = useState(false);
   const isPlan = permission.kind === "plan";
 
   useEffect(() => {
@@ -116,13 +118,28 @@ export function PermissionCard({ colors, permission, api, agentId, compact = fal
             label={action.label}
             icon={action.behavior === "allow" ? "Check" : "X"}
             primary={action.variant === "primary"}
+            danger={action.variant === "danger"}
+            compact={compact}
             busy={responding}
             spinning={responding && respondingId === action.id}
             onPress={() => press(action)}
           />
         ))}
-        {shell ? <CardButton colors={colors} label={t("Always allow")} icon="CheckCheck" busy={responding || respondingId === "always"} spinning={respondingId === "always"} onPress={() => void always()} /> : null}
+        {shell ? <CardButton colors={colors} compact={compact} label={t("Always allow")} icon="CheckCheck" busy={responding || respondingId === "always"} spinning={respondingId === "always"} onPress={() => setAlwaysConfirm(true)} /> : null}
       </View>
+      <ActionDialog
+        colors={colors}
+        open={alwaysConfirm}
+        title={t("Always allow this command?")}
+        message={t("Bot Chat will run {{command}} in {{cwd}} without asking again for this bot.", { command: shell?.command ?? "", cwd: shell?.cwd ?? "" })}
+        confirmLabel={t("Always allow")}
+        cancelLabel={t("Cancel")}
+        onConfirm={() => {
+          setAlwaysConfirm(false);
+          void always();
+        }}
+        onCancel={() => setAlwaysConfirm(false)}
+      />
     </>
   );
 
@@ -145,6 +162,6 @@ export function PermissionCard({ colors, permission, api, agentId, compact = fal
 function permissionTitle(permission: Permission): string | null {
   if (!permission.name) return null;
   const bot = permission.input?.bot;
-  if (botToolName(permission.name) === "ask_bot" && typeof bot === "string" && bot.trim()) return `Ask ${bot.trim()}`;
+  if (botToolName(permission.name) === "ask_bot" && typeof bot === "string" && bot.trim()) return t("Ask {{name}}", { name: bot.trim() });
   return humanizeToolName(permission.name);
 }

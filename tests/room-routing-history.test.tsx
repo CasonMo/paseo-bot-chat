@@ -154,7 +154,7 @@ vi.mock("../client/GroupTasks", () => ({ useGroupTasks: () => ({ data: undefined
 vi.mock("../client/Avatar", () => ({ Avatar: "Avatar" }));
 vi.mock("../client/GroupChatAvatar", () => ({ GroupChatAvatar: "GroupChatAvatar" }));
 vi.mock("../client/AttachmentPill", () => ({ AttachmentPill: "AttachmentPill", PendingAttachmentPill: "PendingAttachmentPill" }));
-vi.mock("../client/native", () => ({ CONTENT_MAX_WIDTH: 800, errorText: (error: unknown) => String(error), nativeTokens: () => ({ borderAccent: "#000", dark: false }), useHover: () => ({ hovered: false, hoverProps: {} }) }));
+vi.mock("../client/native", () => ({ CONTENT_MAX_WIDTH: 800, errorText: (error: unknown) => String(error), nativeTokens: () => ({ borderAccent: "#000", dark: false }), placeholderColor: () => "#777", useHover: () => ({ hovered: false, hoverProps: {} }) }));
 vi.mock("../client/typography", () => ({ ui: (size: number) => size, content: () => 14 }));
 vi.mock("../client/sent-attachments", () => ({ newMessageId: () => "m-new", rememberSent: vi.fn(), sentAttachments: () => [] }));
 vi.mock("../client/web", () => ({

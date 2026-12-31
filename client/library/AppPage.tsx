@@ -8,7 +8,8 @@ import type { Bot } from "../../shared/bot";
 import { appsDisconnectRpc, appsRenameRpc } from "../../shared/rpc";
 import { RenameDialog } from "../BotDialogs";
 import { confirmDialog, errorText } from "../native";
-import { Button } from "../panel/controls";
+import { KebabButton } from "../panel/controls";
+import { useMenu } from "../ui/Menu";
 import { useAppsInvalidate } from "./apps";
 import { BotsCard, PageTitle } from "./parts";
 import { t } from "../i18n";
@@ -40,6 +41,7 @@ export function AppPage({ colors, app, accounts, bots, showTitle, onToggleBot, o
   const invalidate = useAppsInvalidate();
   const toast = useToast();
   const [naming, setNaming] = useState<AppAccount | "new" | null>(null);
+  const menu = useMenu();
 
   const remove = async (account: AppAccount) => {
     const confirmed = await confirmDialog({
@@ -65,10 +67,22 @@ export function AppPage({ colors, app, accounts, bots, showTitle, onToggleBot, o
         <SettingsCard>
           {accounts.map((account) => (
             <SettingsRow key={account.id} label={accountLabel(account, app.name)} hint={[account.alias ? account.name : null, t(STATUS_TEXT[account.status])].filter(Boolean).join(" · ")}>
-              <View style={{ flexDirection: "row", gap: 4 }}>
-                <Button colors={colors} variant="ghost" size="xs" label={t("Rename")} onPress={() => setNaming(account)} />
-                <Button colors={colors} variant="ghost" size="xs" label={t("Disconnect")} onPress={() => void remove(account)} />
-              </View>
+              <KebabButton
+                colors={colors}
+                label={t("Account actions")}
+                onOpen={(anchor) =>
+                  menu.open({
+                    anchor,
+                    align: "end",
+                    width: 200,
+                    title: accountLabel(account, app.name),
+                    entries: [
+                      { label: t("Rename"), icon: "PencilLine", onSelect: () => setNaming(account) },
+                      { label: t("Disconnect"), icon: "LogOut", destructive: true, onSelect: () => void remove(account) },
+                    ],
+                  })
+                }
+              />
             </SettingsRow>
           ))}
           <SettingsAction label={t("Add another account")} hint={t("Sign in with a second account, like a work and a personal one")} actionLabel={t("Connect")} onPress={() => setNaming("new")} />

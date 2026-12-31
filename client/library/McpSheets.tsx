@@ -10,6 +10,7 @@ import { mcpSourcesRpc } from "../../shared/rpc";
 import { Button, FormTextArea, InputField, SheetFooter, TextAreaField } from "../panel/controls";
 import { ui } from "../typography";
 import { t } from "../i18n";
+import { confirmDialog } from "../native";
 
 type Colors = PluginTheme["colors"];
 
@@ -52,14 +53,19 @@ export function ServerSheet({ colors, initial, isNew, otherNames, onClose, onSav
       : RESERVED_MCP_NAMES.includes(name)
         ? t("\"{{name}}\" is taken by {{owner}}", { name, owner: name === PASEO_MCP_NAME ? t("Paseo's own tools") : t("connected apps") })
         : otherNames.includes(name)
-          ? `"${name}" is already in the library`
+          ? t("\"{{name}}\" is already in the library", { name })
           : null;
   const urlError = config.type !== "stdio" && config.url.trim() && !URL_PATTERN.test(config.url.trim()) ? t("Use an http:// or https:// URL") : null;
   const complete = !!name && (config.type === "stdio" ? !!config.command.trim() : !!config.url.trim());
   const canSave = complete && !nameError && !urlError;
+  const dirty = JSON.stringify(server) !== JSON.stringify(initial) || pairsText !== formatPairs(initial.config.type === "stdio" ? initial.config.env : initial.config.headers);
+  const close = async () => {
+    if (dirty && !(await confirmDialog({ title: t("Discard changes"), message: t("Discard your changes to {{name}}?", { name: name || t("New MCP server") }), confirmLabel: t("Discard"), destructive: true }))) return;
+    onClose();
+  };
 
   return (
-    <Modal title={isNew ? t("New MCP server") : t("Edit MCP server")} open onOpenChange={(open) => !open && onClose()}>
+    <Modal title={isNew ? t("New MCP server") : t("Edit MCP server")} open onOpenChange={(open) => !open && void close()}>
       <Modal.Content contentContainerStyle={{ gap: 0 }}>
         <View style={{ marginBottom: 24 }}>
           <SettingsCard>
@@ -119,8 +125,9 @@ export function ServerSheet({ colors, initial, isNew, otherNames, onClose, onSav
             />
           </SettingsCard>
         </View>
+        {!canSave ? <Text style={{ fontSize: ui(12), color: colors.foregroundMuted, marginBottom: 8 }}>{t("Add a name and a command or URL to save.")}</Text> : null}
         <SheetFooter>
-          <Button colors={colors} size="md" label={t("Cancel")} onPress={onClose} style={{ flex: 1 }} />
+          <Button colors={colors} size="md" label={t("Cancel")} onPress={() => void close()} style={{ flex: 1 }} />
           <Button
             colors={colors}
             size="md"
@@ -155,7 +162,7 @@ export function ImportSheet({ colors, onClose, onImport }: { colors: Colors; onC
                 <SettingsAction
                   key={source.label}
                   label={source.label}
-                  hint={`${source.count} ${source.count === 1 ? "server" : "servers"}`}
+                  hint={t(source.count === 1 ? "1 server" : "{{count}} servers", { count: source.count })}
                   actionLabel={t("Use")}
                   onPress={() => {
                     setJson(source.json);

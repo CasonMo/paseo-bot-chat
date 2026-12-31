@@ -13,7 +13,7 @@ export function ChatStatusSlot({ colors, tokens, bucket }: { colors: Colors; tok
   if (bucket === "running") glyph = <StatusRing color={tokens.statusDotRunning} />;
   else if (bucket === "needs_input") glyph = <NeedsInputGlyph colors={colors} tokens={tokens} />;
   else if (bucket === "attention") glyph = <Dot color={tokens.statusDotSuccess} />;
-  else if (bucket === "done") glyph = <Dot color={tokens.foregroundExtraMuted} opacity={0.3} />;
+  else if (bucket === "done") glyph = <Dot color={tokens.foregroundExtraMuted} opacity={0.6} />;
   else {
     glyph = (
       <>

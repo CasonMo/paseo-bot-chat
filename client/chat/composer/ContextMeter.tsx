@@ -4,12 +4,10 @@ import { Pressable, View } from "react-native";
 import { nativeTokens } from "../../native";
 import { measureAnchor, useMenu } from "../../ui/Menu";
 import { tooltip, tooltipsShown } from "../../ui/Tooltip";
+import { t } from "../../i18n";
 import { formatSessionCost, formatTokenCount, meterTone, ringRotations, type ContextUsage } from "./logic";
 
 type Colors = PluginTheme["colors"];
-
-/** Paseo's palette amber-500, the meter's warning colour. */
-const AMBER_500 = "#f59e0b";
 
 /**
  * Paseo's context window meter (components/context-window-meter.tsx): a 28pt slot with a
@@ -18,24 +16,27 @@ const AMBER_500 = "#f59e0b";
  * track alone. Hovering shows Paseo's tooltip at once; where there are no tooltips (touch,
  * compact) pressing opens the same lines in a small anchored panel.
  */
-export function ContextMeter({ colors, usage, pending, glyphSize }: { colors: Colors; usage: ContextUsage | null; pending: boolean; glyphSize: number }) {
+export function ContextMeter({ colors, usage, pending, glyphSize, compact = false }: { colors: Colors; usage: ContextUsage | null; pending: boolean; glyphSize: number; compact?: boolean }) {
   const tokens = nativeTokens(colors);
   const menu = useMenu();
   const anchor = useRef<View>(null);
+  const slot = compact ? 44 : 28;
   if (!usage) {
     if (!pending) return null;
     return (
-      <View style={{ width: 28, height: 28, alignItems: "center", justifyContent: "center" }}>
+      <View style={{ width: slot, height: slot, alignItems: "center", justifyContent: "center" }}>
         <Ring size={glyphSize} stroke={2} percent={0} track={tokens.surface3} progress={tokens.surface3} />
       </View>
     );
   }
   const rounded = Math.round(usage.percent);
   const tone = meterTone(usage.percent);
-  const progress = tone === "danger" ? colors.statusDanger : tone === "warning" ? AMBER_500 : colors.foregroundMuted;
+  const progress = tone === "danger" ? colors.statusDanger : tone === "warning" ? colors.statusWarning : colors.foregroundMuted;
   const cost = usage.costUsd !== null ? formatSessionCost(usage.costUsd) : null;
-  const tokensLine = `${formatTokenCount(usage.used)} / ${formatTokenCount(usage.max)} tokens`;
-  const costLine = cost ? `Session cost ${cost}` : null;
+  const tokensLine = t("{{used}} / {{max}} tokens", { used: formatTokenCount(usage.used), max: formatTokenCount(usage.max) });
+  const costLine = cost ? t("Session cost {{cost}}", { cost }) : null;
+  const percentLine = t("{{percent}}% used", { percent: rounded });
+  const title = t("Context window");
   const open = async () => {
     if (tooltipsShown()) return;
     const rect = await measureAnchor(anchor);
@@ -45,9 +46,9 @@ export function ContextMeter({ colors, usage, pending, glyphSize }: { colors: Co
       anchor: rect,
       align: "end",
       width: 220,
-      title: "Context window",
+      title,
       entries: [
-        { label: `${rounded}% used`, onSelect: noop },
+        { label: percentLine, onSelect: noop },
         { label: tokensLine, onSelect: noop },
         ...(costLine ? [{ label: costLine, onSelect: noop }] : []),
       ],
@@ -57,10 +58,10 @@ export function ContextMeter({ colors, usage, pending, glyphSize }: { colors: Co
     <Pressable
       ref={anchor}
       accessibilityRole="button"
-      accessibilityLabel={`Context window ${rounded}% used`}
-      {...tooltip("Context window", "top", { lines: [`${rounded}% used`], details: costLine ? [tokensLine, costLine] : [tokensLine], delay: 0 })}
+      accessibilityLabel={t("Context window {{percent}}% used", { percent: rounded })}
+      {...tooltip(title, "top", { lines: [percentLine], details: costLine ? [tokensLine, costLine] : [tokensLine], delay: 0 })}
       onPress={() => void open()}
-      style={{ width: 28, height: 28, borderRadius: 14, alignItems: "center", justifyContent: "center" }}
+      style={{ width: slot, height: slot, borderRadius: slot / 2, alignItems: "center", justifyContent: "center" }}
     >
       <Ring size={glyphSize} stroke={2} percent={usage.percent} track={tokens.surface3} progress={progress} />
     </Pressable>

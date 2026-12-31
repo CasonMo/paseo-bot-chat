@@ -83,8 +83,8 @@ export function AdminBar({ colors, bot, localHost, running, unread, unreadChats,
           accessibilityLabel={chatsOpen ? t("Hide chats") : t("Show chats")}
           accessibilityState={{ expanded: chatsOpen }}
           onPress={() => setChatsOpen((open) => !open)}
-          hitSlop={8}
-          style={({ pressed }) => ({ width: 24, height: 24, alignItems: "center", justifyContent: "center", borderRadius: 6, backgroundColor: pressed ? colors.surface2 : "transparent", opacity: chats.data?.length ? 1 : 0.4 })}
+          hitSlop={12}
+          style={({ pressed }) => ({ width: touch ? 36 : 24, height: touch ? 44 : 24, alignItems: "center", justifyContent: "center", borderRadius: 6, backgroundColor: pressed ? colors.surface2 : "transparent", opacity: chats.data?.length ? 1 : 0.4 })}
         >
           <Icon name={chatsOpen ? "ChevronDown" : "ChevronRight"} size={14} color={colors.foregroundMuted} />
         </Pressable>
@@ -107,7 +107,7 @@ export function AdminBar({ colors, bot, localHost, running, unread, unreadChats,
               onMenu={(anchor, source) => onChatMenu(bot, chat, anchor, source, { siblings, pinned: false })}
             />
           ))}
-          <NewChatGhostRow colors={colors} tokens={tokens} indent={24} selected={selection?.botId === bot.id && selection.chatId === null} onPress={() => onOpenChat(null)} />
+          <NewChatGhostRow colors={colors} tokens={tokens} indent={24} selected={selection?.botId === bot.id && selection.chatId === null} touch={touch} onPress={() => onOpenChat(null)} />
         </View>
       ) : null}
     </View>
@@ -119,6 +119,7 @@ export function SectionHeader({ colors, count, touch, collapsed, onToggle, onDis
   const label = useHover();
   const add = useHover();
   const options = useHover();
+  const tokens = nativeTokens(colors);
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingRight: 4, paddingTop: 4, paddingBottom: 4 }}>
       <Pressable
@@ -127,11 +128,11 @@ export function SectionHeader({ colors, count, touch, collapsed, onToggle, onDis
         accessibilityState={{ expanded: !collapsed }}
         onPress={onToggle}
         {...label.hoverProps}
-        style={[{ minHeight: 28, flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 4, paddingLeft: 8, paddingVertical: 4 }, noSelect]}
+        style={[{ minHeight: touch ? 44 : 28, flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 4, paddingLeft: 8, paddingVertical: 4 }, noSelect]}
       >
         <Icon name="Bot" size={12} color={colors.foregroundMuted} />
-        <Text style={{ fontSize: ui(11), letterSpacing: 0.9, color: colors.foregroundMuted }}>BOTS</Text>
-        <Text style={{ fontSize: ui(10), color: colors.foregroundMuted, opacity: 0.6 }}>{count}</Text>
+        <Text style={{ fontSize: ui(12), fontWeight: "600", color: colors.foregroundMuted }}>{t("Bots")}</Text>
+        <Text style={{ fontSize: ui(12), color: colors.foregroundMuted }}>{count}</Text>
         {label.hovered || touch ? <Icon name={collapsed ? "ChevronRight" : "ChevronDown"} size={12} color={colors.foregroundMuted} /> : null}
       </Pressable>
       <Pressable
@@ -140,9 +141,10 @@ export function SectionHeader({ colors, count, touch, collapsed, onToggle, onDis
         {...tooltip(t("New bot"), "bottom")}
         onPress={onNewBot}
         {...add.hoverProps}
-        style={{ width: 28, height: 28, alignItems: "center", justifyContent: "center", borderRadius: 6, backgroundColor: add.hovered ? colors.surface1 : "transparent" }}
+        style={touch ? { minHeight: 44, paddingHorizontal: 8, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4, borderRadius: 6, backgroundColor: add.hovered ? tokens.surfaceSidebarHover : "transparent" } : { width: 28, height: 28, alignItems: "center", justifyContent: "center", borderRadius: 6, backgroundColor: add.hovered ? tokens.surfaceSidebarHover : "transparent" }}
       >
         <Icon name="Plus" size={14} color={colors.foregroundMuted} />
+        {touch ? <Text style={{ fontSize: ui(12), color: colors.foregroundMuted }}>{t("New bot")}</Text> : null}
       </Pressable>
       <Pressable
         ref={ref}
@@ -151,27 +153,28 @@ export function SectionHeader({ colors, count, touch, collapsed, onToggle, onDis
         {...tooltip(t("Bot list options"), "bottom")}
         onPress={() => void measureAnchor(ref).then((anchor) => anchor && onDisplayMenu(anchor))}
         {...options.hoverProps}
-        style={{ width: 28, height: 28, alignItems: "center", justifyContent: "center", borderRadius: 6, backgroundColor: options.hovered ? colors.surface1 : "transparent" }}
+        style={touch ? { minHeight: 44, paddingHorizontal: 8, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4, borderRadius: 6, backgroundColor: options.hovered ? tokens.surfaceSidebarHover : "transparent" } : { width: 28, height: 28, alignItems: "center", justifyContent: "center", borderRadius: 6, backgroundColor: options.hovered ? tokens.surfaceSidebarHover : "transparent" }}
       >
-        <Icon name="Settings2" size={14} color={colors.foregroundMuted} />
+        <Icon name="SlidersHorizontal" size={14} color={colors.foregroundMuted} />
+        {touch ? <Text style={{ fontSize: ui(12), color: colors.foregroundMuted }}>{t("Options")}</Text> : null}
       </Pressable>
     </View>
   );
 }
 
-export function Footer({ colors, tabs, openTab, onTab, onEditTeam, onNewTeam, onTeamFile, onOpenSettings, onTeamMap }: { colors: Colors; tabs: readonly TeamTab[]; openTab: TeamTab | null; onTab(tabId: string): void; onEditTeam(group: BotGroup): void; onNewTeam(): void; onTeamFile(): void; onOpenSettings(): void; onTeamMap(): void }) {
+export function Footer({ colors, touch = false, tabs, openTab, onTab, onEditTeam, onNewTeam, onTeamFile, onOpenSettings, onTeamMap }: { colors: Colors; touch?: boolean; tabs: readonly TeamTab[]; openTab: TeamTab | null; onTab(tabId: string): void; onEditTeam(group: BotGroup): void; onNewTeam(): void; onTeamFile(): void; onOpenSettings(): void; onTeamMap(): void }) {
   const openLibrary = useOpenLibrary();
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 8, paddingVertical: 10, borderTopWidth: 1, borderTopColor: colors.border }}>
-      <TeamMenuButton colors={colors} tabs={tabs} openTab={openTab} onTab={onTab} onEditTeam={onEditTeam} onNewTeam={onNewTeam} onTeamFile={onTeamFile} onTeamMap={onTeamMap} />
-      <FooterIconButton colors={colors} icon="Blocks" label={t("Skills & Tools")} onPress={() => openLibrary()} />
-      <FooterIconButton colors={colors} icon="Settings2" label={t("Settings")} onPress={onOpenSettings} />
+      <TeamMenuButton colors={colors} touch={touch} tabs={tabs} openTab={openTab} onTab={onTab} onEditTeam={onEditTeam} onNewTeam={onNewTeam} onTeamFile={onTeamFile} onTeamMap={onTeamMap} />
+      <FooterIconButton colors={colors} touch={touch} icon="Blocks" label={t("Skills & Tools")} onPress={() => openLibrary()} />
+      <FooterIconButton colors={colors} touch={touch} icon="Settings2" label={t("Settings")} onPress={onOpenSettings} />
     </View>
   );
 }
 
 /** The bottom-left team switcher: the open team, its tabs as a menu, and New team. */
-function TeamMenuButton({ colors, tabs, openTab, onTab, onEditTeam, onNewTeam, onTeamFile, onTeamMap }: { colors: Colors; tabs: readonly TeamTab[]; openTab: TeamTab | null; onTab(tabId: string): void; onEditTeam(group: BotGroup): void; onNewTeam(): void; onTeamFile(): void; onTeamMap(): void }) {
+function TeamMenuButton({ colors, touch = false, tabs, openTab, onTab, onEditTeam, onNewTeam, onTeamFile, onTeamMap }: { colors: Colors; touch?: boolean; tabs: readonly TeamTab[]; openTab: TeamTab | null; onTab(tabId: string): void; onEditTeam(group: BotGroup): void; onNewTeam(): void; onTeamFile(): void; onTeamMap(): void }) {
   const menu = useMenu();
   const ref = useRef<View>(null);
   const { hovered, hoverProps } = useHover();
@@ -202,7 +205,7 @@ function TeamMenuButton({ colors, tabs, openTab, onTab, onEditTeam, onNewTeam, o
       accessibilityLabel={t("Teams, {{name}} open", { name: label })}
       onPress={open}
       {...hoverProps}
-      style={[{ flex: 1, minWidth: 0, height: 32, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 8, borderRadius: 8, backgroundColor: hovered ? colors.surface1 : "transparent" }, noSelect]}
+      style={[{ flex: 1, minWidth: 0, height: touch ? 44 : 32, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 8, borderRadius: 8, backgroundColor: hovered ? tokens.surfaceSidebarHover : "transparent" }, noSelect]}
     >
       {openTab?.group ? <TeamLogo group={openTab.group} size={16} dark={tokens.dark} /> : <Icon name="Bot" size={14} color={hovered ? colors.foreground : colors.foregroundMuted} />}
       <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, fontSize: ui(13), color: hovered ? colors.foreground : colors.foregroundMuted }}>{label}</Text>
@@ -212,8 +215,10 @@ function TeamMenuButton({ colors, tabs, openTab, onTab, onEditTeam, onNewTeam, o
 }
 
 /** The sidebar footer's trailing icon buttons (Paseo's host, import and settings buttons): 32 box, 16pt icon. */
-function FooterIconButton({ colors, icon, label, onPress }: { colors: Colors; icon: string; label: string; onPress(): void }) {
+function FooterIconButton({ colors, touch = false, icon, label, onPress }: { colors: Colors; touch?: boolean; icon: string; label: string; onPress(): void }) {
   const { hovered, hoverProps } = useHover();
+  const size = touch ? 44 : 32;
+  const tokens = nativeTokens(colors);
   return (
     <Pressable
       accessibilityRole="button"
@@ -222,7 +227,7 @@ function FooterIconButton({ colors, icon, label, onPress }: { colors: Colors; ic
       onPress={onPress}
       {...hoverProps}
       style={({ pressed }) => [
-        { width: 32, height: 32, borderRadius: 8, alignItems: "center", justifyContent: "center", backgroundColor: pressed ? colors.surface2 : hovered ? colors.surface1 : "transparent" },
+        { width: size, height: size, borderRadius: 8, alignItems: "center", justifyContent: "center", backgroundColor: pressed ? colors.surface2 : hovered ? tokens.surfaceSidebarHover : "transparent" },
         noSelect,
       ]}
     >

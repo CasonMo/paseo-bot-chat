@@ -1,7 +1,8 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { useRpc } from "@getpaseo/plugin/client";
-import { SettingsAction, SettingsCard, SettingsInput, SettingsRow, SettingsSection, SettingsSelect, SettingsSwitch, useToast } from "@getpaseo/plugin/client/ui";
+import { Icon, SettingsAction, SettingsCard, SettingsInput, SettingsRow, SettingsSection, SettingsSelect, SettingsSwitch, useToast } from "@getpaseo/plugin/client/ui";
 import { useEffect, useRef, useState } from "react";
+import { Pressable, Text, View } from "react-native";
 import {
   TelegramAccessSchema,
   channelRemoveRpc,
@@ -38,9 +39,24 @@ import {
   type RecommendationStatus,
 } from "../../shared/recommendations";
 import { confirmDialog, errorText } from "../native";
+import { ui } from "../typography";
 import { t } from "../i18n";
 
 type Colors = PluginTheme["colors"];
+
+/** Long disclosures stay folded: one line to open, the full text only when asked for. */
+function Disclosure({ colors, label, text }: { colors: Colors; label: string; text: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <View style={{ paddingHorizontal: 16, paddingVertical: 12, gap: 8 }}>
+      <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ expanded: open }} onPress={() => setOpen((value) => !value)} style={{ flexDirection: "row", alignItems: "center", gap: 6, minHeight: 32 }}>
+        <Icon name={open ? "ChevronDown" : "ChevronRight"} size={14} color={colors.foregroundMuted} />
+        <Text style={{ flex: 1, fontSize: ui(13), fontWeight: "500", color: colors.foreground }}>{label}</Text>
+      </Pressable>
+      {open ? <Text style={{ fontSize: ui(12), lineHeight: 18, color: colors.foregroundMuted }}>{text}</Text> : null}
+    </View>
+  );
+}
 
 function jevSaveError(error: unknown): string {
   switch (errorText(error).replace(/\.$/, "")) {
@@ -266,9 +282,10 @@ export function RecommendationsSection({ colors }: { colors: Colors }) {
   return (
     <SettingsSection
       title={t("Recommended replies")}
-      info={t("Host-wide optional quick replies shown under the latest bot reply in the timeline. On by default for new installs; nothing is generated or sent until the gateway is configured and confirmed, and you can turn it off at any time.")}
+      info={t("Optional quick replies under the latest bot reply.")}
     >
       <SettingsCard>
+        <Disclosure colors={colors} label={t("How recommended replies work")} text={t("Host-wide optional quick replies shown under the latest bot reply in the timeline. On by default for new installs; nothing is generated or sent until the gateway is configured and confirmed, and you can turn it off at any time.")} />
         <SettingsRow
           label={t("Status")}
           hint={statusState === "failed" ? t("Couldn't check recommendation settings.") : statusState === "loading" ? t("Checking recommendation settings…") : statusHint}
@@ -287,7 +304,7 @@ export function RecommendationsSection({ colors }: { colors: Colors }) {
           <>
             <SettingsSwitch
               label={t("Recommended replies")}
-              hint={t("On by default for new installs. When on and confirmed, each normal completed private or group reply sends only its sanitized final text (up to 1,200 characters) to the gateway to generate three short suggested replies. Nothing is sent before setup and confirmation, and you can turn it off at any time. Suggestions live only in host memory for 5 minutes and are never posted to WeCom, Feishu or Telegram.")}
+              hint={t("Sends only the sanitized reply text (up to 1,200 characters) to the confirmed gateway.")}
               value={enabled}
               disabled={busy !== null || (!enabled && !active.ready)}
               onValueChange={(next) => void changeEnabled(next)}
@@ -539,9 +556,10 @@ export function JevRoutingSection({ colors }: { colors: Colors }) {
   return (
     <SettingsSection
       title={t("Message routing")}
-      info={t("Host-wide routing applies to every group chat. AdminBot sends unnamed plain messages to the room lead using each surface's existing owner order and never calls Jev. Explicit @mentions, @everyone, task topics, queued retries, fixed targets, bot handoffs and follow-ups keep their own targets. With Jev, the saved endpoint receives the current plain message text, up to 6 recent user/assistant messages from the same topic (4,000 characters total including labels; assistant messages are labeled with their anonymous candidate option), and candidate roles/descriptions under code names (option_1, …), not separately by bot name or ID. Topic history excludes structured quotes, attachments, card replies, relay/internal notices, imported context and system prompts. For a same-topic follow-up, Jev prefers the recent actual replier unless a new message was delivered to a single member who has not replied yet, and clear topic changes go through duty routing. After a completed normal room reply, Jev may also check whether the request still leaves a concrete pending next step and dispatch at most one member; low-confidence selection returns once to a real same-topic requester, otherwise a takeover notice is shown. Secret redaction runs before truncation, but it is not absolute and identity details written in the message text or history may still be sent, so do not enter sensitive information. The 0.8 confidence cutoff is an initial heuristic, not a calibrated accuracy guarantee.")}
+      info={t("Host-wide routing applies to every group chat.")}
     >
       <SettingsCard>
+        <Disclosure colors={colors} label={t("How routing works")} text={t("Host-wide routing applies to every group chat. AdminBot sends unnamed plain messages to the room lead using each surface's existing owner order and never calls Jev. Explicit @mentions, @everyone, task topics, queued retries, fixed targets, bot handoffs and follow-ups keep their own targets. With Jev, the saved endpoint receives the current plain message text, up to 6 recent user/assistant messages from the same topic (4,000 characters total including labels; assistant messages are labeled with their anonymous candidate option), and candidate roles/descriptions under code names (option_1, …), not separately by bot name or ID. Topic history excludes structured quotes, attachments, card replies, relay/internal notices, imported context and system prompts. For a same-topic follow-up, Jev prefers the recent actual replier unless a new message was delivered to a single member who has not replied yet, and clear topic changes go through duty routing. After a completed normal room reply, Jev may also check whether the request still leaves a concrete pending next step and dispatch at most one member; low-confidence selection returns once to a real same-topic requester, otherwise a takeover notice is shown. Secret redaction runs before truncation, but it is not absolute and identity details written in the message text or history may still be sent, so do not enter sensitive information. The 0.8 confidence cutoff is an initial heuristic, not a calibrated accuracy guarantee.")} />
         <SettingsRow
           label={t("Status")}
           hint={statusState === "failed" ? t("Couldn't check the Jev key status.") : statusState === "loading" ? t("Checking the Jev key…") : configured ? t("Configured") : t("Not configured")}
@@ -576,10 +594,7 @@ export function JevRoutingSection({ colors }: { colors: Colors }) {
               hint={configured && savedEndpoint ? `${savedEndpoint} · ${savedModel}` : t("Not configured")}
             />
             {configured && savedEndpoint ? (
-              <SettingsRow
-                label={t("Data sent to Jev")}
-                hint={t("The saved endpoint {{endpoint}} (model {{model}}) receives the current plain message text, up to 6 recent user/assistant messages from this topic (4,000 characters total including labels; assistant messages are labeled with their anonymous candidate option), and candidate roles/descriptions under code names (option_1, …) instead of bot names or IDs. Structured quotes, attachments, card replies, relay/internal notices, imported context and system prompts are not included in that history. After a completed normal room reply, when Jev is enabled, the same endpoint also receives that final reply, the request it answers (up to 600 characters), up to 6 recent same-topic messages, and candidate roles/descriptions to check for a concrete pending next step; explicit mentions, receipts, ask_bot delegations, pending cards and task topics are skipped. Secret redaction runs before truncation, but it is not absolute and identity details written in the message text or history may still be sent, so do not enter sensitive information.", { endpoint: savedEndpoint, model: savedModel })}
-              />
+              <Disclosure colors={colors} label={t("Data sent to Jev")} text={t("The saved endpoint {{endpoint}} (model {{model}}) receives the current plain message text, up to 6 recent user/assistant messages from this topic (4,000 characters total including labels; assistant messages are labeled with their anonymous candidate option), and candidate roles/descriptions under code names (option_1, …) instead of bot names or IDs. Structured quotes, attachments, card replies, relay/internal notices, imported context and system prompts are not included in that history. After a completed normal room reply, when Jev is enabled, the same endpoint also receives that final reply, the request it answers (up to 600 characters), up to 6 recent same-topic messages, and candidate roles/descriptions to check for a concrete pending next step; explicit mentions, receipts, ask_bot delegations, pending cards and task topics are skipped. Secret redaction runs before truncation, but it is not absolute and identity details written in the message text or history may still be sent, so do not enter sensitive information.", { endpoint: savedEndpoint, model: savedModel })} />
             ) : null}
             {targetChanged ? (
               <SettingsRow
@@ -683,6 +698,7 @@ export function ChannelsSection({ colors, targetKind, targetId, room = false }: 
       if (mounted.current) {
         setStatuses(result.bindings);
         if (result.locale) setLocale(result.locale);
+        setError(null);
       }
     } catch (err) {
       if (mounted.current) setError(redactSecrets(errorText(err)));
@@ -780,6 +796,19 @@ export function ChannelsSection({ colors, targetKind, targetId, room = false }: 
           </SettingsCard>
         </SettingsSection>
       ) : null}
+      {error ? (
+        <SettingsSection title={t("Error")}>
+          <SettingsCard>
+            <SettingsRow label={t("Couldn't update the connection")} error={error} />
+            <SettingsAction
+              label={t("Connection status")}
+              hint={t("Reload the saved channel connections.")}
+              actionLabel={t("Retry")}
+              onPress={() => void refresh()}
+            />
+          </SettingsCard>
+        </SettingsSection>
+      ) : null}
       <SettingsSection title={t("WeCom")} info={t("Create an intelligent robot in WeCom, then paste its Bot ID and Secret here.")}>
         <SettingsCard>
           <SettingsInput
@@ -870,7 +899,7 @@ export function ChannelsSection({ colors, targetKind, targetId, room = false }: 
         <SettingsCard>
           <SettingsRow label="/chats" hint={t("List group chats (rooms).")} />
           <SettingsRow label="/bots" hint={t("List bots.")} />
-          <SettingsRow label="/chats 2 或 /bots 2" hint={t("Select a room or bot, then use /topics.")} />
+          <SettingsRow label={t("/chats 2 or /bots 2")} hint={t("Select a room or bot, then use /topics.")} />
           <SettingsRow label="/topics" hint={t("List all topics in the selected room or bot.")} />
           <SettingsRow label="/topic 2" hint={t("Switch to the second topic in the list.")} />
           <SettingsRow label="/current" hint={t("Show the selected scope and topic.")} />
@@ -878,13 +907,6 @@ export function ChannelsSection({ colors, targetKind, targetId, room = false }: 
         </SettingsCard>
       </SettingsSection>
 
-      {error ? (
-        <SettingsSection title={t("Error")}>
-          <SettingsCard>
-            <SettingsRow label={t("Couldn't update the connection")} error={error} />
-          </SettingsCard>
-        </SettingsSection>
-      ) : null}
     </>
   );
 }

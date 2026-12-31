@@ -7,7 +7,7 @@ import { displayTitle } from "../../shared/chat";
 import { aggregateBuckets, BUCKET_LABELS, displayBucket, orderChats, SIDEBAR_GROUP_LIMIT, type ChatBucket } from "../../shared/sidebar";
 import { Avatar } from "../Avatar";
 import { useBotChats, useBotHost } from "../data";
-import { useHover, withAlpha, type NativeTokens } from "../native";
+import { nativeTokens, useHover, withAlpha, type NativeTokens } from "../native";
 import { ui } from "../typography";
 import { contextMenuProps, measureAnchor } from "../ui/Menu";
 import { t } from "../i18n";
@@ -89,7 +89,7 @@ export function BotGroup(props: GroupProps) {
   const loading = !!host.api && chats.isLoading;
   const openLatest = () => {
     if (chats.data) return onSelect({ botId: bot.id, chatId: latest?.id ?? null });
-    void chats.refetch().then((result) => onSelect({ botId: bot.id, chatId: result.data?.[0]?.id ?? null }));
+    void chats.refetch().then((result) => { if (!result.isError) onSelect({ botId: bot.id, chatId: result.data?.[0]?.id ?? null }); });
   };
   // Collapsed rows carry their chats' most urgent status; open ones leave it to the rows.
   const aggregate = isOpen ? null : aggregateBuckets(unpinned.map((chat) => displayBucket(chat, !!props.unread.chats[chat.id])));
@@ -97,6 +97,15 @@ export function BotGroup(props: GroupProps) {
   let children: ReactNode = null;
   if (isOpen) {
     if (loading) children = <SkeletonRows colors={colors} />;
+    else if (host.api && chats.isError) {
+      children = (
+        <Pressable accessibilityRole="button" accessibilityLabel={t("Retry")} onPress={() => void chats.refetch()} style={({ pressed }) => ({ minHeight: touch ? 44 : 36, flexDirection: "row", alignItems: "center", gap: 8, paddingLeft: 24, paddingRight: 12, borderRadius: 8, backgroundColor: pressed ? colors.surface2 : "transparent" })}>
+          <Icon name="TriangleAlert" size={14} color={colors.statusDanger} />
+          <Text numberOfLines={1} style={{ flex: 1, fontSize: ui(13), color: colors.foregroundMuted }}>{t("Couldn't load chats")}</Text>
+          <Text style={{ fontSize: ui(12), fontWeight: "600", color: colors.accent }}>{t("Retry")}</Text>
+        </Pressable>
+      );
+    }
     else if (ordered.length > 0 || draftSelected) {
       children = (
         <>
@@ -115,11 +124,11 @@ export function BotGroup(props: GroupProps) {
             />
           ))}
           {ordered.length > SIDEBAR_GROUP_LIMIT ? <ShowMoreRow colors={colors} expanded={expanded} onPress={() => setExpanded(!expanded)} /> : null}
-          <NewChatGhostRow colors={colors} tokens={tokens} selected={draftSelected} onPress={() => onSelect({ botId: bot.id, chatId: null })} />
+          <NewChatGhostRow colors={colors} tokens={tokens} selected={draftSelected} touch={touch} onPress={() => onSelect({ botId: bot.id, chatId: null })} />
         </>
       );
     } else if (host.api) {
-      children = <NewChatGhostRow colors={colors} tokens={tokens} selected={false} onPress={() => onSelect({ botId: bot.id, chatId: null })} />;
+      children = <NewChatGhostRow colors={colors} tokens={tokens} selected={false} touch={touch} onPress={() => onSelect({ botId: bot.id, chatId: null })} />;
     }
   }
 
@@ -134,7 +143,7 @@ export function BotGroup(props: GroupProps) {
 function BotRow({ colors, tokens, bot, lead, touch, selected, isOpen, aggregate, unreadCount, hostLabel, onToggle, onBotMenu, onOpenLatest }: GroupProps & { selected: boolean; isOpen: boolean; aggregate: ChatBucket | null; unreadCount: number; hostLabel: string | null; onOpenLatest(): void }) {
   const [hovered, setHovered] = useState(false);
   const kebabRef = useRef<View>(null);
-  const backdrop = selected ? tokens.surfaceSidebarSelected : hovered ? colors.surface1 : tokens.surfaceSidebar;
+  const backdrop = selected ? tokens.surfaceSidebarSelected : hovered ? tokens.surfaceSidebarHover : tokens.surfaceSidebar;
   // The row's press target sits behind its content and the + / ⋮ buttons are its siblings,
   // not children: nested pressables let a button press leak into the row on react-native-web.
   return (
@@ -153,7 +162,7 @@ function BotRow({ colors, tokens, bot, lead, touch, selected, isOpen, aggregate,
           alignItems: "center",
           justifyContent: "space-between",
           gap: 8,
-          backgroundColor: selected ? tokens.surfaceSidebarSelected : hovered ? colors.surface1 : "transparent",
+          backgroundColor: selected ? tokens.surfaceSidebarSelected : hovered ? tokens.surfaceSidebarHover : "transparent",
         },
         noSelect,
       ]}
@@ -231,7 +240,7 @@ export const ChatRow = memo(function ChatRow({ colors, tokens, chat, bot, select
   const kebabRef = useRef<View>(null);
   const bucket = displayBucket(chat, unread);
   const title = displayTitle(chat.title);
-  const background = selected ? tokens.surfaceSidebarSelected : hovered ? colors.surface1 : "transparent";
+  const background = selected ? tokens.surfaceSidebarSelected : hovered ? tokens.surfaceSidebarHover : "transparent";
   // As in BotRow: the press target sits behind the content and the ⋮ is its sibling, so a
   // kebab press can't also select the chat.
   return (
@@ -269,7 +278,7 @@ export const ChatRow = memo(function ChatRow({ colors, tokens, chat, bot, select
           <View style={{ width: 16, height: 20, flexShrink: 0, alignItems: "center", justifyContent: "center" }}>
             <View style={{ position: "relative", width: 16, height: 16 }}>
               <Avatar avatar={bot.avatar} size={16} variant="chat" />
-              {bucket !== "done" ? <StatusBadge colors={colors} tokens={tokens} bucket={bucket} backdrop={selected ? tokens.surfaceSidebarSelected : hovered ? colors.surface1 : tokens.surfaceSidebar} /> : null}
+              {bucket !== "done" ? <StatusBadge colors={colors} tokens={tokens} bucket={bucket} backdrop={selected ? tokens.surfaceSidebarSelected : hovered ? tokens.surfaceSidebarHover : tokens.surfaceSidebar} /> : null}
             </View>
           </View>
         ) : (
@@ -299,7 +308,7 @@ export const ChatRow = memo(function ChatRow({ colors, tokens, chat, bot, select
 });
 
 /** Paseo's NewWorkspaceGhostRow: the one row indented 16 so it reads as belonging to its bot. */
-export function NewChatGhostRow({ colors, tokens, label = t("New chat"), indent = 16, selected, onPress }: { colors: Colors; tokens: NativeTokens; label?: string; indent?: number; selected: boolean; onPress(): void }) {
+export function NewChatGhostRow({ colors, tokens, label = t("New chat"), indent = 16, selected, touch = false, onPress }: { colors: Colors; tokens: NativeTokens; label?: string; indent?: number; selected: boolean; touch?: boolean; onPress(): void }) {
   const { hovered, hoverProps } = useHover();
   return (
     <Pressable
@@ -310,7 +319,7 @@ export function NewChatGhostRow({ colors, tokens, label = t("New chat"), indent 
       {...hoverProps}
       style={({ pressed }) => [
         {
-          minHeight: 36,
+          minHeight: touch ? 44 : 36,
           marginBottom: 2,
           paddingVertical: 8,
           paddingLeft: indent,
@@ -319,7 +328,7 @@ export function NewChatGhostRow({ colors, tokens, label = t("New chat"), indent 
           flexDirection: "row",
           alignItems: "center",
           gap: 8,
-          backgroundColor: pressed ? colors.surface2 : selected ? tokens.surfaceSidebarSelected : hovered ? colors.surface1 : "transparent",
+          backgroundColor: pressed ? colors.surface2 : selected ? tokens.surfaceSidebarSelected : hovered ? tokens.surfaceSidebarHover : "transparent",
         },
         noSelect,
       ]}
@@ -341,6 +350,7 @@ export function NewChatGhostRow({ colors, tokens, label = t("New chat"), indent 
 /** Paseo's SidebarGroupToggleRow. */
 function ShowMoreRow({ colors, expanded, onPress }: { colors: Colors; expanded: boolean; onPress(): void }) {
   const { hovered, hoverProps } = useHover();
+  const tokens = nativeTokens(colors);
   const label = expanded ? t("Show less") : t("Show more");
   return (
     <Pressable
@@ -360,7 +370,7 @@ function ShowMoreRow({ colors, expanded, onPress }: { colors: Colors; expanded: 
           flexDirection: "row",
           alignItems: "center",
           gap: 8,
-          backgroundColor: pressed ? colors.surface2 : hovered ? colors.surface1 : "transparent",
+          backgroundColor: pressed ? colors.surface2 : hovered ? tokens.surfaceSidebarHover : "transparent",
         },
         noSelect,
       ]}

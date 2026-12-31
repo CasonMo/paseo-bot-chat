@@ -33,8 +33,8 @@ function size(text: string): string {
 function teamLine(bot: Bot, groups: PanelProps["groups"]): string {
   const group = teamOf(bot.id, groups);
   if (!group) return t("No team.");
-  if (group.leadId === bot.id) return `Chief of Staff of ${group.name}`;
-  return `On ${group.name}`;
+  if (group.leadId === bot.id) return t("Chief of Staff of {{name}}", { name: group.name });
+  return t("On {{name}}", { name: group.name });
 }
 
 export function OverviewSection({ colors, bot, library, groups, localHost, onSetup }: PanelProps) {
@@ -133,8 +133,8 @@ function summarize(before: Bot, after: Bot): string {
     ["modeId", "mode"],
     ["thinkingOptionId", "thinking"],
   ];
-  const changed = labels.filter(([key]) => JSON.stringify(before[key]) !== JSON.stringify(after[key])).map(([, label]) => label);
-  return changed.length ? t("Changed since: {{fields}}", { fields: changed.join(", ") }) : t("Same as now");
+  const changed = labels.filter(([key]) => JSON.stringify(before[key]) !== JSON.stringify(after[key])).map(([, label]) => t(label));
+  return changed.length ? t("Changed since: {{fields}}", { fields: changed.join(t("list separator")) }) : t("Same as now");
 }
 
 export function HistorySection({ colors, bot, history, onRestore }: PanelProps) {

@@ -102,10 +102,9 @@ export function LibraryView({ colors, layout, values, commit, target, onTarget: 
     if (!(await save((current) => ({ library: upsertSkills(current, skills) })))) return;
     for (const skill of skills) void queryClient.invalidateQueries({ queryKey: skillQueryKey(skill.id) });
     const unreviewed = skills.filter((skill) => !skill.reviewedSha).length;
-    toast.show(
-      `${skills.length === 1 ? `Added ${skills[0]!.id}` : `Added ${skills.length} skills`}${unreviewed ? `. Review ${unreviewed === 1 ? "it" : "them"} before bots use ${unreviewed === 1 ? "it" : "them"}.` : ""}`,
-      { variant: "success" },
-    );
+    const added = skills.length === 1 ? t("Added {{name}}", { name: skills[0]!.id }) : t("Added {{count}} skills", { count: skills.length });
+    const review = unreviewed ? ` ${t(unreviewed === 1 ? "Review it before bots use it." : "Review them before bots use them.")}` : "";
+    toast.show(`${added}${review}`, { variant: "success" });
     setTarget({ kind: "skill", id: skills[0]!.id });
   };
 

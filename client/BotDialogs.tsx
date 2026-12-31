@@ -10,7 +10,7 @@ import { Avatar } from "./Avatar";
 import { BotTeamMark } from "./Brand";
 import { NewBotDefaults } from "./NewBotDefaults";
 import type { LocalHost } from "./data";
-import { errorText, MONO_FONT, MONO_PROPS, nativeTokens, useHover } from "./native";
+import { errorText, MONO_FONT, MONO_PROPS, nativeTokens, placeholderColor, useHover } from "./native";
 import { Button, FormTextArea, SectionLink, SheetActions } from "./panel/controls";
 import type { MenuEntry } from "./ui/Menu";
 import { code, codeLine, ui } from "./typography";
@@ -252,7 +252,7 @@ export function RenameDialog({ colors, title, initialValue, placeholder, submitL
               setError(null);
             }}
             placeholder={placeholder}
-            placeholderTextColor={colors.foregroundMuted}
+            placeholderTextColor={placeholderColor(colors)}
             autoFocus
             selectTextOnFocus
             autoCapitalize="none"
@@ -392,17 +392,20 @@ export function ExportDialog({ colors, bot, onClose }: { colors: Colors; bot: Bo
   const toast = useToast();
   const [includeMemory, setIncludeMemory] = useState(false);
   const [json, setJson] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let cancelled = false;
     setJson(null);
+    setError(null);
     exportBot({ bot, includeMemory })
       .then((result) => !cancelled && setJson(result.json))
-      .catch((error: unknown) => toast.error(errorText(error)));
+      .catch((failure: unknown) => { if (!cancelled) setError(errorText(failure)); });
     return () => {
       cancelled = true;
     };
     // The bot is a snapshot for this dialog; rebuild only when the memory choice changes.
-  }, [includeMemory]);
+  }, [includeMemory, attempt]);
   return (
     <Modal title={t("Export {{name}}", { name: bot.name })} open onOpenChange={(open) => !open && onClose()}>
       <Modal.Content>
@@ -415,11 +418,12 @@ export function ExportDialog({ colors, bot, onClose }: { colors: Colors; bot: Bo
           />
           <SettingsAction
             label={t("Copy the bot file")}
-            hint={json ? t("{{size}} KB · host, folder, tool grants, secrets and chats aren't included.", { size: (json.length / 1000).toFixed(1) }) : t("Building...")}
+            hint={json ? t("{{size}} KB · host, folder, tool grants, secrets and chats aren't included.", { size: (json.length / 1000).toFixed(1) }) : error ? t("Couldn't build the bot file.") : t("Building...")}
             actionLabel={t("Copy")}
             disabled={!json}
             onPress={() => void copyText(json!).then(() => toast.show(t("Bot file copied"), { variant: "success" }))}
           />
+          {error ? <SettingsAction label={t("Export")} hint={error} actionLabel={t("Retry")} onPress={() => setAttempt((value) => value + 1)} /> : null}
         </SettingsCard>
         <Text {...MONO_PROPS} selectable numberOfLines={16} style={{ fontFamily: MONO_FONT, fontSize: code(), lineHeight: codeLine(), color: colors.foregroundMuted }}>
           {json ?? ""}

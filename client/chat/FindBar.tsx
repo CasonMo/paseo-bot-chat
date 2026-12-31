@@ -1,8 +1,8 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Platform, Pressable, Text, TextInput, View, type NativeSyntheticEvent, type TextInputKeyPressEventData } from "react-native";
-import { CONTENT_MAX_WIDTH, nativeTokens, useHover } from "../native";
+import { CONTENT_MAX_WIDTH, nativeTokens, placeholderColor, useHover } from "../native";
 import { ui } from "../typography";
 import { tooltip } from "../ui/Tooltip";
 import { t } from "../i18n";
@@ -38,6 +38,7 @@ export function FindBar({
 }) {
   const tokens = nativeTokens(colors);
   const input = useRef<TextInput>(null);
+  const [focused, setFocused] = useState(true);
   useEffect(() => input.current?.focus(), []);
   const onKeyPress = (event: NativeSyntheticEvent<TextInputKeyPressEventData & { shiftKey?: boolean }>) => {
     const { key, shiftKey } = event.nativeEvent;
@@ -62,7 +63,7 @@ export function FindBar({
           paddingRight: 4,
           borderRadius: 6,
           borderWidth: 1,
-          borderColor: tokens.borderAccent,
+          borderColor: focused ? colors.accent : tokens.borderAccent,
           backgroundColor: colors.surface2,
         }}
       >
@@ -72,11 +73,13 @@ export function FindBar({
           accessibilityLabel={t("Find in this chat")}
           value={query}
           onChangeText={onQuery}
+          onFocus={() => setFocused(true)}
+          onBlur={() => setFocused(false)}
           onKeyPress={Platform.OS === "web" ? onKeyPress : undefined}
           onSubmitEditing={Platform.OS === "web" ? undefined : onOlder}
           blurOnSubmit={false}
           placeholder={t("Find in this chat")}
-          placeholderTextColor={colors.foregroundMuted}
+          placeholderTextColor={placeholderColor(colors)}
           selectionColor={colors.foreground}
           autoCapitalize="none"
           autoCorrect={false}
@@ -101,6 +104,7 @@ function FindButton({ colors, icon, label, onPress }: { colors: Colors; icon: st
       accessibilityRole="button"
       accessibilityLabel={label}
       {...tooltip(label, "bottom")}
+      hitSlop={10}
       onPress={onPress}
       {...hoverProps}
       style={({ pressed }) => ({ width: 24, height: 24, borderRadius: 4, alignItems: "center", justifyContent: "center", backgroundColor: hovered || pressed ? tokens.interactionHighlight : "transparent" })}

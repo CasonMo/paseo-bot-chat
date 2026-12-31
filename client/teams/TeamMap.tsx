@@ -62,7 +62,7 @@ export function TeamMap({
             <Icon name="ArrowLeft" size={20} color={colors.foregroundMuted} />
           </Pressable>
         ) : null}
-        {hostHeader ? null : <Text style={{ fontSize: ui(14), fontWeight: "300", color: colors.foreground }}>{t("Team map")}</Text>}
+        {hostHeader ? null : <Text style={{ fontSize: ui(15), fontWeight: "600", color: colors.foreground }}>{t("Team map")}</Text>}
         {compact ? null : <Text numberOfLines={1} style={{ flexShrink: 1, minWidth: 0, fontSize: ui(14), color: colors.foregroundMuted }}>{t("Your bots, their teams and who leads them")}</Text>}
         <View style={{ flex: 1 }} />
         <Button colors={colors} variant="ghost" label={t("Team file")} icon="ArrowLeftRight" onPress={onTeamFile} />
@@ -82,9 +82,9 @@ export function TeamMap({
           {groups.map((group) => {
             const { lead, members } = groupBots(group, live);
             return (
-              <Tile key={group.id} colors={colors} logo={<TeamLogo group={group} size={24} />} title={group.name || t("Untitled team")} meta={t("{{count}} bots", { count: members.length + (lead ? 1 : 0) })} onEdit={() => onEditTeam(group)}>
+              <Tile key={group.id} colors={colors} logo={<TeamLogo group={group} size={24} />} title={group.name || t("Untitled team")} meta={t(members.length + (lead ? 1 : 0) === 1 ? "1 bot" : "{{count}} bots", { count: members.length + (lead ? 1 : 0) })} onEdit={() => onEditTeam(group)}>
                 <View style={compact ? { gap: 8 } : { flexDirection: "row", alignItems: "center", gap: 12 }}>
-                  <View style={compact ? undefined : { width: 240 }}>
+                  <View style={compact ? undefined : { flex: 1, minWidth: 0 }}>
                     {lead ? card(lead, true) : <Placeholder colors={colors} text={t("No Chief of Staff yet")} />}
                   </View>
                   <View style={{ alignItems: "center" }}>
@@ -96,7 +96,7 @@ export function TeamMap({
             );
           })}
           {groups.length > 0 && loose.length > 0 ? (
-            <Tile colors={colors} title={t("Bots without a team")} meta={t("{{count}} bots", { count: loose.length })}>
+            <Tile colors={colors} title={t("Bots without a team")} meta={t(loose.length === 1 ? "1 bot" : "{{count}} bots", { count: loose.length })}>
               <View style={{ gap: 8 }}>{loose.map((bot) => card(bot))}</View>
             </Tile>
           ) : null}
@@ -132,10 +132,10 @@ function Placeholder({ colors, text }: { colors: Colors; text: string }) {
 }
 
 const STATUS: Partial<Record<ReturnType<typeof chatBucket>, { label: string; color: (colors: Colors) => string }>> = {
-  running: { label: "Working", color: (colors) => nativeTokens(colors).statusDotRunning },
-  needs_input: { label: "Waiting for you", color: (colors) => nativeTokens(colors).statusDotWarning },
-  failed: { label: "Failed", color: (colors) => nativeTokens(colors).statusDotDanger },
-  attention: { label: "Ready to review", color: (colors) => nativeTokens(colors).statusDotSuccess },
+  running: { label: "Working", color: (colors) => nativeTokens(colors).statusTextRunning },
+  needs_input: { label: "Waiting for you", color: (colors) => nativeTokens(colors).statusTextWarning },
+  failed: { label: "Failed", color: (colors) => nativeTokens(colors).statusTextDanger },
+  attention: { label: "Ready to review", color: (colors) => nativeTokens(colors).statusTextSuccess },
 };
 
 function BotCard({ colors, bot, lead, localHost, onPress }: { colors: Colors; bot: Bot; lead: boolean; localHost: LocalHost; onPress(): void }) {

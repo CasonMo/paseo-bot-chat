@@ -172,6 +172,15 @@ function LogDay({ colors, bot, day, onBack, onClose }: { colors: Colors; bot: Bo
             <Text selectable {...MONO_PROPS} style={{ fontFamily: MONO_FONT, fontSize: code(), lineHeight: codeLine(), color: colors.foreground }}>
               {text.data.text?.trim() || t("This day's log is empty.")}
             </Text>
+          ) : text.isError ? (
+            <View style={{ gap: 10 }}>
+              <Text accessibilityRole="alert" style={{ fontSize: ui(13), color: colors.statusDanger }}>
+                {t("Couldn't read this log: {{error}}", { error: errorText(text.error) })}
+              </Text>
+              <View style={{ alignItems: "flex-start" }}>
+                <Button colors={colors} label={t("Retry")} onPress={() => void text.refetch()} />
+              </View>
+            </View>
           ) : (
             <ActivityIndicator size="small" color={colors.foregroundMuted} />
           )}

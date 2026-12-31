@@ -2,7 +2,8 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon, Modal, ScrollView, SettingsRow } from "@getpaseo/plugin/client/ui";
 import { useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import { SearchField } from "./controls";
+import { SearchField, useCompact } from "./controls";
+import { nativeTokens, useHover } from "../native";
 import { ui } from "../typography";
 import { t } from "../i18n";
 
@@ -28,6 +29,8 @@ export function ModelSelect({
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const compact = useCompact();
+  const { hovered, hoverProps } = useHover();
   const current = options.find((option) => option.value === value)?.label ?? (value || t("Default"));
   const filtered = useMemo(() => {
     const needle = query.trim().toLocaleLowerCase();
@@ -47,13 +50,20 @@ export function ModelSelect({
           accessibilityLabel={label}
           disabled={disabled}
           onPress={() => setOpen(true)}
+          {...hoverProps}
           style={{
+            minHeight: compact ? 44 : 32,
             minWidth: 0,
             flex: 1,
             flexDirection: "row",
             alignItems: "center",
             justifyContent: "flex-end",
             gap: 8,
+            paddingHorizontal: 10,
+            borderRadius: 8,
+            borderWidth: 1,
+            borderColor: hovered ? nativeTokens(colors).borderAccent : colors.border,
+            backgroundColor: hovered ? colors.surface2 : colors.surface1,
             opacity: disabled ? 0.5 : 1,
           }}
         >
@@ -72,7 +82,7 @@ export function ModelSelect({
                 accessibilityState={{ selected: option.value === value }}
                 onPress={() => choose(option.value)}
                 style={({ pressed }) => ({
-                  minHeight: 40,
+                  minHeight: compact ? 44 : 40,
                   paddingHorizontal: 12,
                   paddingVertical: 8,
                   borderRadius: 8,

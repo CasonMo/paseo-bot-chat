@@ -2,9 +2,8 @@ import { ScrollView } from "@getpaseo/plugin/client/ui";
 import { useLayoutEffect, useRef, useState } from "react";
 import { View, type ScrollView as NativeScrollView } from "react-native";
 import { BotTeamBrand } from "./Brand";
-import { nativeTokens, withAlpha } from "./native";
+import { nativeTokens } from "./native";
 import { SearchField } from "./panel/controls";
-import { Splash } from "./Splash";
 import { trackSidebarPosition } from "./web";
 import { AdminBar, EmptyState, Footer, SectionHeader } from "./sidebar/chrome";
 import { GroupChatSection } from "./sidebar/group-chats";
@@ -40,6 +39,10 @@ export function BotSidebar(props: BotSidebarProps) {
     const text = `${bot.name} ${bot.title} ${bot.description}`.toLocaleLowerCase();
     return terms.every((term) => text.includes(term));
   });
+  const shownRooms = terms.length === 0 ? props.groupChats : props.groupChats.filter((chat) => {
+    const text = `${chat.name} ${chat.threads.map((thread) => thread.title).join(" ")}`.toLocaleLowerCase();
+    return terms.every((term) => text.includes(term));
+  });
   const pinnedIds = new Set(listUi.pinnedChats.map((pin) => pin.chatId));
   const listedBots = new Map(shown.map((bot) => [bot.id, bot]));
   const pins = listUi.pinnedChats.filter((pin) => listedBots.has(pin.botId));
@@ -48,14 +51,25 @@ export function BotSidebar(props: BotSidebarProps) {
   if (props.splash && bots.length === 0 && hiddenArchivedCount === 0 && pins.length === 0 && !openTab && props.groupChats.length === 0 && !props.adminBot) {
     return (
       <View style={{ flex: 1, paddingBottom: bottomInset, backgroundColor: tokens.surfaceSidebar }}>
-        <Splash colors={colors} background={tokens.surfaceSidebar} />
-        <Footer colors={colors} tabs={props.tabs} openTab={openTab} onTab={props.onTab} onEditTeam={onEditTeam} onNewTeam={props.onNewTeam} onTeamFile={props.onTeamFile} onOpenSettings={props.onOpenSettings} onTeamMap={props.onTeamMap} />
+        <View style={{ borderBottomWidth: 1, borderBottomColor: colors.border, paddingBottom: 8 }}>
+          <BotTeamBrand colors={colors} />
+        </View>
+        <View style={{ flex: 1, justifyContent: "center", paddingBottom: 24 }}>
+          <EmptyState
+            colors={colors}
+            title={t("No bots yet")}
+            description={t("Create a bot, or copy the bots and teams from the paseo-bots installation.")}
+            action={{ icon: "Plus", label: t("New bot"), onPress: onNewBot }}
+            secondary={{ icon: "Download", label: t("Import from Bots"), onPress: props.onImportLegacy }}
+          />
+        </View>
+        <Footer colors={colors} touch={props.touch} tabs={props.tabs} openTab={openTab} onTab={props.onTab} onEditTeam={onEditTeam} onNewTeam={props.onNewTeam} onTeamFile={props.onTeamFile} onOpenSettings={props.onOpenSettings} onTeamMap={props.onTeamMap} />
       </View>
     );
   }
   return (
     <View style={{ flex: 1, paddingBottom: bottomInset, backgroundColor: tokens.surfaceSidebar }}>
-      <View style={{ borderBottomWidth: 1, borderBottomColor: colors.border, paddingBottom: 8, backgroundColor: withAlpha(colors.accent, 0.06) }}>
+      <View style={{ borderBottomWidth: 1, borderBottomColor: colors.border, paddingBottom: 8 }}>
         <BotTeamBrand colors={colors} />
       </View>
       {available.length || query ? <View style={{ paddingHorizontal: 8, paddingTop: 8, paddingBottom: 6 }}><SearchField colors={colors} value={query} onChangeText={setQuery} placeholder={t("Find bots…")} /></View> : null}
@@ -69,14 +83,14 @@ export function BotSidebar(props: BotSidebarProps) {
         contentContainerStyle={{ paddingHorizontal: 8, paddingTop: 2, paddingBottom: 16 }}
       >
         {pins.length > 0 ? <PinnedSection {...rowProps} pins={pins} botById={listedBots} tokens={tokens} /> : null}
-        {terms.length === 0 ? <GroupChatSection {...props} bots={groupBots} tokens={tokens} /> : null}
+        {shownRooms.length > 0 ? <GroupChatSection {...props} groupChats={shownRooms} bots={groupBots} tokens={tokens} /> : null}
         {available.length > 0 || hiddenArchivedCount > 0 || !!openTab?.group ? <SectionHeader colors={colors} count={available.length} touch={props.touch} collapsed={botsCollapsed} onToggle={props.onToggleBots} onDisplayMenu={props.onDisplayMenu} onNewBot={onNewBot} /> : null}
         {botsCollapsed ? null : (
           <>
             {shown.map((bot) => (
               <BotGroup key={bot.id} {...rowProps} tokens={tokens} bot={bot} lead={bot.id === leadId} pinnedIds={pinnedIds} />
             ))}
-            {terms.length > 0 && shown.length === 0 ? <EmptyState colors={colors} title={t("No matching bots")} description={t("Search by name, role or description.")} action={{ icon: "X", label: t("Clear search"), onPress: () => setQuery("") }} /> : openTab?.group && shown.length === 0 ? (
+            {terms.length > 0 && shown.length === 0 && shownRooms.length === 0 ? <EmptyState colors={colors} title={t("No matching bots or rooms")} description={t("Search bot names, roles, descriptions, rooms and topics.")} action={{ icon: "X", label: t("Clear search"), onPress: () => setQuery("") }} /> : openTab?.group && shown.length === 0 ? (
               <EmptyState colors={colors} title={t("No bots on this team")} description={t("Add bots to it in the team's settings.")} action={{ icon: "Pencil", label: t("Edit team"), onPress: () => onEditTeam(openTab.group!) }} />
             ) : bots.length === 0 ? (
               hiddenArchivedCount > 0 ? (
@@ -99,7 +113,7 @@ export function BotSidebar(props: BotSidebarProps) {
           </>
         )}
       </ScrollView>
-      <Footer colors={colors} tabs={props.tabs} openTab={openTab} onTab={props.onTab} onEditTeam={onEditTeam} onNewTeam={props.onNewTeam} onTeamFile={props.onTeamFile} onOpenSettings={props.onOpenSettings} onTeamMap={props.onTeamMap} />
+      <Footer colors={colors} touch={props.touch} tabs={props.tabs} openTab={openTab} onTab={props.onTab} onEditTeam={onEditTeam} onNewTeam={props.onNewTeam} onTeamFile={props.onTeamFile} onOpenSettings={props.onOpenSettings} onTeamMap={props.onTeamMap} />
     </View>
   );
 }

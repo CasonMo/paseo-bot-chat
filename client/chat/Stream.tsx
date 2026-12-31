@@ -420,6 +420,11 @@ export function ChatStream({ colors, chat, api, agentId, compact, platform, type
   const [bookmarkPages, setBookmarkPages] = useState(0);
   const [bookmarkBudget, setBookmarkBudget] = useState(25);
   const bookmarkPage = useRef<string | null>(null);
+  useEffect(() => {
+    if (!bookmarkHighlight) return;
+    const timer = setTimeout(() => setBookmarkHighlight(null), 2500);
+    return () => clearTimeout(timer);
+  }, [bookmarkHighlight]);
   useEffect(() => { setBookmarkPages(0); setBookmarkBudget(25); bookmarkPage.current = null; }, [revealBookmark]);
   useEffect(() => {
     if (!revealBookmark || chat.loading || chat.loadingOlder || (!chat.agent && !chat.error)) return;
@@ -493,7 +498,7 @@ export function ChatStream({ colors, chat, api, agentId, compact, platform, type
 
   const auxiliary = (
     <View>
-      {running ? <WorkingIndicator colors={colors} startedAt={chat.agent?.activeTurn?.startedAt} /> : layout.auxiliaryFooter ? <CompletedTurnFooter colors={colors} footer={layout.auxiliaryFooter} voice={context.voice} /> : null}
+      {running ? <WorkingIndicator colors={colors} startedAt={chat.agent?.activeTurn?.startedAt} /> : layout.auxiliaryFooter ? <CompletedTurnFooter colors={colors} compact={compact} footer={layout.auxiliaryFooter} voice={context.voice} /> : null}
       {permissions.length > 0 ? (
         <View style={{ width: "100%", maxWidth: CONTENT_MAX_WIDTH, alignSelf: "center", paddingHorizontal: 8 }}>
           <View style={{ gap: 12 }}>
@@ -646,7 +651,7 @@ const StreamItem = memo(function StreamItem({ item, context, typeVersion, testID
       <RowFrame key={typeVersion} testID={testID} gapBelow={item.gapBelow} highlight={context.highlightKey === item.row.key ? context.colors.surface2 : undefined}>
         <RowContent row={item.row} context={context} compactBottom={item.compactBottom} />
       </RowFrame>
-      {item.footer ? <CompletedTurnFooter colors={context.colors} footer={item.footer} voice={context.voice} /> : null}
+      {item.footer ? <CompletedTurnFooter colors={context.colors} compact={context.compact} footer={item.footer} voice={context.voice} /> : null}
     </>
   );
 });

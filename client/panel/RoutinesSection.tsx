@@ -42,12 +42,12 @@ function routineMeta(routine: Routine, run: RoutineRun | undefined, next: Date |
   const parts = [describeScheduleText(routine.schedule)];
   const when = relativeTimeText(run?.startedAt);
   if (!run) parts.push(t("Never run"));
-  else if (run.status === "failed") parts.push(`Failed ${when}: ${run.error ?? "unknown error"}`);
-  else if (run.status === "canceled") parts.push(`Stopped ${when}`);
-  else if (run.status === "skipped-busy") parts.push(`Skipped ${when}, still working`);
-  else if (run.status === "skipped-missed") parts.push(`Missed ${when}`);
-  else parts.push(`Last run ${when}`);
-  if (routine.enabled && next) parts.push(`Next run ${formatNextRun(next)}`);
+  else if (run.status === "failed") parts.push(t("Failed {{when}}: {{error}}", { when, error: run.error ?? t("unknown error") }));
+  else if (run.status === "canceled") parts.push(t("Stopped {{when}}", { when }));
+  else if (run.status === "skipped-busy") parts.push(t("Skipped {{when}}, still working", { when }));
+  else if (run.status === "skipped-missed") parts.push(t("Missed {{when}}", { when }));
+  else parts.push(t("Last run {{when}}", { when }));
+  if (routine.enabled && next) parts.push(t("Next run {{when}}", { when: formatNextRun(next) }));
   return parts.join(" · ");
 }
 
@@ -64,9 +64,9 @@ function runTime(at: Date, now: Date): string {
   const day = new Date(at.getFullYear(), at.getMonth(), at.getDate()).getTime();
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
   const offset = Math.round((day - today) / 86_400_000);
-  if (offset === 0) return `Today ${time}`;
-  if (offset === 1) return `Tomorrow ${time}`;
-  if (offset === -1) return `Yesterday ${time}`;
+  if (offset === 0) return t("Today {{time}}", { time });
+  if (offset === 1) return t("Tomorrow {{time}}", { time });
+  if (offset === -1) return t("Yesterday {{time}}", { time });
   return `${at.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })} ${time}`;
 }
 
@@ -169,7 +169,7 @@ export function RoutinesSection({ colors, bot, localHost, onPatch, flush, onOpen
 
   return (
     <>
-      {records.isError ? <Alert colors={colors} description={errorText(records.error)} /> : null}
+      {records.isError ? <Alert colors={colors} description={errorText(records.error)} actionLabel={t("Retry")} onAction={() => void records.refetch()} /> : null}
       {records.data?.scheduler === false ? (
         <View style={{ marginBottom: 24 }}>
           <Alert colors={colors} variant="warning" description={records.data.error ?? t("The scheduler is connecting to Paseo. Routines resume when the connection is ready.")} />
@@ -250,7 +250,7 @@ export function RoutinesSection({ colors, bot, localHost, onPatch, flush, onOpen
               <SettingsCard>
                 {recent.length === 0 ? <CardNote colors={colors} text={t("No runs yet")} /> : null}
                 {recent.map(({ run: entry, routine }) => {
-                  const hint = [`${runTime(new Date(entry.startedAt), now)} · ${RUN_LABELS[entry.status]} · ${TRIGGER_LABELS[entry.trigger]}`, entry.error ?? entry.output].filter(Boolean).join("\n");
+                  const hint = [`${runTime(new Date(entry.startedAt), now)} · ${t(RUN_LABELS[entry.status])} · ${t(TRIGGER_LABELS[entry.trigger])}`, entry.error ?? entry.output].filter(Boolean).join("\n");
                   const agentId = entry.agentId;
                   return <Fragment key={entry.id}>
                     {agentId ? <SettingsAction
@@ -327,6 +327,7 @@ function RoutineForm({ colors, bot, host, hostTimeZone, routine, mutedChatIds, o
   const [id] = useState(() => routine?.id ?? newRoutineId());
   const [name, setName] = useState(routine?.name ?? "");
   const [prompt, setPrompt] = useState(routine?.prompt ?? "");
+  const [promptTouched, setPromptTouched] = useState(false);
   const [schedule, setSchedule] = useState<RoutineSchedule>(original);
   const [resultsChatId, setResultsChatId] = useState<string | null>(routine?.resultsChatId ?? null);
   const [runChatMode, setRunChatMode] = useState<"new" | "reuse">(routine?.runChatMode ?? "new");
@@ -352,6 +353,11 @@ function RoutineForm({ colors, bot, host, hostTimeZone, routine, mutedChatIds, o
   const onceChanged = original.kind !== "once" || onceDate?.getTime() !== new Date(original.at).getTime();
   const onceError = !once || zoneError ? null : !onceDate ? t("Use YYYY-MM-DD HH:MM") : onceChanged && onceDate.getTime() <= Date.now() ? t("Pick a time in the future") : null;
   const canSubmit = prompt.trim().length > 0 && prompt.length <= 20_000 && !cronError && !onceError && !zoneError && !intervalError;
+  const dirty = name !== (routine?.name ?? "") || prompt !== (routine?.prompt ?? "") || JSON.stringify(schedule) !== JSON.stringify(original) || resultsChatId !== (routine?.resultsChatId ?? null) || runChatMode !== (routine?.runChatMode ?? "new") || archiveRunChat !== (routine?.archiveRunChat ?? false);
+  const cancel = async () => {
+    if (dirty && !(await confirmDialog({ title: t("Discard changes"), message: t("Discard your changes to {{name}}?", { name: routine ? routine.name : name.trim() || t("New routine") }), confirmLabel: t("Discard"), destructive: true }))) return;
+    onCancel();
+  };
 
   // Runs' own chats aren't offered as a results chat; a chosen chat that's gone stays listed so it can be changed.
   const resultChats = (chats.data ?? []).filter((chat) => !chat.labels?.[ROUTINE_LABEL]);
@@ -373,12 +379,12 @@ function RoutineForm({ colors, bot, host, hostTimeZone, routine, mutedChatIds, o
   };
 
   return (
-    <Modal title={routine ? t("Edit routine") : t("New routine")} open onOpenChange={(open) => !open && onCancel()}>
+    <Modal title={routine ? t("Edit routine") : t("New routine")} open onOpenChange={(open) => !open && void cancel()}>
       <Modal.Content contentContainerStyle={{ gap: 0 }}>
         <View style={{ marginBottom: 24 }}>
           <SettingsCard>
             <InputField colors={colors} label={t("Name")} initialValue={name} placeholder={t("Morning check-in")} onChangeText={setName} />
-            <TextAreaField colors={colors} label={t("Prompt")} hint={t("Sent as the first message of each run")} error={prompt.length > 20_000 ? t("Keep the prompt within 20,000 characters") : null} defaultValue={prompt} onChangeText={setPrompt} placeholder={t("What should the bot do each run?")} />
+            <TextAreaField colors={colors} label={t("Prompt")} hint={t("Sent as the first message of each run")} error={prompt.length > 20_000 ? t("Keep the prompt within 20,000 characters") : promptTouched && prompt.trim().length === 0 ? t("Enter a prompt.") : null} defaultValue={prompt} onChangeText={setPrompt} onBlur={() => setPromptTouched(true)} placeholder={t("What should the bot do each run?")} />
           </SettingsCard>
         </View>
         <SettingsSection title={t("Cadence")} info={t("A run that is still working when the next is due is skipped. Calendar schedules follow the selected time zone, including daylight saving.")}>
@@ -477,7 +483,7 @@ function RoutineForm({ colors, bot, host, hostTimeZone, routine, mutedChatIds, o
           </SettingsCard>
         </SettingsSection>
         <SheetFooter>
-          <Button colors={colors} size="md" label={t("Cancel")} onPress={onCancel} style={{ flex: 1 }} />
+          <Button colors={colors} size="md" label={t("Cancel")} onPress={() => void cancel()} style={{ flex: 1 }} />
           <Button colors={colors} size="md" variant="default" label={routine ? t("Save changes") : t("Create routine")} disabled={!canSubmit} onPress={submit} style={{ flex: 1 }} />
         </SheetFooter>
       </Modal.Content>

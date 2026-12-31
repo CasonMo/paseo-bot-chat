@@ -2,7 +2,7 @@ import { openExternalUrl, useRpc } from "@getpaseo/plugin/client";
 import { copyText, SettingsAction, SettingsCard, SettingsInput, SettingsRow, SettingsSection } from "@getpaseo/plugin/client/ui";
 import { useEffect, useRef, useState } from "react";
 import { mcpOAuthCancelRpc, mcpOAuthDisconnectRpc, mcpOAuthFinishRpc, mcpOAuthStartRpc, mcpOAuthStatusRpc, type McpOAuthStatus } from "../../shared/mcp-oauth";
-import { errorText } from "../native";
+import { confirmDialog, errorText } from "../native";
 import { t } from "../i18n";
 
 interface McpOAuthProps {
@@ -145,7 +145,7 @@ export function McpOAuth({ serverId, onConnected, onDisconnected }: McpOAuthProp
         </> : null}
       </> : <>
         <SettingsAction label={status?.connected ? t("Reconnect account") : t("Connect account")} actionLabel={busy === "start" ? t("Opening…") : status?.connected ? t("Reconnect") : t("Connect")} disabled={disabled || !status} onPress={begin} />
-        {status?.connected || status?.clientId ? <SettingsAction label={t("Disconnect account")} hint={t("Removes this server's saved credentials from the host.")} actionLabel={busy === "disconnect" ? t("Disconnecting…") : t("Disconnect")} disabled={disabled} onPress={() => void perform("disconnect", () => disconnect({ serverId }), () => { callbacks.current.onDisconnected(); setClientId(undefined); setClientSecret(""); setFormRevision((value) => value + 1); })} /> : null}
+        {status?.connected || status?.clientId ? <SettingsAction label={t("Disconnect account")} hint={t("Removes this server's saved credentials from the host.")} actionLabel={busy === "disconnect" ? t("Disconnecting…") : t("Disconnect")} disabled={disabled} onPress={() => void confirmDialog({ title: t("Disconnect account?"), message: t("Removes this server's saved credentials from the host."), confirmLabel: t("Disconnect"), cancelLabel: t("Cancel"), destructive: true }).then((confirmed) => { if (confirmed) void perform("disconnect", () => disconnect({ serverId }), () => { callbacks.current.onDisconnected(); setClientId(undefined); setClientSecret(""); setFormRevision((value) => value + 1); }); })} /> : null}
         <SettingsAction label={t("Client registration")} hint={t("Most servers register automatically. Configure a client only if the server requires one.")} actionLabel={advanced ? t("Hide") : t("Configure")} disabled={disabled || !status} onPress={() => setAdvanced((value) => !value)} />
         {advanced ? <>
           <SettingsInput key={`client-${status?.clientId ?? ""}`} label={t("Client ID")} initialValue={clientId ?? status?.clientId ?? ""} placeholder={t("Automatic registration")} hint={t("Leave empty for discovery and automatic registration. An HTTPS URL can identify client metadata.")} disabled={disabled} onChangeText={setClientId} />

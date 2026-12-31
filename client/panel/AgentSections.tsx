@@ -101,8 +101,8 @@ function GrantsSection({ colors, bot, library, localHost, onPatch }: PanelProps)
   return (
     <SettingsSection
       title={t("Always allowed")}
-      info={'Tools from the bot\'s MCP servers it may use without asking, one "server/tool" per line. Only providers with exact tool grants (Claude, Codex, OpenCode) accept these.'}
-      trailing={<SectionMeta colors={colors} text={`${grants.length} valid${ignored ? ` · ${ignored} ignored` : ""}`} tone={ignored ? "warning" : undefined} />}
+      info={t("Tools from the bot's MCP servers it may use without asking, one \"server/tool\" per line. Only providers with exact tool grants (Claude, Codex, OpenCode) accept these.")}
+      trailing={<SectionMeta colors={colors} text={t("{{valid}} valid", { valid: grants.length }) + (ignored ? t(" · {{count}} ignored", { count: ignored }) : "")} tone={ignored ? "warning" : undefined} />}
     >
       <SettingsCard>
         {oauthNeedsProviderApproval ? <SettingsRow label={t("OAuth approvals")} hint={t("With this Paseo version, automatic approval of individual OAuth tools is available only with Claude. Other providers use their normal approval prompts.")} /> : null}
@@ -141,10 +141,10 @@ function PaseoToolsSection({ colors, bot, localHost }: Pick<PanelProps, "colors"
     : state.on
       ? t("Other agents, workspaces, terminals, schedules and the browser")
       : state.reason === "provider"
-        ? `Off for ${bot.provider} on ${host.label}`
+        ? t("Off for {{provider}} on {{host}}", { provider: bot.provider, host: host.label })
         : state.reason === "host"
-          ? `Off for every agent on ${host.label}`
-          : `Paseo's MCP server is off on ${host.label}`;
+          ? t("Off for every agent on {{host}}", { host: host.label })
+          : t("Paseo's MCP server is off on {{host}}", { host: host.label });
   return (
     <SettingsSection title={t("Paseo tools")} info={t("Paseo gives every agent it starts its own tools, bots included. Changing this changes it for all agents on the host.")}>
       <SettingsCard>
@@ -225,7 +225,7 @@ export function ModelSection({ colors, bot, localHost, onPatch }: PanelProps) {
             <SettingsSelect
               label={t("Host")}
               hint={host.isLocal ? t("This host") : undefined}
-              error={host.online ? null : `${host.label} is offline, so its providers can't be listed`}
+              error={host.online ? null : t("{{host}} is offline, so its providers can't be listed", { host: host.label })}
               value={bot.hostId ?? ""}
               options={[
                 { label: localHost.label, value: "" },
@@ -308,7 +308,7 @@ function AllowedCommands({ colors, bot }: Pick<PanelProps, "colors" | "bot">) {
   const key = ["paseo-bot-chat", "commands", bot.id];
   const rules = useQuery({ queryKey: key, queryFn: () => list({ botId: bot.id }) });
   const items = rules.data?.rules ?? [];
-  const info = "Commands this bot runs without asking you: the exact command, in the exact folder. Add one with Always allow on the command's approval card.";
+  const info = t("Commands this bot runs without asking you: the exact command, in the exact folder. Add one with Always allow on the command's approval card.");
   return (
     <SettingsSection title={t("Commands")} info={info}>
       <SettingsCard>

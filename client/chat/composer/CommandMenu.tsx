@@ -3,6 +3,7 @@ import { ScrollView } from "@getpaseo/plugin/client/ui";
 import { Pressable, Text, View } from "react-native";
 import { nativeTokens } from "../../native";
 import { ui } from "../../typography";
+import { t } from "../../i18n";
 import type { SlashCommand } from "./logic";
 
 type Colors = PluginTheme["colors"];
@@ -14,6 +15,7 @@ type Colors = PluginTheme["colors"];
  */
 export function CommandMenu({
   colors,
+  compact = false,
   commands,
   activeIndex,
   loading,
@@ -22,6 +24,7 @@ export function CommandMenu({
   onSelect,
 }: {
   colors: Colors;
+  compact?: boolean;
   commands: readonly SlashCommand[];
   activeIndex: number;
   loading: boolean;
@@ -30,7 +33,7 @@ export function CommandMenu({
   onSelect(command: SlashCommand): void;
 }) {
   const tokens = nativeTokens(colors);
-  const empty = loading ? "Loading..." : error ?? "No results found.";
+  const empty = loading ? t("Loading…") : error ?? t("No results found.");
   return (
     <View
       accessibilityRole="menu"
@@ -70,7 +73,7 @@ export function CommandMenu({
                 flexDirection: "row",
                 alignItems: "center",
                 gap: 8,
-                minHeight: 36,
+                minHeight: compact ? 44 : 36,
                 paddingHorizontal: 12,
                 paddingVertical: 8,
                 backgroundColor: index === activeIndex ? colors.surface2 : "transparent",

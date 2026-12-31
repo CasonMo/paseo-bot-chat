@@ -3,13 +3,14 @@ import { useRpc } from "@getpaseo/plugin/client";
 import { Modal, SettingsCard, SettingsSection, SettingsSelect, SettingsSwitch } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { View } from "react-native";
+import { Text, View } from "react-native";
 import { accountLabel, type AppAccount } from "../../shared/apps";
 import type { AppRule } from "../../shared/bot";
 import { appsToolsRpc } from "../../shared/rpc";
 import { APPS_KEY } from "../library/apps";
-import { errorText } from "../native";
+import { confirmDialog, errorText } from "../native";
 import { Button, CardNote, SearchField, SectionMeta, SheetActions } from "./controls";
+import { ui } from "../typography";
 import { t } from "../i18n";
 
 type Colors = PluginTheme["colors"];
@@ -43,6 +44,13 @@ export function AppAccessSheet({
   const [mode, setMode] = useState<Mode>(Array.isArray(rule?.tools) ? "chosen" : (rule?.tools ?? "all"));
   const [chosen, setChosen] = useState<string[]>(Array.isArray(rule?.tools) ? rule.tools : []);
   const [query, setQuery] = useState("");
+  const [initial] = useState(() => ({ account, mode, chosen }));
+  const canSave = !(mode === "chosen" && chosen.length === 0);
+  const dirty = account !== initial.account || mode !== initial.mode || JSON.stringify(chosen) !== JSON.stringify(initial.chosen);
+  const close = async () => {
+    if (dirty && !(await confirmDialog({ title: t("Discard changes"), message: t("Discard your changes to {{name}}?", { name: app.name }), confirmLabel: t("Discard"), destructive: true }))) return;
+    onClose();
+  };
   const needle = query.trim().toLowerCase();
   const shown = needle ? list.filter((tool) => tool.name.toLowerCase().includes(needle) || tool.slug.toLowerCase().includes(needle)) : list;
   const readOnly = list.filter((tool) => tool.readOnly);
@@ -54,7 +62,7 @@ export function AppAccessSheet({
   };
 
   return (
-    <Modal title={app.name} open onOpenChange={(open) => !open && onClose()}>
+    <Modal title={app.name} open onOpenChange={(open) => !open && void close()}>
       <Modal.Content contentContainerStyle={{ gap: 0 }}>
         {accounts.length > 1 ? (
           <SettingsSection title={t("Account")} info={t("With any account, the bot picks one by its name.")}>
@@ -72,7 +80,7 @@ export function AppAccessSheet({
           <SettingsCard>
             <SettingsSelect
               label={t("Allowed tools")}
-              hint={mode === "read" && tools.data ? `${readOnly.length} of ${list.length} tools` : undefined}
+              hint={mode === "read" && tools.data ? t("{{readonly}} of {{total}} tools", { readonly: readOnly.length, total: list.length }) : undefined}
               value={mode}
               options={[
                 { label: t("All tools"), value: "all" },
@@ -87,7 +95,7 @@ export function AppAccessSheet({
           <SettingsSection title={t("Chosen tools")} trailing={tools.data ? <SectionMeta colors={colors} text={t("{{chosen}} of {{total}}", { chosen: chosen.length, total: list.length })} /> : undefined}>
             {list.length > 12 ? (
               <View style={{ marginBottom: 12 }}>
-                <SearchField colors={colors} value={query} onChangeText={setQuery} placeholder={`Search ${app.name} tools`} />
+                <SearchField colors={colors} value={query} onChangeText={setQuery} placeholder={t("Search {{name}} tools", { name: app.name })} />
               </View>
             ) : null}
             <SettingsCard>
@@ -98,7 +106,7 @@ export function AppAccessSheet({
                 <SettingsSwitch
                   key={tool.slug}
                   label={tool.name}
-                  hint={tool.readOnly ? `${tool.slug} · read-only` : tool.slug}
+                  hint={tool.readOnly ? t("{{slug}} · read-only", { slug: tool.slug }) : tool.slug}
                   value={chosen.includes(tool.slug)}
                   onValueChange={(on) => setChosen((current) => (on ? [...current, tool.slug] : current.filter((slug) => slug !== tool.slug)))}
                 />
@@ -106,9 +114,10 @@ export function AppAccessSheet({
             </SettingsCard>
           </SettingsSection>
         ) : null}
+        {!canSave ? <Text style={{ fontSize: ui(12), color: colors.foregroundMuted, marginBottom: 8 }}>{t("Choose at least one tool to save.")}</Text> : null}
         <SheetActions>
-          <Button colors={colors} variant="ghost" label={t("Cancel")} onPress={onClose} />
-          <Button colors={colors} variant="default" label={t("Save")} disabled={mode === "chosen" && chosen.length === 0} onPress={() => onSave({ tools: mode === "chosen" ? chosen : mode, account })} />
+          <Button colors={colors} variant="ghost" label={t("Cancel")} onPress={() => void close()} />
+          <Button colors={colors} variant="default" label={t("Save")} disabled={!canSave} onPress={() => onSave({ tools: mode === "chosen" ? chosen : mode, account })} />
         </SheetActions>
       </Modal.Content>
     </Modal>

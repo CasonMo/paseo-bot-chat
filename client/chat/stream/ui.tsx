@@ -136,11 +136,14 @@ export const CopyButton = memo(function CopyButton({
   getContent,
   label = "Copy turn",
   style,
+  compact = false,
 }: {
   colors: Colors;
   getContent(): string;
   label?: string;
   style?: object;
+  /** Phone layout: a 44pt hit area. */
+  compact?: boolean;
 }) {
   const [copied, setCopied] = useState(false);
   const { hovered, hoverProps } = useHover();
@@ -156,30 +159,31 @@ export const CopyButton = memo(function CopyButton({
     });
   };
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={copied ? t("Copied") : label} {...tooltip(copied ? t("Copied") : t("Copy"))} onPress={copy} {...hoverProps} style={[{ padding: 4 }, style]}>
+    <Pressable accessibilityRole="button" accessibilityLabel={copied ? t("Copied") : label} {...tooltip(copied ? t("Copied") : t("Copy"))} onPress={copy} {...hoverProps} style={[{ padding: compact ? 15 : 4 }, style]}>
       <Icon name={copied ? "Check" : "Copy"} size={14} color={hovered ? colors.foreground : colors.foregroundMuted} />
     </Pressable>
   );
 });
 
 /** Small, keyboard-accessible actions attached to a single message. */
-export function MessageAction({ colors, icon, label, active = false, onPress }: { colors: Colors; icon: string; label: string; active?: boolean; onPress(): void }) {
+export function MessageAction({ colors, icon, label, active = false, compact = false, onPress }: { colors: Colors; icon: string; label: string; active?: boolean; compact?: boolean; onPress(): void }) {
   const { hovered, hoverProps } = useHover();
-  return <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected: active }} {...tooltip(label)} {...hoverProps} onPress={onPress} style={({ pressed }) => ({ padding: 5, borderRadius: 5, backgroundColor: hovered || pressed ? colors.surface2 : "transparent" })}><Icon name={icon} size={14} color={active ? colors.accent : hovered ? colors.foreground : colors.foregroundMuted} /></Pressable>;
+  return <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected: active }} {...tooltip(label)} {...hoverProps} onPress={onPress} style={({ pressed }) => ({ padding: compact ? 15 : 5, borderRadius: 5, backgroundColor: hovered || pressed ? colors.surface2 : "transparent" })}><Icon name={icon} size={14} color={active ? colors.accent : hovered ? colors.foreground : colors.foregroundMuted} /></Pressable>;
 }
 
 /** Reads a turn aloud in the bot's voice, or stops the reading; styled like CopyButton. */
-export function SpeakButton({ colors, text, voice }: { colors: Colors; text: string; voice: string | null }) {
+export function SpeakButton({ colors, text, voice, compact = false }: { colors: Colors; text: string; voice: string | null; compact?: boolean }) {
   const speaking = useSpeaking(text);
   const { hovered, hoverProps } = useHover();
+  const label = speaking ? t("Stop reading") : t("Read aloud");
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={speaking ? "Stop reading" : "Read aloud"}
-      {...tooltip(speaking ? "Stop reading" : "Read aloud")}
+      accessibilityLabel={label}
+      {...tooltip(label)}
       onPress={() => (speaking ? stopSpeaking() : speak(text, text, voice))}
       {...hoverProps}
-      style={{ padding: 4, alignSelf: "center" }}
+      style={{ padding: compact ? 15 : 4, alignSelf: "center" }}
     >
       <Icon name={speaking ? "Square" : "Volume2"} size={14} color={hovered || speaking ? colors.foreground : colors.foregroundMuted} />
     </Pressable>
@@ -187,7 +191,7 @@ export function SpeakButton({ colors, text, voice }: { colors: Colors; text: str
 }
 
 /** Paseo's Button size="sm" variant="secondary": 32 high, radius 12, surface3. */
-export function SecondaryButton({ colors, label, disabled, onPress }: { colors: Colors; label: string; disabled?: boolean; onPress(): void }) {
+export function SecondaryButton({ colors, label, disabled, compact = false, onPress }: { colors: Colors; label: string; disabled?: boolean; compact?: boolean; onPress(): void }) {
   const tokens = nativeTokens(colors);
   return (
     <Pressable
@@ -196,7 +200,7 @@ export function SecondaryButton({ colors, label, disabled, onPress }: { colors: 
       disabled={disabled}
       onPress={onPress}
       style={({ pressed }) => ({
-        minHeight: 32,
+        minHeight: compact ? 44 : 32,
         paddingHorizontal: 12,
         borderRadius: 12,
         borderWidth: 1,
@@ -213,9 +217,9 @@ export function SecondaryButton({ colors, label, disabled, onPress }: { colors: 
 }
 
 /** The buttons under a permission or proposal card (agent-stream/view.tsx PermissionRequestCard). */
-export function CardButton({ colors, label, icon, primary = false, busy = false, spinning = false, onPress }: { colors: Colors; label: string; icon: string; primary?: boolean; busy?: boolean; spinning?: boolean; onPress(): void }) {
+export function CardButton({ colors, label, icon, primary = false, danger = false, compact = false, busy = false, spinning = false, onPress }: { colors: Colors; label: string; icon: string; primary?: boolean; danger?: boolean; compact?: boolean; busy?: boolean; spinning?: boolean; onPress(): void }) {
   const [hovered, setHovered] = useState(false);
-  const tint = primary ? colors.foreground : colors.foregroundMuted;
+  const tint = primary ? colors.accentForeground : danger ? colors.statusDanger : colors.foregroundMuted;
   return (
     <Pressable
       accessibilityRole="button"
@@ -225,13 +229,15 @@ export function CardButton({ colors, label, icon, primary = false, busy = false,
       onHoverIn={() => setHovered(true)}
       onHoverOut={() => setHovered(false)}
       style={({ pressed }) => ({
+        minHeight: compact ? 44 : undefined,
+        justifyContent: "center",
         paddingVertical: 8,
         paddingHorizontal: 12,
         borderRadius: 6,
         alignItems: "center",
         borderWidth: 1,
-        backgroundColor: hovered ? colors.surface2 : colors.surface1,
-        borderColor: nativeTokens(colors).borderAccent,
+        backgroundColor: primary ? colors.accent : hovered ? colors.surface2 : colors.surface1,
+        borderColor: primary ? colors.accent : danger ? colors.statusDanger : nativeTokens(colors).borderAccent,
         opacity: pressed ? 0.9 : 1,
       })}
     >
@@ -259,10 +265,12 @@ export interface ExpandableBadgeProps {
   renderDetails?(): ReactNode;
   isLoading?: boolean;
   isError?: boolean;
+  /** Phone layout: the expand affordance stays visible without hover. */
+  compact?: boolean;
 }
 
 /** Paseo's ExpandableBadge (message.tsx): the tool call row and its attached detail panel. */
-export const ExpandableBadge = memo(function ExpandableBadge({ colors, label, secondaryLabel, icon, isExpanded, onToggle, renderDetails, isLoading = false, isError = false }: ExpandableBadgeProps) {
+export const ExpandableBadge = memo(function ExpandableBadge({ colors, label, secondaryLabel, icon, isExpanded, onToggle, renderDetails, isLoading = false, isError = false, compact = false }: ExpandableBadgeProps) {
   const [hovered, setHovered] = useState(false);
   const interactive = Boolean(onToggle);
   const active = hovered || isExpanded;
@@ -276,10 +284,10 @@ export const ExpandableBadge = memo(function ExpandableBadge({ colors, label, se
     flexShrink: 0,
   };
   let iconNode: ReactNode = null;
-  if (interactive && active) {
+  if (interactive && (active || compact)) {
     iconNode = (
       <View style={{ marginLeft: -4, transform: isExpanded ? [{ scale: 1.3 }, { rotate: "90deg" }] : [{ scale: 1.3 }] }}>
-        <Icon name="ChevronRight" size={12} color={colors.foreground} />
+        <Icon name="ChevronRight" size={12} color={active ? colors.foreground : colors.foregroundMuted} />
       </View>
     );
   } else if (isError) {

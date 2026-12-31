@@ -195,7 +195,7 @@ function NavRow({ colors, icon, leading, label, note, selected, touch, onPress }
       })}
     >
       {leading ?? <Icon name={icon} size={16} color={tint} />}
-      <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, fontSize: ui(14), color: tint, opacity: note ? 0.6 : 1 }}>
+      <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, fontSize: ui(14), color: tint }}>
         {label}
       </Text>
       {note ? <Text style={{ fontSize: ui(12), color: colors.foregroundMuted }}>{note}</Text> : null}

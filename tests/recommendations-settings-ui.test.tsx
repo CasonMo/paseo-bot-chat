@@ -31,6 +31,7 @@ const statusOf = () => state.statusRaw ?? {
   active: { ...state.active },
 };
 
+vi.mock("react-native", () => ({ Pressable: "Pressable", Text: "Text", View: "View", Platform: { OS: "web" }, AppState: { addEventListener: () => ({ remove() {} }) }, NativeModules: {}, TurboModuleRegistry: { get: () => null } }));
 vi.mock("@getpaseo/plugin/client", () => ({
   useRpc: (contract: { name: string }) => async (input: unknown) => {
     state.calls.push(contract.name);
@@ -96,6 +97,7 @@ vi.mock("@getpaseo/plugin/client", () => ({
 }));
 
 vi.mock("@getpaseo/plugin/client/ui", () => ({
+  Icon: "Icon",
   SettingsSection: ({ children, title }: { children?: React.ReactNode; title?: string }) => React.createElement("SettingsSection", { title }, children),
   SettingsCard: ({ children }: { children?: React.ReactNode }) => React.createElement("SettingsCard", null, children),
   SettingsRow: (props: Record<string, unknown>) => React.createElement("SettingsRow", props),

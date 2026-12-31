@@ -134,7 +134,7 @@ export function BotPanel(props: BotPanelProps) {
   if (open) {
     return (
       <View style={{ flex: 1, backgroundColor: colors.surface0 }}>
-        {props.hostHeader ? null : <PanelHeader colors={colors} compact={compact} icon={open.icon} title={t(open.label)} subtitle="Bot Studio" onBack={() => onSection(null)} onClose={onClose} />}
+        {props.hostHeader ? null : <PanelHeader colors={colors} compact={compact} icon={open.icon} title={t(open.label)} subtitle={t("Bot Studio")} onBack={() => onSection(null)} onClose={onClose} />}
         <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingTop: 24, paddingBottom: 32 + bottomInset }}>
           {renderSection(open.id, props)}
         </ScrollView>
@@ -153,7 +153,7 @@ export function BotPanel(props: BotPanelProps) {
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.surface0 }}>
-      {props.hostHeader ? null : <PanelHeader colors={colors} compact={compact} icon="Bot" title={bot.name || t("Untitled bot")} subtitle="Bot Studio" onClose={onClose} />}
+      {props.hostHeader ? null : <PanelHeader colors={colors} compact={compact} icon="Bot" title={bot.name || t("Untitled bot")} subtitle={t("Bot Studio")} onClose={onClose} />}
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 24 + bottomInset }}>
         <View style={{ paddingHorizontal: 8, paddingTop: 8, gap: 8 }}>
           <SearchField colors={colors} value={query} onChangeText={setQuery} placeholder={t("Search settings")} />
@@ -306,7 +306,7 @@ function PanelHeader({ colors, compact, icon, title, subtitle, onBack, onClose }
         <Text numberOfLines={1} style={{ fontSize: ui(14), fontWeight: "600", color: colors.foreground }}>
           {title}
         </Text>
-        <Text numberOfLines={1} style={{ fontSize: ui(10), letterSpacing: 0.7, color: colors.foregroundMuted }}>{subtitle.toUpperCase()}</Text>
+        <Text numberOfLines={1} style={{ fontSize: ui(12), color: colors.foregroundMuted }}>{subtitle}</Text>
       </View>
       <HeaderButton colors={colors} compact={compact} icon="X" label={t("Close bot settings")} iconSize={18} onPress={onClose} />
     </View>

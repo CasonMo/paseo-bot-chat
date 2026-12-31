@@ -98,6 +98,7 @@ vi.mock("../client/native", () => ({
   CONTENT_MAX_WIDTH: 820,
   errorText: (error: unknown) => String(error),
   confirmDialog: async () => true,
+  placeholderColor: () => "#777",
   nativeTokens: () => ({ dark: false, borderAccent: "#999", interactionHighlight: "#eee", foregroundExtraMuted: "#777", statusDotRunning: "#00f", statusDotWarning: "#fa0", statusDotSuccess: "#0a0", statusDotDanger: "#f00" }),
   useHover: () => ({ hovered: false, hoverProps: {} }),
 }));
@@ -289,10 +290,10 @@ describe("group chat mobile header", () => {
     expect(root!.root.findAll((node) => (node.type as unknown) === "Text" && node.props.children === "1 open task")).toHaveLength(1);
   });
 
-  it("keeps desktop at 36pt with the member avatar strip and icon-only zero count", async () => {
+  it("keeps desktop at 48pt with the member avatar strip and icon-only zero count", async () => {
     await mountGroup(false);
     const header = root!.root.findByProps({ testID: "room-header" });
-    expect(header.props.style.height).toBe(36);
+    expect(header.props.style.height).toBe(48);
     expect(header.findAllByType("Avatar" as never)).toHaveLength(1);
     const tasks = root!.root.findByProps({ accessibilityLabel: "Tasks · 0 open tasks" });
     expect(tasks.findAll((node) => (node.type as unknown) === "Text" && node.props.children === "0")).toHaveLength(0);

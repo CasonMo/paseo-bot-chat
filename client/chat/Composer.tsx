@@ -53,9 +53,6 @@ import type { RecommendationWatchScope } from "../../shared/recommendations";
 type Colors = PluginTheme["colors"];
 
 const web = Platform.OS === "web";
-/** Paseo's palette: red-600 for the stop button, red-500 for inline send errors. */
-const RED_600 = "#dc2626";
-const RED_500 = "#ef4444";
 const FAILED_TO_SEND = "Failed to send message";
 
 interface ComposerProps {
@@ -108,6 +105,7 @@ function ChatComposer({ colors, bot, host, agentId, running, layout, bottomInset
   const [processing, setProcessing] = useState(false);
   const [directAwaiting, setDirectAwaiting] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
+  const [inputFocused, setInputFocused] = useState(false);
   const [consumedTurnKey, setConsumedTurnKey] = useState<string | null>(null);
   const [pasting, setPasting] = useState(false);
   const pasteGuard = useRef<(() => boolean) | null>(null);
@@ -261,7 +259,7 @@ function ChatComposer({ colors, bot, host, agentId, running, layout, bottomInset
     }
   };
 
-  const errorMessage = (error: unknown) => (error instanceof Error && error.message ? error.message : FAILED_TO_SEND);
+  const errorMessage = (error: unknown) => (error instanceof Error && error.message ? error.message : t(FAILED_TO_SEND));
 
   // composer/submit.ts: clear at once so typing can continue, put everything back on failure.
   const send = async () => {
@@ -294,7 +292,7 @@ function ChatComposer({ colors, bot, host, agentId, running, layout, bottomInset
   const {
     queue, queueReady, queuePaused, queueBlocked, knownIdle, canStop, dialogOpen, sendingQueueIds,
     stopDialog, stopping, requestStop, confirmStop, cancelStop, priorityDialog,
-    requestSteer, requestSendNow, confirmPriority, cancelPriority, resumeQueue, canSendDirect,
+    requestSteer, requestSendNow, confirmPriority, cancelPriority, resumeQueue, removeQueued, canSendDirect,
   } = usePrivateQueue({
     draftKey, host, agentId, agent, running, snapshotKnown, processing, directAwaiting,
     deliver, focusInput, setSendError, setDirectAwaiting,
@@ -492,12 +490,12 @@ function ChatComposer({ colors, bot, host, agentId, running, layout, bottomInset
               </View>
             ) : null}
             {queue.map((item) => (
-              <QueuedRow key={item.id} colors={colors} item={item} busy={sendingQueueIds.has(item.id)} onEdit={() => editQueued(item)} onSteer={() => requestSteer(item)} onSendNow={() => requestSendNow(item)} />
+              <QueuedRow key={item.id} colors={colors} compact={layout.compact} item={item} busy={sendingQueueIds.has(item.id)} onEdit={() => editQueued(item)} onSteer={() => requestSteer(item)} onSendNow={() => requestSendNow(item)} onDelete={() => removeQueued(item)} />
             ))}
           </View>
         ) : null}
         {sendError ? (
-          <Text accessibilityRole="alert" style={{ color: RED_500, fontSize: ui(14) }}>
+          <Text accessibilityRole="alert" style={{ color: colors.statusDanger, fontSize: ui(14) }}>
             {sendError}
           </Text>
         ) : null}
@@ -505,6 +503,7 @@ function ChatComposer({ colors, bot, host, agentId, running, layout, bottomInset
           {commandsVisible ? (
             <CommandMenu
               colors={colors}
+              compact={layout.compact}
               commands={commandList}
               activeIndex={activeCommand}
               loading={commandState?.agentId !== agentId}
@@ -519,7 +518,7 @@ function ChatComposer({ colors, bot, host, agentId, running, layout, bottomInset
               gap: 12,
               backgroundColor: colors.surface1,
               borderWidth: 1,
-              borderColor: tokens.borderAccent,
+              borderColor: inputFocused ? colors.accent : tokens.borderAccent,
               borderRadius: 16,
               paddingVertical: layout.compact ? 8 : 16,
               paddingHorizontal: layout.compact ? 12 : 16,
@@ -553,6 +552,8 @@ function ChatComposer({ colors, bot, host, agentId, running, layout, bottomInset
               multiline
               scrollEnabled={inputHeight.scrollEnabled}
               onLayout={inputHeight.onLayout}
+              onFocus={() => setInputFocused(true)}
+              onBlur={() => setInputFocused(false)}
               editable={!!host.api}
               onKeyPress={onKeyPress}
               style={[
@@ -578,9 +579,10 @@ function ChatComposer({ colors, bot, host, agentId, running, layout, bottomInset
               </View>
               <View style={{ flexShrink: 0, flexDirection: "row", alignItems: "center", gap: 4 }}>
                 {agentId ? (
-                  <View style={{ width: 28, height: 28, flexShrink: 0, alignItems: "center", justifyContent: "center" }}>
+                  <View style={{ width: layout.compact ? 44 : 28, height: layout.compact ? 44 : 28, flexShrink: 0, alignItems: "center", justifyContent: "center" }}>
                     <ContextMeter
                       colors={colors}
+                      compact={layout.compact}
                       usage={usage}
                       pending={agent?.status === "initializing" || running}
                       glyphSize={layout.compact ? 16 : buttonIconSize}
@@ -595,10 +597,16 @@ function ChatComposer({ colors, bot, host, agentId, running, layout, bottomInset
                     disabled={sendDisabled}
                     onPress={queueOrSend}
                   >
-                    {loading ? <ActivityIndicator size="small" color={colors.accentForeground} /> : <Icon name="ArrowUp" size={buttonIconSize} color={colors.accentForeground} />}
+                    {loading ? (
+                      <ActivityIndicator size="small" color={colors.accentForeground} />
+                    ) : agentId !== null && !knownIdle ? (
+                      <Icon name="Clock" size={buttonIconSize} color={colors.accentForeground} />
+                    ) : (
+                      <Icon name="ArrowUp" size={buttonIconSize} color={colors.accentForeground} />
+                    )}
                   </RoundButton>
                 ) : primary === "active" && canStop ? (
-                  <RoundButton label={stopping ? t("Canceling agent") : t("Stop agent")} compact={layout.compact} background={RED_600} disabled={stopping} onPress={requestStop}>
+                  <RoundButton label={stopping ? t("Canceling agent") : t("Stop agent")} compact={layout.compact} background={colors.statusDanger} disabled={stopping} onPress={requestStop}>
                     {stopping ? <ActivityIndicator size="small" color="#ffffff" /> : <FilledSquare size={buttonIconSize} />}
                   </RoundButton>
                 ) : null}
@@ -671,9 +679,10 @@ function FilledSquare({ size }: { size: number }) {
   return <View style={{ width: side, height: side, borderRadius: (size * 2) / 24, backgroundColor: "#ffffff" }} />;
 }
 
-/** A queued message: edit, steer into the running turn, or send after the turn. */
-function QueuedRow({ colors, item, busy = false, onEdit, onSteer, onSendNow }: { colors: Colors; item: QueuedMessage; busy?: boolean; onEdit(): void; onSteer(): void; onSendNow(): void }) {
+/** A queued message: edit, steer into the running turn, remove, or send after the turn. */
+function QueuedRow({ colors, item, compact = false, busy = false, onEdit, onSteer, onSendNow, onDelete }: { colors: Colors; item: QueuedMessage; compact?: boolean; busy?: boolean; onEdit(): void; onSteer(): void; onSendNow(): void; onDelete(): void }) {
   const label = item.text || item.attachments.map((attachment) => attachment.name).join(", ");
+  const round = compact ? 44 : 32;
   return (
     <View
       style={{
@@ -692,14 +701,14 @@ function QueuedRow({ colors, item, busy = false, onEdit, onSteer, onSendNow }: {
       <Text numberOfLines={2} ellipsizeMode="tail" style={{ flex: 1, color: colors.foreground, fontSize: ui(14) }}>
         {label}
       </Text>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: compact ? 4 : 8 }}>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={t("Edit queued message")}
           disabled={busy}
           {...tooltip(t("Edit"))}
           onPress={onEdit}
-          style={{ width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center", backgroundColor: colors.surface2, opacity: busy ? 0.4 : 1 }}
+          style={{ width: round, height: round, borderRadius: round / 2, alignItems: "center", justifyContent: "center", backgroundColor: colors.surface2, opacity: busy ? 0.4 : 1 }}
         >
           <Icon name="Pencil" size={14} color={colors.foreground} />
         </Pressable>
@@ -709,10 +718,20 @@ function QueuedRow({ colors, item, busy = false, onEdit, onSteer, onSendNow }: {
           disabled={busy}
           {...tooltip(t("Steer queued message"))}
           onPress={onSteer}
-          style={{ height: 32, paddingHorizontal: 8, borderRadius: 16, flexDirection: "row", alignItems: "center", gap: 4, backgroundColor: colors.surface2, opacity: busy ? 0.4 : 1 }}
+          style={{ height: round, width: compact ? round : undefined, paddingHorizontal: 8, borderRadius: round / 2, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4, backgroundColor: colors.surface2, opacity: busy ? 0.4 : 1 }}
         >
           <Icon name="CornerUpLeft" size={12} color={colors.accent} />
-          <Text style={{ fontSize: ui(11), color: colors.accent }}>{t("Steer")}</Text>
+          {compact ? null : <Text style={{ fontSize: ui(11), color: colors.accent }}>{t("Steer")}</Text>}
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={t("Remove queued message")}
+          disabled={busy}
+          {...tooltip(t("Remove"))}
+          onPress={onDelete}
+          style={{ width: round, height: round, borderRadius: round / 2, alignItems: "center", justifyContent: "center", backgroundColor: colors.surface2, opacity: busy ? 0.4 : 1 }}
+        >
+          <Icon name="Trash2" size={14} color={colors.foregroundMuted} />
         </Pressable>
         <Pressable
           accessibilityRole="button"
@@ -720,7 +739,7 @@ function QueuedRow({ colors, item, busy = false, onEdit, onSteer, onSendNow }: {
           disabled={busy}
           {...tooltip(t("Send now"))}
           onPress={onSendNow}
-          style={{ width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center", backgroundColor: colors.accent, opacity: busy ? 0.4 : 1 }}
+          style={{ width: round, height: round, borderRadius: round / 2, alignItems: "center", justifyContent: "center", backgroundColor: colors.accent, opacity: busy ? 0.4 : 1 }}
         >
           <Icon name="ArrowUp" size={14} color={colors.accentForeground} />
         </Pressable>

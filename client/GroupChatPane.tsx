@@ -37,7 +37,7 @@ import type { StreamRow } from "./chat/stream/model";
 import { RowActions, RowContent, RowFrame, type RowContext } from "./chat/stream/rows";
 import { ScrollToBottomButton } from "./chat/stream/ui";
 import { useBotHost, type BotHost, type LocalHost } from "./data";
-import { CONTENT_MAX_WIDTH, errorText, nativeTokens } from "./native";
+import { CONTENT_MAX_WIDTH, confirmDialog, errorText, nativeTokens, placeholderColor } from "./native";
 import { newMessageId, sentAttachments } from "./sent-attachments";
 import { stopAgent } from "./stop-agent";
 import { content, ui } from "./typography";
@@ -1023,7 +1023,16 @@ function RoomPane({
       ),
     [entries.length, api],
   );
-  const removeQueued = (id: string) => removeGroupQueuedMessage(queueKey, id);
+  const removeQueued = async (id: string) => {
+    const confirmed = await confirmDialog({
+      title: t("Remove queued message?"),
+      message: t("This deletes the unsent message from the queue. This cannot be undone."),
+      confirmLabel: t("Remove"),
+      cancelLabel: t("Cancel"),
+      destructive: true,
+    });
+    if (confirmed) removeGroupQueuedMessage(queueKey, id);
+  };
   const syncEditing = () => {
     const id = editingIdRef.current;
     if (!id) return;
@@ -1405,7 +1414,7 @@ function RoomPane({
           <TasksButton colors={colors} count={taskCount} compact onPress={() => setTasksOpen(true)} />
         </View>
       ) : (
-        <View testID="room-header" style={{ height: 36, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 12, borderBottomWidth: 1, borderBottomColor: colors.border }}>
+        <View testID="room-header" style={{ height: 48, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 12, borderBottomWidth: 1, borderBottomColor: colors.border }}>
           {onBack ? <HeaderButton colors={colors} compact={false} icon="ArrowLeft" label={t("Back to bots")} onPress={onBack} /> : null}
           <GroupChatAvatar colors={colors} groupChat={groupChat} bots={bots} size={26} />
           <Text numberOfLines={1} style={{ minWidth: 0, flexShrink: 1, fontSize: ui(14), fontWeight: "600", letterSpacing: -0.1, color: colors.foreground }}>{groupChat.name}</Text>
@@ -1460,7 +1469,7 @@ function RoomPane({
             {currentTask.brief ? <Text numberOfLines={2} style={{ fontSize: ui(11.5), color: colors.foregroundMuted }}>{currentTask.brief}</Text> : null}
           </View>
           <TaskStatusPill colors={colors} status={currentTask.status} />
-          <Pressable accessibilityRole="button" accessibilityLabel={t("Tasks")} onPress={() => setTasksOpen(true)} style={({ pressed }) => ({ padding: 4, borderRadius: 6, backgroundColor: pressed ? colors.surface2 : "transparent" })}>
+          <Pressable accessibilityRole="button" accessibilityLabel={t("Tasks")} hitSlop={10} onPress={() => setTasksOpen(true)} style={({ pressed }) => ({ padding: 4, borderRadius: 6, backgroundColor: pressed ? colors.surface2 : "transparent" })}>
             <Icon name="ChevronRight" size={14} color={colors.foregroundMuted} />
           </Pressable>
         </View>
@@ -1551,6 +1560,7 @@ function RoomPane({
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel={t("Stop {{name}}", { name: entry.bot.name })}
+                  hitSlop={8}
                   onPress={() => requestStop(entry)}
                   style={({ pressed }) => ({ paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999, backgroundColor: pressed ? colors.surface2 : "transparent" })}
                 >
@@ -1566,7 +1576,7 @@ function RoomPane({
             {[...pausedMembers].map((botId) => {
               const name = entries.find((entry) => entry.bot.id === botId)?.bot.name;
               return name ? (
-                <Pressable key={botId} accessibilityRole="button" accessibilityLabel={t("Resume {{name}}'s queue", { name })} onPress={() => resumeMember(botId)} style={({ pressed }) => ({ paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6, backgroundColor: pressed ? colors.surface2 : "transparent" })}>
+                <Pressable key={botId} accessibilityRole="button" accessibilityLabel={t("Resume {{name}}'s queue", { name })} hitSlop={8} onPress={() => resumeMember(botId)} style={({ pressed }) => ({ paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6, backgroundColor: pressed ? colors.surface2 : "transparent" })}>
                   <Text style={{ fontSize: ui(12), fontWeight: "600", color: colors.accent }}>{t("Resume")}</Text>
                 </Pressable>
               ) : null;
@@ -1579,7 +1589,7 @@ function RoomPane({
             {[...blockedTargets].map((botId) => {
               const name = entries.find((entry) => entry.bot.id === botId)?.bot.name;
               return name ? (
-                <Pressable key={botId} accessibilityRole="button" accessibilityLabel={t("Retry {{name}}", { name })} onPress={() => retryMember(botId)} style={({ pressed }) => ({ paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6, backgroundColor: pressed ? colors.surface2 : "transparent" })}>
+                <Pressable key={botId} accessibilityRole="button" accessibilityLabel={t("Retry {{name}}", { name })} hitSlop={8} onPress={() => retryMember(botId)} style={({ pressed }) => ({ paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6, backgroundColor: pressed ? colors.surface2 : "transparent" })}>
                   <Text style={{ fontSize: ui(12), fontWeight: "600", color: colors.accent }}>{t("Retry")}</Text>
                 </Pressable>
               ) : null;
@@ -1721,14 +1731,14 @@ function RoomPane({
                   <Text numberOfLines={2} style={{ flex: 1, minWidth: 0, fontSize: ui(13), color: colors.foregroundMuted }}>
                     {item.text || t("See the attached files.")}{waiting.length ? ` · ${t("Waiting for {{names}}", { names: waiting.join(t("list separator")) })}` : ""}
                   </Text>
-                  <Pressable accessibilityRole="button" accessibilityLabel={t("Edit queued message")} disabled={sendingQueueIds.has(item.id)} onPress={() => editQueued(item)} style={{ padding: 2, opacity: sendingQueueIds.has(item.id) ? 0.4 : 1 }}>
+                  <Pressable accessibilityRole="button" accessibilityLabel={t("Edit queued message")} hitSlop={8} disabled={sendingQueueIds.has(item.id)} onPress={() => editQueued(item)} style={{ width: layout.compact ? 44 : 24, height: layout.compact ? 44 : 24, alignItems: "center", justifyContent: "center", opacity: sendingQueueIds.has(item.id) ? 0.4 : 1 }}>
                     <Icon name="Pencil" size={14} color={colors.foregroundMuted} />
                   </Pressable>
-                  <Pressable accessibilityRole="button" accessibilityLabel={t("Steer queued message")} disabled={sendingQueueIds.has(item.id) || !queueReady} onPress={() => requestPrioritize(item)} style={{ height: 28, paddingHorizontal: 8, borderRadius: 14, flexDirection: "row", alignItems: "center", gap: 4, backgroundColor: colors.surface2, opacity: sendingQueueIds.has(item.id) || !queueReady ? 0.4 : 1 }}>
+                  <Pressable accessibilityRole="button" accessibilityLabel={t("Steer queued message")} hitSlop={8} disabled={sendingQueueIds.has(item.id) || !queueReady} onPress={() => requestPrioritize(item)} style={{ height: layout.compact ? 44 : 28, paddingHorizontal: layout.compact ? 12 : 8, borderRadius: layout.compact ? 22 : 14, flexDirection: "row", alignItems: "center", gap: 4, backgroundColor: colors.surface2, opacity: sendingQueueIds.has(item.id) || !queueReady ? 0.4 : 1 }}>
                     <Icon name="CornerUpLeft" size={12} color={colors.accent} />
                     <Text style={{ fontSize: ui(11), color: colors.accent }}>{t("Steer")}</Text>
                   </Pressable>
-                  <Pressable accessibilityRole="button" accessibilityLabel={t("Remove queued message")} onPress={() => removeQueued(item.id)} style={{ padding: 2 }}>
+                  <Pressable accessibilityRole="button" accessibilityLabel={t("Remove queued message")} hitSlop={8} onPress={() => removeQueued(item.id)} style={{ width: layout.compact ? 44 : 24, height: layout.compact ? 44 : 24, alignItems: "center", justifyContent: "center" }}>
                     <Icon name="X" size={14} color={colors.foregroundMuted} />
                   </Pressable>
                 </View>
@@ -1761,7 +1771,7 @@ function RoomPane({
             onChangeText={setDraftValue}
             onFocus={() => setMembersOpen(false)}
             placeholder={entries.length ? t("Message the room (@everyone for all)…") : t("No available members")}
-            placeholderTextColor={colors.foregroundMuted}
+            placeholderTextColor={placeholderColor(colors)}
             multiline
             scrollEnabled={inputHeight.scrollEnabled}
             onLayout={inputHeight.onLayout}

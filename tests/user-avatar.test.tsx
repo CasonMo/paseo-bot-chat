@@ -5,10 +5,10 @@ import { UserAvatar, UserAvatarProvider } from "../client/UserAvatar";
 import { SettingsView } from "../client/SettingsView";
 import { botSettings, BotListUiSchema, DEFAULT_BOT_LIST_UI } from "../shared/bot";
 
-vi.mock("react-native", () => ({ Image: "Image", View: "View", Pressable: "Pressable", Platform: { OS: "web" } }));
+vi.mock("react-native", () => ({ Image: "Image", Text: "Text", View: "View", Pressable: "Pressable", Platform: { OS: "web" } }));
 vi.mock("@getpaseo/plugin/client", () => ({ useRpc: () => async () => ({ configured: false }) }));
 vi.mock("@getpaseo/plugin/client/ui", () => ({
-  ScrollView: "ScrollView", SettingsAction: "SettingsAction", SettingsCard: "SettingsCard", SettingsRow: "SettingsRow", SettingsSection: "SettingsSection", SettingsSelect: "SettingsSelect", SettingsSwitch: "SettingsSwitch", SettingsInput: "SettingsInput", useToast: () => ({ show: vi.fn(), error: vi.fn() }),
+  ScrollView: "ScrollView", Icon: "Icon", SettingsAction: "SettingsAction", SettingsCard: "SettingsCard", SettingsRow: "SettingsRow", SettingsSection: "SettingsSection", SettingsSelect: "SettingsSelect", SettingsSwitch: "SettingsSwitch", SettingsInput: "SettingsInput", useToast: () => ({ show: vi.fn(), error: vi.fn() }),
 }));
 vi.mock("../client/ChannelsScreen", () => ({ ChannelsScreen: "ChannelsScreen" }));
 vi.mock("../client/i18n", () => ({ t: (value: string) => value }));
