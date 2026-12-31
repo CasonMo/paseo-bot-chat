@@ -362,3 +362,20 @@ export const ExpandableBadge = memo(function ExpandableBadge({ colors, label, se
     </View>
   );
 });
+
+/** Long result text: folds after six lines with a Show more / Show less toggle. */
+export function ExpandableText({ colors, text, error = false, fontSize = 13 }: { colors: Colors; text: string; error?: boolean; fontSize?: number }) {
+  const [expanded, setExpanded] = useState(false);
+  return (
+    <>
+      <Text numberOfLines={expanded ? undefined : 6} style={{ color: error ? colors.statusDanger : colors.foreground, fontSize: ui(fontSize), lineHeight: 20 }}>
+        {text}
+      </Text>
+      {text.length > 240 ? (
+        <Pressable accessibilityRole="button" accessibilityState={{ expanded }} onPress={() => setExpanded((value) => !value)} style={{ alignSelf: "flex-start", paddingVertical: 4 }}>
+          <Text style={{ color: colors.accent, fontSize: ui(12) }}>{expanded ? t("Show less") : t("Show more")}</Text>
+        </Pressable>
+      ) : null}
+    </>
+  );
+}

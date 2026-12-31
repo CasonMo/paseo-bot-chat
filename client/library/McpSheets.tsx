@@ -10,7 +10,7 @@ import { mcpSourcesRpc } from "../../shared/rpc";
 import { Button, FormTextArea, InputField, SheetFooter, TextAreaField } from "../panel/controls";
 import { ui } from "../typography";
 import { t } from "../i18n";
-import { confirmDialog } from "../native";
+import { confirmDiscard } from "../discard";
 
 type Colors = PluginTheme["colors"];
 
@@ -60,7 +60,7 @@ export function ServerSheet({ colors, initial, isNew, otherNames, onClose, onSav
   const canSave = complete && !nameError && !urlError;
   const dirty = JSON.stringify(server) !== JSON.stringify(initial) || pairsText !== formatPairs(initial.config.type === "stdio" ? initial.config.env : initial.config.headers);
   const close = async () => {
-    if (dirty && !(await confirmDialog({ title: t("Discard changes"), message: t("Discard your changes to {{name}}?", { name: name || t("New MCP server") }), confirmLabel: t("Discard"), destructive: true }))) return;
+    if (!(await confirmDiscard(dirty, name || t("New MCP server")))) return;
     onClose();
   };
 

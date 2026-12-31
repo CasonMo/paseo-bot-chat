@@ -8,6 +8,7 @@ import { displayTitle, ROUTINE_LABEL } from "../../shared/chat";
 import { CRON_PRESETS, describeCron, formatLocalDateTime, nextRun, parseLocalDateTime, scheduleToCron, upcomingRuns, validateCron, localTimeZone, validTimeZone } from "../../shared/routines";
 import { routineCancelRunRpc, routineRunNowRpc, routineStatusRpc, routineWebhookRpc, type RoutineRun } from "../../shared/rpc";
 import { useBotChats, useBotHost, type BotHost } from "../data";
+import { confirmDiscard } from "../discard";
 import { confirmDialog, errorText } from "../native";
 import { useMenu } from "../ui/Menu";
 import { Alert, type BadgeVariant, Button, CardNote, DrillRow, InputField, KebabButton, PressableRow, RowText, SectionLink, SheetFooter, StatusBadge, TextAreaField } from "./controls";
@@ -355,7 +356,7 @@ function RoutineForm({ colors, bot, host, hostTimeZone, routine, mutedChatIds, o
   const canSubmit = prompt.trim().length > 0 && prompt.length <= 20_000 && !cronError && !onceError && !zoneError && !intervalError;
   const dirty = name !== (routine?.name ?? "") || prompt !== (routine?.prompt ?? "") || JSON.stringify(schedule) !== JSON.stringify(original) || resultsChatId !== (routine?.resultsChatId ?? null) || runChatMode !== (routine?.runChatMode ?? "new") || archiveRunChat !== (routine?.archiveRunChat ?? false);
   const cancel = async () => {
-    if (dirty && !(await confirmDialog({ title: t("Discard changes"), message: t("Discard your changes to {{name}}?", { name: routine ? routine.name : name.trim() || t("New routine") }), confirmLabel: t("Discard"), destructive: true }))) return;
+    if (!(await confirmDiscard(dirty, routine ? routine.name : name.trim() || t("New routine")))) return;
     onCancel();
   };
 

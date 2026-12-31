@@ -8,7 +8,8 @@ import { accountLabel, type AppAccount } from "../../shared/apps";
 import type { AppRule } from "../../shared/bot";
 import { appsToolsRpc } from "../../shared/rpc";
 import { APPS_KEY } from "../library/apps";
-import { confirmDialog, errorText } from "../native";
+import { confirmDiscard } from "../discard";
+import { errorText } from "../native";
 import { Button, CardNote, SearchField, SectionMeta, SheetActions } from "./controls";
 import { ui } from "../typography";
 import { t } from "../i18n";
@@ -48,7 +49,7 @@ export function AppAccessSheet({
   const canSave = !(mode === "chosen" && chosen.length === 0);
   const dirty = account !== initial.account || mode !== initial.mode || JSON.stringify(chosen) !== JSON.stringify(initial.chosen);
   const close = async () => {
-    if (dirty && !(await confirmDialog({ title: t("Discard changes"), message: t("Discard your changes to {{name}}?", { name: app.name }), confirmLabel: t("Discard"), destructive: true }))) return;
+    if (!(await confirmDiscard(dirty, app.name))) return;
     onClose();
   };
   const needle = query.trim().toLowerCase();

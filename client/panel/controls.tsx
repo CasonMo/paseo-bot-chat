@@ -21,9 +21,7 @@ const isWeb = Platform.OS === "web";
 
 /** Paseo's compact form factor (unistyles xs/sm: under 720 wide) when the caller doesn't know. */
 export function useCompact(compact?: boolean): boolean {
-  // Tests mock react-native without useWindowDimensions; the real app always provides it.
-  const measure = useWindowDimensions as (() => { width: number }) | undefined;
-  const width = typeof measure === "function" ? measure().width : 1200;
+  const { width } = useWindowDimensions();
   return compact ?? width < 720;
 }
 

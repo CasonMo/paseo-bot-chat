@@ -7,7 +7,8 @@ import { skillImportRpc, skillWriteRpc } from "../../shared/rpc";
 import { parseSkillFrontmatter, parseSkillSource, sanitizeSkillName, scanSkillText, skillMarkdown } from "../../shared/skills";
 import { Alert, Button, FormTextArea, InputField, SheetActions, SheetFooter, TextAreaField } from "../panel/controls";
 import { code, codeLine, ui } from "../typography";
-import { confirmDialog, errorText, MONO_FONT, MONO_PROPS } from "../native";
+import { confirmDiscard } from "../discard";
+import { errorText, MONO_FONT, MONO_PROPS } from "../native";
 import { t } from "../i18n";
 
 type Colors = PluginTheme["colors"];
@@ -136,7 +137,7 @@ export function EditSkillSheet({ colors, id, saved, onClose, onSaved }: { colors
   const warning = !meta.description ? t("Add a description: line to the frontmatter so bots know when to use it") : meta.name && meta.name !== id ? t("The name in the frontmatter should be \"{{id}}\"", { id }) : null;
 
   const close = async () => {
-    if (changed && !(await confirmDialog({ title: t("Discard changes"), message: t("Discard your changes to {{name}}?", { name: id }), confirmLabel: t("Discard"), destructive: true }))) return;
+    if (!(await confirmDiscard(changed, id))) return;
     onClose();
   };
 

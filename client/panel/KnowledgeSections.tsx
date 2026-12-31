@@ -7,6 +7,7 @@ import { newPlaybookId, SOUL_MAX_BYTES, utf8Bytes, type Playbook } from "../../s
 import { parseTriggers } from "../../shared/playbooks";
 import { memoryDeleteRpc, memoryListRpc, memoryReadRpc, memoryWriteRpc } from "../../shared/rpc";
 import { useBotHost } from "../data";
+import { confirmDiscard } from "../discard";
 import { confirmDialog, errorText } from "../native";
 import { ui } from "../typography";
 import { t } from "../i18n";
@@ -242,7 +243,7 @@ function MemorySheet({ colors, botId, name, onChanged, onClose }: { colors: Colo
   }, [botId, name, read, retry]);
 
   const close = async () => {
-    if (dirty && !(await confirmDialog({ title: t("Discard changes"), message: t("Discard your changes to {{name}}?", { name: label }), confirmLabel: t("Discard"), destructive: true }))) return;
+    if (!(await confirmDiscard(dirty, label))) return;
     onClose();
   };
 
@@ -344,7 +345,7 @@ function PlaybookSheet({ colors, playbook, onClose, onSave, onDelete }: { colors
   const canSave = !!name.trim() && parsed.length > 0 && !!instructions.trim();
   const dirty = name !== (playbook?.name ?? "") || triggers !== (playbook?.triggers.join(", ") ?? "") || instructions !== (playbook?.instructions ?? "");
   const close = async () => {
-    if (dirty && !(await confirmDialog({ title: t("Discard changes"), message: t("Discard your changes to {{name}}?", { name: playbook ? playbook.name : name.trim() || t("New playbook") }), confirmLabel: t("Discard"), destructive: true }))) return;
+    if (!(await confirmDiscard(dirty, playbook ? playbook.name : name.trim() || t("New playbook")))) return;
     onClose();
   };
   return (
